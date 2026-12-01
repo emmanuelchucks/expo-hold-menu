@@ -1,91 +1,109 @@
+import { useCallback, useState } from "react";
+import { Pressable, SafeAreaView, StyleSheet, Text, useColorScheme, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { StyleSheet, Text, View } from "react-native";
-import { HoldMenu } from "expo-hold-menu";
+import { HoldMenuProvider } from "expo-hold-menu";
+import { ChatScreen } from "./ChatScreen";
+import { CUSTOM_THEMES } from "./data";
+import { PrimitivesScreen } from "./PrimitivesScreen";
+import { StressLabScreen } from "./StressLabScreen";
+import { ThemeScreen } from "./ThemeScreen";
 
-const SAMPLE_MESSAGES = [
-  { id: "m1", mine: false, text: "Hey — long-press any bubble to test expo-hold-menu." },
-  { id: "m2", mine: true, text: "M0 native module scaffold & example app running." },
+type TabId = "chat" | "primitives" | "theme" | "stress";
+
+const TABS: Array<{ id: TabId; label: string }> = [
+  { id: "chat", label: "Chat" },
+  { id: "primitives", label: "Primitives" },
+  { id: "theme", label: "Theme" },
+  { id: "stress", label: "Stress Lab" },
 ];
 
 export function App() {
+  const systemScheme = useColorScheme();
+  const [tab, setTab] = useState<TabId>("chat");
+  const [themeKey, setThemeKey] = useState<string>("system");
+  const [lastEvent, setLastEvent] = useState<string>("Long-press any bubble to open the menu");
+
+  const selectedTheme = CUSTOM_THEMES[themeKey]?.theme ?? { colorScheme: "system" as const };
+  const dark =
+    selectedTheme.colorScheme === "dark" ||
+    (selectedTheme.colorScheme !== "light" && systemScheme === "dark");
+
+  const handleLog = useCallback((event: string) => {
+    setLastEvent(event);
+  }, []);
+
+  const headerBg = dark ? "#14161C" : "#FFFFFF";
+  const borderColor = dark ? "#252834" : "#E5E7EB";
+  const text = dark ? "#F3F4F6" : "#111827";
+  const subtext = dark ? "#9CA3AF" : "#6B7280";
+
   return (
-    <View style={styles.root}>
-      <StatusBar style="auto" />
-      <Text style={styles.title}>expo-hold-menu</Text>
-      <View style={styles.list}>
-        {SAMPLE_MESSAGES.map((message) => (
-          <View
-            key={message.id}
-            style={[styles.row, message.mine ? styles.rowMine : styles.rowTheirs]}
-          >
-            <HoldMenu
-              alignment={message.mine ? "trailing" : "leading"}
-              itemKey={message.id}
-              actions={[
-                { id: "reply", title: "Reply", onPress: () => {} },
-                { id: "copy", title: "Copy", onPress: () => {} },
-              ]}
-              reactions={{
-                emojis: ["👍", "❤️", "😂", "😮", "😢", "🙏"],
-                onSelect: () => {},
-              }}
-            >
-              <View style={[styles.bubble, message.mine ? styles.bubbleMine : styles.bubbleTheirs]}>
-                <Text style={message.mine ? styles.textMine : styles.textTheirs}>
-                  {message.text}
-                </Text>
-              </View>
-            </HoldMenu>
+    <HoldMenuProvider theme={selectedTheme}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: headerBg }]}>
+        <StatusBar style={dark ? "light" : "dark"} />
+        <View style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}>
+          <Text style={[styles.title, { color: text }]}>expo-hold-menu</Text>
+          <Text numberOfLines={1} style={[styles.status, { color: subtext }]} testID="status-log">
+            {lastEvent}
+          </Text>
+          <View style={styles.tabBar}>
+            {TABS.map((t) => {
+              const active = tab === t.id;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => setTab(t.id)}
+                  style={[styles.tab, active && styles.tabActive]}
+                  testID={`tab-${t.id}`}
+                >
+                  <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-        ))}
-      </View>
-    </View>
+        </View>
+
+        <View style={styles.body}>
+          {tab === "chat" && <ChatScreen dark={dark} onLog={handleLog} />}
+          {tab === "primitives" && <PrimitivesScreen dark={dark} onLog={handleLog} />}
+          {tab === "theme" && (
+            <ThemeScreen
+              dark={dark}
+              onLog={handleLog}
+              onSelectThemeKey={setThemeKey}
+              themeKey={themeKey}
+            />
+          )}
+          {tab === "stress" && <StressLabScreen dark={dark} onLog={handleLog} />}
+        </View>
+      </SafeAreaView>
+    </HoldMenuProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: "#f4f5f7",
-    paddingTop: 64,
-    paddingHorizontal: 16,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: "600",
-    marginBottom: 20,
-    color: "#111827",
-  },
-  list: {
-    gap: 12,
-  },
-  row: {
-    flexDirection: "row",
-  },
-  rowMine: {
-    justifyContent: "flex-end",
-  },
-  rowTheirs: {
-    justifyContent: "flex-start",
-  },
-  bubble: {
-    maxWidth: 280,
-    borderRadius: 18,
+  safe: { flex: 1 },
+  header: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 6,
   },
-  bubbleMine: {
-    backgroundColor: "#2563eb",
+  title: { fontSize: 18, fontWeight: "700" },
+  status: { fontSize: 12 },
+  tabBar: { flexDirection: "row", gap: 6, marginTop: 4 },
+  tab: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 10,
+    alignItems: "center",
+    backgroundColor: "rgba(128, 128, 128, 0.14)",
   },
-  bubbleTheirs: {
-    backgroundColor: "#ffffff",
-  },
-  textMine: {
-    color: "#ffffff",
-    fontSize: 16,
-  },
-  textTheirs: {
-    color: "#111827",
-    fontSize: 16,
-  },
+  tabActive: { backgroundColor: "#2563EB" },
+  tabLabel: { fontSize: 12, fontWeight: "600", color: "#6B7280" },
+  tabLabelActive: { color: "#FFFFFF" },
+  body: { flex: 1 },
 });
