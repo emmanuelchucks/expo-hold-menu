@@ -32,14 +32,17 @@ export type HoldMenuReactionsProps = HoldMenuReactionsConfig;
 
 export interface HoldMenuRootProps extends HoldMenuWrapperProps {
   itemKey: string;
-  alignment?: "leading" | "trailing";
-  disabled?: boolean;
-  theme?: Partial<HoldMenuTheme>;
-  returnFocusRef?: RefObject<ComponentRef<typeof View> | null>;
-  onHoldStart?: () => void;
-  onOpen?: () => void;
-  onClose?: (reason: HoldMenuCloseReason) => void;
-  ref?: Ref<HoldMenuHandle>;
+  alignment?: "leading" | "trailing" | undefined;
+  disabled?: boolean | undefined;
+  theme?: Partial<HoldMenuTheme> | undefined;
+  returnFocusRef?:
+    | RefObject<ComponentRef<typeof View> | null>
+    | (() => ComponentRef<typeof View> | null)
+    | undefined;
+  onHoldStart?: (() => void) | undefined;
+  onOpen?: (() => void) | undefined;
+  onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
+  ref?: Ref<HoldMenuHandle> | undefined;
   children: ReactNode;
 }
 

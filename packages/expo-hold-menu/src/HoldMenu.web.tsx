@@ -1,4 +1,4 @@
-import type { ComponentRef, CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject } from "react";
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref } from "react";
 import {
   useCallback,
   useContext,
@@ -16,7 +16,6 @@ import {
   Popover,
   Separator,
 } from "react-aria-components";
-import type { View } from "react-native";
 import { StyleSheet, View as RNView } from "react-native";
 import {
   compileParts,
@@ -41,6 +40,7 @@ import type {
   HoldMenuActionEntry,
   HoldMenuCloseReason,
   HoldMenuConfig,
+  HoldMenuFocusTarget,
   HoldMenuHandle,
   HoldMenuProps,
   HoldMenuReactionsConfig,
@@ -115,17 +115,17 @@ function resolveWebColors(theme: HoldMenuTheme | undefined, dark: boolean) {
 
 interface HoldMenuCoreWebProps extends HoldMenuWrapperProps {
   itemKey: string;
-  alignment?: "leading" | "trailing";
-  disabled?: boolean;
-  theme?: Partial<HoldMenuTheme>;
-  returnFocusRef?: RefObject<ComponentRef<typeof View> | null>;
-  onHoldStart?: () => void;
-  onOpen?: () => void;
-  onClose?: (reason: HoldMenuCloseReason) => void;
-  ref?: Ref<HoldMenuHandle>;
-  actions?: readonly HoldMenuActionEntry[];
-  reactions?: HoldMenuReactionsConfig | null;
-  lazyGetMenu?: () => HoldMenuConfig | null;
+  alignment?: "leading" | "trailing" | undefined;
+  disabled?: boolean | undefined;
+  theme?: Partial<HoldMenuTheme> | undefined;
+  returnFocusRef?: HoldMenuFocusTarget | undefined;
+  onHoldStart?: (() => void) | undefined;
+  onOpen?: (() => void) | undefined;
+  onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
+  ref?: Ref<HoldMenuHandle> | undefined;
+  actions?: readonly HoldMenuActionEntry[] | undefined;
+  reactions?: HoldMenuReactionsConfig | null | undefined;
+  lazyGetMenu?: (() => HoldMenuConfig | null) | undefined;
   children: ReactNode;
 }
 
@@ -556,7 +556,7 @@ function HoldMenuWebCore({
                     <MenuItem
                       data-hold-menu-action={item.id}
                       id={item.id}
-                      isDisabled={item.disabled}
+                      isDisabled={item.disabled === true}
                       key={item.id}
                       style={({ isFocused, isHovered }) => ({
                         display: "flex",

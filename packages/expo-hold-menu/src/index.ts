@@ -40,6 +40,7 @@ export type {
   HoldMenuCloseReason,
   HoldMenuColorTokens,
   HoldMenuConfig,
+  HoldMenuFocusTarget,
   HoldMenuHandle,
   HoldMenuKeyboardAdapter,
   HoldMenuLabels,

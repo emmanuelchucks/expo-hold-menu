@@ -14,40 +14,53 @@ export interface HoldMenuColorTokens {
 }
 
 export interface HoldMenuTheme {
-  colorScheme?: "system" | "light" | "dark";
-  androidDynamicColor?: boolean;
-  colors?: {
-    light?: Partial<HoldMenuColorTokens>;
-    dark?: Partial<HoldMenuColorTokens>;
-  };
-  backdrop?: {
-    kind?: "platform" | "blur" | "scrim" | "none";
-    iosBlurStyle?:
-      | "systemUltraThinMaterial"
-      | "systemThinMaterial"
-      | "systemMaterial"
-      | "systemThickMaterial";
-    androidBlurRadius?: number;
-  };
-  radii?: {
-    panel?: number;
-    bar?: number;
-  };
-  typography?: {
-    fontFamily?: string;
-    titleSize?: number;
-    subtitleSize?: number;
-    emojiSize?: number;
-    maxFontSizeMultiplier?: number;
-  };
-  haptics?: {
-    enabled?: boolean;
-  };
-  motion?: {
-    openMs?: number;
-    closeMs?: number;
-    touchMs?: number;
-  };
+  colorScheme?: "system" | "light" | "dark" | undefined;
+  androidDynamicColor?: boolean | undefined;
+  colors?:
+    | {
+        light?: Partial<HoldMenuColorTokens> | undefined;
+        dark?: Partial<HoldMenuColorTokens> | undefined;
+      }
+    | undefined;
+  backdrop?:
+    | {
+        kind?: "platform" | "blur" | "scrim" | "none" | undefined;
+        iosBlurStyle?:
+          | "systemUltraThinMaterial"
+          | "systemThinMaterial"
+          | "systemMaterial"
+          | "systemThickMaterial"
+          | undefined;
+        androidBlurRadius?: number | undefined;
+      }
+    | undefined;
+  radii?:
+    | {
+        panel?: number | undefined;
+        bar?: number | undefined;
+      }
+    | undefined;
+  typography?:
+    | {
+        fontFamily?: string | undefined;
+        titleSize?: number | undefined;
+        subtitleSize?: number | undefined;
+        emojiSize?: number | undefined;
+        maxFontSizeMultiplier?: number | undefined;
+      }
+    | undefined;
+  haptics?:
+    | {
+        enabled?: boolean | undefined;
+      }
+    | undefined;
+  motion?:
+    | {
+        openMs?: number | undefined;
+        closeMs?: number | undefined;
+        touchMs?: number | undefined;
+      }
+    | undefined;
 }
 
 export type BuiltInAndroidIcon =
@@ -81,17 +94,17 @@ export interface MenuIcon {
 export interface HoldMenuAction {
   id: string;
   title: string;
-  subtitle?: string;
-  icon?: MenuIcon;
-  role?: "default" | "destructive";
-  disabled?: boolean;
-  checked?: boolean;
+  subtitle?: string | undefined;
+  icon?: MenuIcon | undefined;
+  role?: "default" | "destructive" | undefined;
+  disabled?: boolean | undefined;
+  checked?: boolean | undefined;
   onPress: () => void;
 }
 
 export interface HoldMenuActionSection {
   id: string;
-  title?: string;
+  title?: string | undefined;
   items: readonly HoldMenuAction[];
 }
 
@@ -104,21 +117,21 @@ export interface HoldMenuReactionSelection {
 
 export interface HoldMenuReactionsConfig {
   emojis: readonly string[];
-  selected?: readonly string[];
-  moreButton?: "native" | "callback" | "none";
+  selected?: readonly string[] | undefined;
+  moreButton?: "native" | "callback" | "none" | undefined;
   onSelect: (selection: HoldMenuReactionSelection) => void;
-  onMorePress?: () => void;
+  onMorePress?: (() => void) | undefined;
 }
 
 export interface HoldMenuConfig {
-  actions?: readonly HoldMenuActionEntry[];
-  reactions?: HoldMenuReactionsConfig | null;
+  actions?: readonly HoldMenuActionEntry[] | undefined;
+  reactions?: HoldMenuReactionsConfig | null | undefined;
 }
 
 export type HoldMenuSource =
   | {
-      actions?: readonly HoldMenuActionEntry[];
-      reactions?: HoldMenuReactionsConfig | null;
+      actions?: readonly HoldMenuActionEntry[] | undefined;
+      reactions?: HoldMenuReactionsConfig | null | undefined;
       getMenu?: never;
     }
   | {
@@ -134,19 +147,23 @@ export type HoldMenuWrapperProps = Omit<ViewProps, "style"> & {
 
 export type HoldMenuCloseReason = "picked" | "dismissed" | "cancelled";
 
+export type HoldMenuFocusTarget =
+  | RefObject<ComponentRef<typeof View> | null>
+  | (() => ComponentRef<typeof View> | null);
+
 export type HoldMenuProps = HoldMenuWrapperProps &
   HoldMenuSource & {
     /** Required unique identity for list recycling safety (FlatList, FlashList, LegendList). */
     itemKey: string;
     /** Semantic horizontal alignment (resolved against I18nManager.isRTL). Default: "leading". */
-    alignment?: "leading" | "trailing";
-    disabled?: boolean;
-    theme?: Partial<HoldMenuTheme>;
-    returnFocusRef?: RefObject<ComponentRef<typeof View> | null>;
-    onHoldStart?: () => void;
-    onOpen?: () => void;
-    onClose?: (reason: HoldMenuCloseReason) => void;
-    ref?: Ref<HoldMenuHandle>;
+    alignment?: "leading" | "trailing" | undefined;
+    disabled?: boolean | undefined;
+    theme?: Partial<HoldMenuTheme> | undefined;
+    returnFocusRef?: HoldMenuFocusTarget | undefined;
+    onHoldStart?: (() => void) | undefined;
+    onOpen?: (() => void) | undefined;
+    onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
+    ref?: Ref<HoldMenuHandle> | undefined;
     children: ReactNode;
   };
 
@@ -158,7 +175,7 @@ export interface HoldMenuHandle {
 export interface HoldMenuKeyboardAdapter {
   isVisible: () => boolean;
   dismiss: () => Promise<void>;
-  pauseForEmojiKeyboard?: () => Promise<() => void>;
+  pauseForEmojiKeyboard?: (() => Promise<() => void | Promise<void>>) | undefined;
 }
 
 export interface HoldMenuLabels {
@@ -169,10 +186,10 @@ export interface HoldMenuLabels {
 }
 
 export interface HoldMenuProviderProps {
-  theme?: HoldMenuTheme;
-  keyboardAdapter?: HoldMenuKeyboardAdapter;
-  androidIconFont?: string;
-  labels?: Partial<HoldMenuLabels>;
+  theme?: HoldMenuTheme | undefined;
+  keyboardAdapter?: HoldMenuKeyboardAdapter | undefined;
+  androidIconFont?: string | undefined;
+  labels?: Partial<HoldMenuLabels> | undefined;
   children: ReactNode;
 }
 

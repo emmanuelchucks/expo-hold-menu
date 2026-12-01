@@ -20,8 +20,8 @@ import type {
 
 export interface FrozenHoldCallbacks {
   actions: Map<string, () => void>;
-  onSelectEmoji?: (emoji: string) => void;
-  onMorePress?: () => void;
+  onSelectEmoji?: ((emoji: string) => void) | undefined;
+  onMorePress?: (() => void) | undefined;
 }
 
 export interface NormalizedMenu {
@@ -158,9 +158,9 @@ function serializeTheme(
 export function normalizeMenu(params: {
   config: HoldMenuConfig;
   token: number;
-  theme?: HoldMenuTheme;
+  theme?: HoldMenuTheme | undefined;
   labels: HoldMenuLabels;
-  androidIconFont?: string;
+  androidIconFont?: string | undefined;
 }): NormalizedMenu {
   const { config, token, theme, labels, androidIconFont } = params;
   const sections = normalizeSections(config.actions);

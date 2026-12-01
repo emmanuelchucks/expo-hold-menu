@@ -1,4 +1,4 @@
-import type { ComponentRef, ReactNode, Ref, RefObject } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import {
   Children,
   isValidElement,
@@ -52,6 +52,7 @@ import type {
   HoldMenuActionEntry,
   HoldMenuCloseReason,
   HoldMenuConfig,
+  HoldMenuFocusTarget,
   HoldMenuHandle,
   HoldMenuProps,
   HoldMenuReactionsConfig,
@@ -61,17 +62,17 @@ import type {
 
 interface HoldMenuCoreProps extends HoldMenuWrapperProps {
   itemKey: string;
-  alignment?: "leading" | "trailing";
-  disabled?: boolean;
-  theme?: Partial<HoldMenuTheme>;
-  returnFocusRef?: RefObject<ComponentRef<typeof View> | null>;
-  onHoldStart?: () => void;
-  onOpen?: () => void;
-  onClose?: (reason: HoldMenuCloseReason) => void;
-  ref?: Ref<HoldMenuHandle>;
-  actions?: readonly HoldMenuActionEntry[];
-  reactions?: HoldMenuReactionsConfig | null;
-  lazyGetMenu?: () => HoldMenuConfig | null;
+  alignment?: "leading" | "trailing" | undefined;
+  disabled?: boolean | undefined;
+  theme?: Partial<HoldMenuTheme> | undefined;
+  returnFocusRef?: HoldMenuFocusTarget | undefined;
+  onHoldStart?: (() => void) | undefined;
+  onOpen?: (() => void) | undefined;
+  onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
+  ref?: Ref<HoldMenuHandle> | undefined;
+  actions?: readonly HoldMenuActionEntry[] | undefined;
+  reactions?: HoldMenuReactionsConfig | null | undefined;
+  lazyGetMenu?: (() => HoldMenuConfig | null) | undefined;
   children: ReactNode;
 }
 
@@ -141,7 +142,7 @@ function HoldMenuCore({
   const stageRef = useRef<HoldMenuStage>("resting");
   const activeTokenRef = useRef<number>(0);
   const frozenCallbacksRef = useRef<{ token: number; callbacks: FrozenHoldCallbacks } | null>(null);
-  const emojiResumeRef = useRef<(() => void) | null>(null);
+  const emojiResumeRef = useRef<(() => void | Promise<void>) | null>(null);
   const warnedConflictsRef = useRef<string | null>(null);
 
   const isLazy = lazyGetMenu !== undefined;
@@ -199,12 +200,13 @@ function HoldMenuCore({
     [controller, itemKey],
   );
 
-  const resumeEmojiKeyboardIfPaused = useCallback(() => {
+  const resumeEmojiKeyboardIfPaused = useCallback((): void | Promise<void> => {
     const resume = emojiResumeRef.current;
     if (resume) {
       emojiResumeRef.current = null;
-      resume();
+      return resume();
     }
+    return undefined;
   }, []);
 
   // Reset transient state if this row is recycled for a new itemKey.
@@ -341,15 +343,25 @@ function HoldMenuCore({
     }) => {
       const frozen = frozenCallbacksRef.current;
       if (!frozen) return;
-      if (nativeEvent.kind === "emoji") {
-        frozen.callbacks.onSelectEmoji?.(nativeEvent.emoji);
-      } else if (nativeEvent.kind === "action") {
-        frozen.callbacks.actions.get(nativeEvent.id)?.();
-      } else if (nativeEvent.kind === "more") {
-        frozen.callbacks.onMorePress?.();
+      const run = () => {
+        if (nativeEvent.kind === "emoji") {
+          frozen.callbacks.onSelectEmoji?.(nativeEvent.emoji);
+        } else if (nativeEvent.kind === "action") {
+          frozen.callbacks.actions.get(nativeEvent.id)?.();
+        } else if (nativeEvent.kind === "more") {
+          frozen.callbacks.onMorePress?.();
+        }
+      };
+      // If KeyboardProvider was paused for the iOS "+" emoji keyboard, re-enable it BEFORE
+      // running the picked action (e.g. Reply/Edit focusing the composer).
+      const resumed = resumeEmojiKeyboardIfPaused();
+      if (resumed && typeof (resumed as Promise<void>).then === "function") {
+        void (resumed as Promise<void>).then(run);
+      } else {
+        run();
       }
     },
-    [],
+    [resumeEmojiKeyboardIfPaused],
   );
 
   const handleEmojiKeyboard = useCallback(
@@ -387,11 +399,19 @@ function HoldMenuCore({
       setLazyPayload(null);
       updateStage("resting");
 
-      const focusTarget = returnFocusRef?.current;
+      const focusTarget =
+        typeof returnFocusRef === "function" ? returnFocusRef() : returnFocusRef?.current;
       if (focusTarget) {
-        const tag = findNodeHandle(focusTarget);
-        if (typeof tag === "number") {
-          AccessibilityInfo.setAccessibilityFocus(tag);
+        const a11y = AccessibilityInfo as typeof AccessibilityInfo & {
+          sendAccessibilityEvent?: (handle: ComponentRef<typeof View>, eventType: "focus") => void;
+        };
+        if (typeof a11y.sendAccessibilityEvent === "function") {
+          a11y.sendAccessibilityEvent(focusTarget, "focus");
+        } else {
+          const tag = findNodeHandle(focusTarget);
+          if (typeof tag === "number") {
+            AccessibilityInfo.setAccessibilityFocus(tag);
+          }
         }
       }
 

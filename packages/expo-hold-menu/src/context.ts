@@ -7,9 +7,9 @@ import type {
 } from "./types";
 
 export interface HoldMenuProviderValue {
-  theme?: HoldMenuTheme;
+  theme?: HoldMenuTheme | undefined;
   keyboardAdapter: HoldMenuKeyboardAdapter;
-  androidIconFont?: string;
+  androidIconFont?: string | undefined;
   labels: HoldMenuLabels;
 }
 

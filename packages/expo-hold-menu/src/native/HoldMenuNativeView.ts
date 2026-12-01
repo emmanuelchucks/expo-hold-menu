@@ -4,48 +4,48 @@ import { requireOptionalNativeModule, requireNativeViewManager } from "expo-modu
 import type { HoldMenuHandle } from "../types";
 
 export interface NativeColorSet {
-  surface?: ColorValue | number;
-  surfaceBorder?: ColorValue | number;
-  text?: ColorValue | number;
-  secondaryText?: ColorValue | number;
-  destructive?: ColorValue | number;
-  highlight?: ColorValue | number;
-  reactionSelected?: ColorValue | number;
-  separator?: ColorValue | number;
-  scrim?: ColorValue | number;
+  surface?: ColorValue | number | undefined;
+  surfaceBorder?: ColorValue | number | undefined;
+  text?: ColorValue | number | undefined;
+  secondaryText?: ColorValue | number | undefined;
+  destructive?: ColorValue | number | undefined;
+  highlight?: ColorValue | number | undefined;
+  reactionSelected?: ColorValue | number | undefined;
+  separator?: ColorValue | number | undefined;
+  scrim?: ColorValue | number | undefined;
 }
 
 export interface NativeThemeRecord {
-  colorScheme?: string;
-  androidDynamicColor?: boolean;
-  lightColors?: NativeColorSet;
-  darkColors?: NativeColorSet;
-  backdropKind?: string;
-  iosBlurStyle?: string;
-  androidBlurRadius?: number;
-  panelRadius?: number;
-  barRadius?: number;
-  fontFamily?: string;
-  titleSize?: number;
-  subtitleSize?: number;
-  emojiSize?: number;
-  maxFontSizeMultiplier?: number;
-  hapticsEnabled?: boolean;
-  openMs?: number;
-  closeMs?: number;
-  touchMs?: number;
-  androidIconFont?: string;
+  colorScheme?: string | undefined;
+  androidDynamicColor?: boolean | undefined;
+  lightColors?: NativeColorSet | undefined;
+  darkColors?: NativeColorSet | undefined;
+  backdropKind?: string | undefined;
+  iosBlurStyle?: string | undefined;
+  androidBlurRadius?: number | undefined;
+  panelRadius?: number | undefined;
+  barRadius?: number | undefined;
+  fontFamily?: string | undefined;
+  titleSize?: number | undefined;
+  subtitleSize?: number | undefined;
+  emojiSize?: number | undefined;
+  maxFontSizeMultiplier?: number | undefined;
+  hapticsEnabled?: boolean | undefined;
+  openMs?: number | undefined;
+  closeMs?: number | undefined;
+  touchMs?: number | undefined;
+  androidIconFont?: string | undefined;
 }
 
 export interface NativeActionItemRecord {
   id: string;
   title: string;
-  subtitle?: string;
-  iosIcon?: string;
-  androidIconKind?: "builtin" | "symbol" | "drawable";
-  androidIconName?: string;
-  androidIconFont?: string;
-  mirrorInRTL?: boolean;
+  subtitle?: string | undefined;
+  iosIcon?: string | undefined;
+  androidIconKind?: "builtin" | "symbol" | "drawable" | undefined;
+  androidIconName?: string | undefined;
+  androidIconFont?: string | undefined;
+  mirrorInRTL?: boolean | undefined;
   destructive: boolean;
   disabled: boolean;
   checked: boolean;
@@ -53,7 +53,7 @@ export interface NativeActionItemRecord {
 
 export interface NativeSectionRecord {
   id: string;
-  title?: string;
+  title?: string | undefined;
   items: NativeActionItemRecord[];
 }
 
@@ -73,9 +73,9 @@ export interface NativeLabelsRecord {
 export interface NativeMenuPayload {
   token: number;
   sections: NativeSectionRecord[];
-  reactions?: NativeReactionsRecord | null;
-  theme?: NativeThemeRecord;
-  labels?: NativeLabelsRecord;
+  reactions?: NativeReactionsRecord | null | undefined;
+  theme?: NativeThemeRecord | undefined;
+  labels?: NativeLabelsRecord | undefined;
 }
 
 export interface NativeHoldMenuHandle extends HoldMenuHandle {
@@ -113,8 +113,10 @@ export interface NativeHoldMenuViewProps extends ViewProps {
   }) => void;
   onClose?: (event: { nativeEvent: { itemKey: string; reason: string } }) => void;
   onEmojiKeyboard?: (event: { nativeEvent: { itemKey: string } }) => void;
-  onFingerMove?: (event: { nativeEvent: { x: number; y: number } }) => void;
-  onFingerRelease?: (event: { nativeEvent: { x?: number | null; y?: number | null } }) => void;
+  onFingerMove?: ((event: { nativeEvent: { x: number; y: number } }) => void) | undefined;
+  onFingerRelease?:
+    | ((event: { nativeEvent: { x?: number | null; y?: number | null } }) => void)
+    | undefined;
   ref?: Ref<NativeHoldMenuHandle>;
   children: ReactNode;
 }
