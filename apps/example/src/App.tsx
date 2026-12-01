@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
+  Keyboard,
   Platform,
   Pressable,
   SafeAreaView,
@@ -11,6 +12,7 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { HoldMenuProvider } from "expo-hold-menu";
+import type { HoldMenuKeyboardAdapter } from "expo-hold-menu";
 import { ChatScreen } from "./ChatScreen";
 import { CUSTOM_THEMES } from "./data";
 import { PrimitivesScreen } from "./PrimitivesScreen";
@@ -31,6 +33,24 @@ export function App() {
   const [tab, setTab] = useState<TabId>("chat");
   const [themeKey, setThemeKey] = useState<string>("system");
   const [lastEvent, setLastEvent] = useState<string>("Long-press any bubble to open the menu");
+  const [keyboardPaused, setKeyboardPaused] = useState(false);
+
+  const keyboardAdapter = useMemo<HoldMenuKeyboardAdapter>(
+    () => ({
+      isVisible: () => (typeof Keyboard.isVisible === "function" ? Keyboard.isVisible() : false),
+      dismiss: async () => {
+        Keyboard.dismiss();
+      },
+      pauseForEmojiKeyboard: async () => {
+        setKeyboardPaused(true);
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        });
+        return () => setKeyboardPaused(false);
+      },
+    }),
+    [],
+  );
 
   const selectedTheme = CUSTOM_THEMES[themeKey]?.theme ?? { colorScheme: "system" as const };
   const dark =
@@ -47,7 +67,7 @@ export function App() {
   const subtext = dark ? "#9CA3AF" : "#6B7280";
 
   return (
-    <HoldMenuProvider theme={selectedTheme}>
+    <HoldMenuProvider keyboardAdapter={keyboardAdapter} theme={selectedTheme}>
       <SafeAreaView style={[styles.safe, { backgroundColor: headerBg }]}>
         <StatusBar style={dark ? "light" : "dark"} />
         <View style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}>
@@ -75,7 +95,9 @@ export function App() {
         </View>
 
         <View style={styles.body}>
-          {tab === "chat" && <ChatScreen dark={dark} onLog={handleLog} />}
+          {tab === "chat" && (
+            <ChatScreen dark={dark} keyboardPaused={keyboardPaused} onLog={handleLog} />
+          )}
           {tab === "primitives" && <PrimitivesScreen dark={dark} onLog={handleLog} />}
           {tab === "theme" && (
             <ThemeScreen

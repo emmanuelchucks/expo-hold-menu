@@ -92,6 +92,7 @@ export interface NativeHoldMenuViewProps extends ViewProps {
   hideSourceWhileHeld: boolean;
   trackFinger: boolean;
   hapticsEnabled: boolean;
+  canPauseKeyboard?: boolean;
   declarativePayload?: NativeMenuPayload | null;
   menuPayload?: NativeMenuPayload | null;
   atRest: boolean;

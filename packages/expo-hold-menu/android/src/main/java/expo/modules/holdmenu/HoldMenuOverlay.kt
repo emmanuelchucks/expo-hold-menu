@@ -234,10 +234,16 @@ class HoldMenuOverlay(
   fun close(pick: HoldMenuPick?, fade: Boolean = false) {
     if (closing) return
     picked = pick
-    val rest = if (fade || reduceMotion) null else restingFrame()
-    back = rest
-    backClip = if (rest != null) restingClip() else null
-    if (rest == null) fading()
+    val candidate = if (fade || reduceMotion) null else restingFrame()
+    val clip = if (candidate != null) (restingClip() ?: sourceClip) else null
+    val visibleBack = if (candidate != null && clip != null && candidate.bottom > clip.top && candidate.top < clip.bottom) {
+      candidate
+    } else {
+      null
+    }
+    back = visibleBack
+    backClip = if (visibleBack != null) clip else null
+    if (visibleBack == null) fading()
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
   }
@@ -592,63 +598,64 @@ class HoldMenuOverlay(
             }
           }
           val shown = placement
+          if (shown == null) {
+            drawStrips()
+            return@drawBehind
+          }
           val p = progress.value.coerceIn(0f, 1f)
+          val rest = shown.scale.toFloat()
+          val h = size.height
+          val fadingOut = reduceMotion || (closing && back == null)
           val activeClip = if (closing && back != null) (backClip ?: sourceClip) else sourceClip
           val startFrame = if (closing && back != null) (back ?: from) else from
 
-          fun DrawScope.drawWithOptionalCut() {
-            if (shown == null || shown.arrangement != HoldMenuArrangement.CUT) {
-              drawStrips()
-              return
-            }
-            val rest = shown.scale.toFloat()
-            val fade = CUT_FADE * density / rest
-            val cut = (shown.copy.height * density).toFloat() / rest
-            val visibleBottom = max(fade, (activeClip.bottom - startFrame.top).toFloat())
-            val startEnd = min(size.height + fade, visibleBottom + fade)
-            val end = if (!reduceMotion && !(closing && back == null)) {
-              cut + (startEnd - cut) * (1f - p)
-            } else {
-              cut
-            }
-            val solidBottom = max(0f, end - fade)
-            clipRect(bottom = solidBottom) { drawStrips() }
-            val band = androidx.compose.ui.geometry.Rect(0f, solidBottom, size.width, end)
-            if (band.height > 0.5f) {
-              drawIntoCanvas { canvas ->
-                canvas.saveLayer(band, Paint())
-                clipRect(top = band.top, bottom = band.bottom) { drawStrips() }
-                drawRect(
-                  Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = band.top, endY = band.bottom),
-                  topLeft = band.topLeft,
-                  size = band.size,
-                  blendMode = BlendMode.DstIn,
-                )
-                canvas.restore()
-              }
-            }
+          // Single visible window W(p) interpolated linearly on the same clock `p` as the flight.
+          val restTop = (shown.copy.y * density).toFloat()
+          val restBottom = ((shown.copy.y + shown.copy.height) * density).toFloat()
+          val listTop = (maxOf(startFrame.top, activeClip.top) - origin[1]).toFloat()
+          val listBottom = (minOf(startFrame.bottom, activeClip.bottom) - origin[1]).toFloat()
+          val hasListWindow = listBottom > listTop
+          val winTop = if (fadingOut || !hasListWindow) restTop else listTop + (restTop - listTop) * p
+          val winBottom = if (fadingOut || !hasListWindow) restBottom else listBottom + (restBottom - listBottom) * p
+
+          val targetCenterY = (shown.copy.y * density + h * rest / 2.0).toFloat()
+          val startCenterY = startFrame.top - origin[1].toFloat() + h / 2f
+          val startScale = if (closing) 1f else shownScale
+          val centerY = if (fadingOut) targetCenterY else startCenterY + (targetCenterY - startCenterY) * p
+          val scale = (if (fadingOut) rest else startScale + (rest - startScale) * p).coerceAtLeast(0.01f)
+
+          val localTop = h / 2f + (winTop - centerY) / scale
+          val localBottom = h / 2f + (winBottom - centerY) / scale
+
+          if (shown.arrangement != HoldMenuArrangement.CUT) {
+            val aa = 2f * density / scale
+            val clipTop = if (!fadingOut && startFrame.top < activeClip.top) localTop else localTop - aa
+            val clipBottom = if (!fadingOut && startFrame.bottom > activeClip.bottom) localBottom else localBottom + aa
+            clipRect(top = clipTop, bottom = clipBottom) { drawStrips() }
+            return@drawBehind
           }
 
-          val overflowsClip = startFrame.top < activeClip.top || startFrame.bottom > activeClip.bottom
-          if (shown != null && overflowsClip && !reduceMotion && !(closing && back == null) && p < 0.999f) {
-            val rest = shown.scale.toFloat()
-            val h = size.height
-            val targetCenterY = (shown.copy.y * density + h * rest / 2.0).toFloat()
-            val startCenterY = startFrame.top - origin[1].toFloat() + h / 2f
-            val startScale = if (closing) 1f else shownScale
-            val centerY = startCenterY + (targetCenterY - startCenterY) * p
-            val scale = (startScale + (rest - startScale) * p).coerceAtLeast(0.01f)
-            val clipTop0 = (activeClip.top - origin[1]).toFloat()
-            val clipBottom0 = (activeClip.bottom - origin[1]).toFloat()
-            val hostHeight = hostContainer.height.toFloat().coerceAtLeast(1f)
-            val clipProgress = if (closing) ((p - 0.35f) / 0.65f).coerceIn(0f, 1f) else p
-            val clipTopNow = clipTop0 * (1f - clipProgress)
-            val clipBottomNow = clipBottom0 + (hostHeight - clipBottom0) * clipProgress
-            val localTop = h / 2f + (clipTopNow - centerY) / scale
-            val localBottom = h / 2f + (clipBottomNow - centerY) / scale
-            clipRect(top = localTop, bottom = localBottom) { drawWithOptionalCut() }
-          } else {
-            drawWithOptionalCut()
+          val fadeHeight = CUT_FADE * density / scale
+          val fadeStrength = if (fadingOut) 1f else p
+          val solidBottom = max(localTop, localBottom - fadeHeight)
+          clipRect(top = localTop, bottom = solidBottom) { drawStrips() }
+          val band = androidx.compose.ui.geometry.Rect(0f, solidBottom, size.width, localBottom)
+          if (band.height > 0.5f) {
+            drawIntoCanvas { canvas ->
+              canvas.saveLayer(band, Paint())
+              clipRect(top = band.top, bottom = band.bottom) { drawStrips() }
+              drawRect(
+                Brush.verticalGradient(
+                  listOf(Color.Black, Color.Black.copy(alpha = 1f - fadeStrength)),
+                  startY = band.top,
+                  endY = band.bottom,
+                ),
+                topLeft = band.topLeft,
+                size = band.size,
+                blendMode = BlendMode.DstIn,
+              )
+              canvas.restore()
+            }
           }
         },
     )

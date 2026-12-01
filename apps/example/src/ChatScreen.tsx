@@ -16,10 +16,11 @@ import type { ChatMessage } from "./data";
 
 interface ChatScreenProps {
   dark: boolean;
+  keyboardPaused?: boolean;
   onLog: (event: string) => void;
 }
 
-export function ChatScreen({ dark, onLog }: ChatScreenProps) {
+export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [draft, setDraft] = useState("");
@@ -171,6 +172,7 @@ export function ChatScreen({ dark, onLog }: ChatScreenProps) {
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
+      enabled={!keyboardPaused}
       keyboardVerticalOffset={Platform.OS === "ios" ? 96 : 0}
       style={[styles.container, { backgroundColor: bg }]}
     >

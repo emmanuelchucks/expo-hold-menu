@@ -47,6 +47,9 @@ public class HoldMenuModule: Module {
       Prop("hapticsEnabled") { (view, enabled: Bool) in
         view.hapticsEnabled = enabled
       }
+      Prop("canPauseKeyboard") { (view, canPause: Bool) in
+        view.canPauseKeyboard = canPause
+      }
       Prop("declarativePayload") { (view, payload: HoldMenuPayloadRecord?) in
         view.declarativePayload = payload
       }

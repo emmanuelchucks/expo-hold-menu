@@ -474,6 +474,7 @@ function HoldMenuCore({
       <NativeHoldMenuView
         alignRight={alignRight}
         atRest={atRest}
+        canPauseKeyboard={Boolean(keyboardAdapter.pauseForEmojiKeyboard)}
         declarativePayload={isLazy ? null : (declarativeNormalized?.payload ?? null)}
         disabled={effectiveDisabled}
         hapticsEnabled={mergedTheme?.haptics?.enabled ?? true}

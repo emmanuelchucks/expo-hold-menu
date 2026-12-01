@@ -38,6 +38,7 @@ final class HoldMenuView: ExpoView {
   var hideSourceWhileHeld: Bool = false
   var trackFinger: Bool = false
   var hapticsEnabled: Bool = true
+  var canPauseKeyboard: Bool = false
   var declarativePayload: HoldMenuPayloadRecord?
 
   private let content = UIView()
@@ -479,9 +480,11 @@ final class HoldMenuView: ExpoView {
     overlay.onFading = { [weak self] in self?.content.isHidden = false }
     overlay.onLanded = { [weak self] in self?.content.isHidden = false }
     overlay.onClosed = { [weak self] picked in self?.overlayClosed(picked) }
-    overlay.onWantsEmojiKeyboard = { [weak self] in
-      guard let self else { return }
-      self.onEmojiKeyboard(["itemKey": self.itemKey])
+    if canPauseKeyboard {
+      overlay.onWantsEmojiKeyboard = { [weak self] in
+        guard let self else { return }
+        self.onEmojiKeyboard(["itemKey": self.itemKey])
+      }
     }
 
     hostView.addSubview(overlay)
