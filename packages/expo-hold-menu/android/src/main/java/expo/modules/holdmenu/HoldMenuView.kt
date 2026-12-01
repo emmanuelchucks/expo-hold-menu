@@ -1,22 +1,65 @@
 package expo.modules.holdmenu
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.HardwareRenderer
+import android.graphics.Matrix
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.RenderNode
+import android.hardware.HardwareBuffer
+import android.media.ImageReader
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.Window
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.LifecycleOwner
+import androidx.savedstate.SavedStateRegistryOwner
+import com.facebook.react.uimanager.events.NativeGestureUtil
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * M0 native view skeleton for expo-hold-menu on Android.
- * M3 fills in gesture ownership, coordinator locking, bounded snapshots, and Compose overlay.
+ * Native Android wrapper around the wrapped item (powers both <HoldMenu> and <HoldSurface>).
+ * Derives host window/container from its own rootView (works inside RN <Modal> Dialog windows),
+ * handles multi-touch cancellation, TalkBack ACTION_LONG_CLICK, full-matrix rect mapping,
+ * bounded HardwareRenderer strip capture, and SurfaceView PixelCopy compositing.
  */
 class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var itemKey: String = ""
+    set(value) {
+      if (field != value) handleRecycle()
+      field = value
+    }
   var alignRight: Boolean = false
   var rtl: Boolean = false
   var disabled: Boolean = false
+  var lazyMenu: Boolean = false
   var headless: Boolean = false
   var hideSourceWhileHeld: Boolean = false
   var trackFinger: Boolean = false
+  var hapticsEnabled: Boolean = true
+  var declarativePayload: HoldMenuPayloadRecord? = null
 
   private val onHoldStart by EventDispatcher()
   private val onOpen by EventDispatcher()
@@ -25,22 +68,630 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private val onFingerMove by EventDispatcher()
   private val onFingerRelease by EventDispatcher()
 
+  private sealed interface Stage {
+    data object Resting : Stage
+    class Pressing(val downX: Float, val downY: Float, val fire: Runnable) : Stage
+    class Waiting(
+      val holdToken: Long,
+      var finger: Pair<Float, Float>?,
+      var payload: HoldMenuPayloadRecord?,
+      var atRestReady: Boolean,
+      var atRestCap: Runnable?,
+      val hardTimeout: Runnable,
+    ) : Stage
+    class HeadlessActive(val holdToken: Long, var fingerDown: Boolean) : Stage
+    class Open(val holdToken: Long, val overlay: HoldMenuOverlay, var fingerDown: Boolean) : Stage
+  }
+
+  private var stage: Stage = Stage.Resting
+  private var coordinatorToken: Long? = null
+
+  private val slop = ViewConfiguration.get(context).scaledTouchSlop
+  private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
+  private val shrinkRunnable = Runnable { animatePress(true) }
+
   init {
     clipChildren = false
+    isLongClickable = true
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    if (!disabled) {
+      info.isLongClickable = true
+      info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
+    }
+  }
+
+  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+    if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK && !disabled) {
+      return begin(null)
+    }
+    return super.performAccessibilityAction(action, arguments)
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (disabled && stage is Stage.Resting) {
+      return super.dispatchTouchEvent(event)
+    }
+    when (val now = stage) {
+      is Stage.Resting -> if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
+          grab(event)
+          begin(null)
+          return true
+        }
+        val start = MotionEvent.obtain(event)
+        val fire = Runnable {
+          grab(start)
+          begin(start.rawX to start.rawY)
+          start.recycle()
+        }
+        stage = Stage.Pressing(event.rawX, event.rawY, fire)
+        postDelayed(fire, longPressTimeout)
+        postDelayed(shrinkRunnable, REST_BEFORE_SHRINK_MS)
+      }
+
+      is Stage.Pressing -> when (event.actionMasked) {
+        MotionEvent.ACTION_POINTER_DOWN -> stopPressing(now)
+        MotionEvent.ACTION_MOVE ->
+          if (hypot(event.rawX - now.downX, event.rawY - now.downY) > slop) stopPressing(now)
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stopPressing(now)
+      }
+
+      is Stage.Waiting -> {
+        when (event.actionMasked) {
+          MotionEvent.ACTION_MOVE -> if (now.finger != null) now.finger = event.rawX to event.rawY
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> now.finger = null
+        }
+        return true
+      }
+
+      is Stage.HeadlessActive -> {
+        if (!now.fingerDown) return super.dispatchTouchEvent(event)
+        when (event.actionMasked) {
+          MotionEvent.ACTION_MOVE ->
+            if (trackFinger) onFingerMove(mapOf("x" to event.rawX.toDouble(), "y" to event.rawY.toDouble()))
+          MotionEvent.ACTION_UP -> {
+            now.fingerDown = false
+            onFingerRelease(mapOf("x" to event.rawX.toDouble(), "y" to event.rawY.toDouble()))
+            resetToResting("dismissed")
+          }
+          MotionEvent.ACTION_CANCEL -> {
+            now.fingerDown = false
+            onFingerRelease(emptyMap())
+            resetToResting("cancelled")
+          }
+        }
+        return true
+      }
+
+      is Stage.Open -> {
+        if (!now.fingerDown) return super.dispatchTouchEvent(event)
+        when (event.actionMasked) {
+          MotionEvent.ACTION_MOVE -> now.overlay.track(event.rawX, event.rawY)
+          MotionEvent.ACTION_UP -> {
+            now.fingerDown = false
+            now.overlay.letGo(event.rawX to event.rawY)
+          }
+          MotionEvent.ACTION_CANCEL -> {
+            now.fingerDown = false
+            now.overlay.letGo(null)
+          }
+        }
+        return true
+      }
+    }
+    super.dispatchTouchEvent(event)
+    return true
+  }
+
+  private fun stopPressing(pressing: Stage.Pressing) {
+    removeCallbacks(pressing.fire)
+    removeCallbacks(shrinkRunnable)
+    stage = Stage.Resting
+    animatePress(false)
+  }
+
+  private fun animatePress(down: Boolean) {
+    if (stage !is Stage.Pressing && stage !is Stage.Resting) return
+    val scale = if (down) PRESSED_SCALE else 1f
+    animate().scaleX(scale).scaleY(scale).setDuration(200).start()
+  }
+
+  private fun grab(event: MotionEvent) {
+    parent?.requestDisallowInterceptTouchEvent(true)
+    NativeGestureUtil.notifyNativeGestureStarted(this, event)
+    val cancel = MotionEvent.obtain(event)
+    cancel.action = MotionEvent.ACTION_CANCEL
+    super.dispatchTouchEvent(cancel)
+    cancel.recycle()
+  }
+
+  // MARK: - Imperative & Prop Entrypoints
+
+  fun openProgrammatically(): Boolean = begin(null)
+
+  fun closeProgrammatically(): Boolean = when (val now = stage) {
+    is Stage.Resting -> false
+    is Stage.Pressing -> {
+      stopPressing(now)
+      true
+    }
+    is Stage.Waiting -> {
+      now.atRestCap?.let { removeCallbacks(it) }
+      removeCallbacks(now.hardTimeout)
+      resetToResting("dismissed")
+      true
+    }
+    is Stage.HeadlessActive -> {
+      resetToResting("dismissed")
+      true
+    }
+    is Stage.Open -> {
+      now.overlay.close(null)
+      true
+    }
+  }
+
+  fun back() {
+    when (val now = stage) {
+      is Stage.Open -> now.overlay.back()
+      is Stage.Waiting -> {
+        now.atRestCap?.let { removeCallbacks(it) }
+        removeCallbacks(now.hardTimeout)
+        resetToResting("dismissed")
+      }
+      is Stage.HeadlessActive -> resetToResting("dismissed")
+      is Stage.Resting, is Stage.Pressing -> Unit
+    }
+  }
+
+  fun cancelHold() {
+    when (val now = stage) {
+      is Stage.Waiting -> {
+        now.atRestCap?.let { removeCallbacks(it) }
+        removeCallbacks(now.hardTimeout)
+        resetToResting("cancelled")
+      }
+      is Stage.HeadlessActive -> resetToResting("cancelled")
+      is Stage.Resting, is Stage.Pressing, is Stage.Open -> Unit
+    }
+  }
+
   fun setAtRest(atRest: Boolean) {
-    if (atRest) Unit
+    val waiting = stage as? Stage.Waiting ?: return
+    if (!atRest || waiting.atRestReady) return
+    waiting.atRestReady = true
+    waiting.atRestCap?.let { removeCallbacks(it) }
+    waiting.atRestCap = null
+    if (waiting.payload != null) {
+      post { presentIfReady(waiting.holdToken) }
+    }
   }
 
-  fun openProgrammatically(): Boolean {
-    if (disabled || !isAttachedToWindow) return false
-    return false
+  fun setMenuPayload(payload: HoldMenuPayloadRecord) {
+    val waiting = stage as? Stage.Waiting ?: return
+    if (payload.token != 0.0 && payload.token.toLong() != waiting.holdToken) return
+    waiting.payload = payload
+    if (waiting.atRestReady) {
+      waiting.atRestCap?.let { removeCallbacks(it) }
+      waiting.atRestCap = null
+      post { presentIfReady(waiting.holdToken) }
+    } else if (waiting.atRestCap == null) {
+      val cap = Runnable { presentIfReady(waiting.holdToken) }
+      waiting.atRestCap = cap
+      postDelayed(cap, AT_REST_CAP_MS)
+    }
   }
 
-  fun closeProgrammatically(): Boolean = false
+  // MARK: - Lifecycle
 
-  fun cancelHold() = Unit
+  private fun handleRecycle() {
+    when (val now = stage) {
+      is Stage.Resting -> {
+        animate().cancel()
+        scaleX = 1f
+        scaleY = 1f
+        alpha = 1f
+      }
+      is Stage.Pressing -> stopPressing(now)
+      is Stage.Waiting -> {
+        now.atRestCap?.let { removeCallbacks(it) }
+        removeCallbacks(now.hardTimeout)
+        resetToResting("cancelled")
+      }
+      is Stage.HeadlessActive -> resetToResting("cancelled")
+      is Stage.Open -> now.overlay.close(null, fade = true)
+    }
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    when (val now = stage) {
+      is Stage.Resting -> {
+        releaseCoordinator()
+        return
+      }
+      is Stage.Pressing -> {
+        removeCallbacks(now.fire)
+        removeCallbacks(shrinkRunnable)
+      }
+      is Stage.Waiting -> {
+        now.atRestCap?.let { removeCallbacks(it) }
+        removeCallbacks(now.hardTimeout)
+      }
+      is Stage.HeadlessActive -> Unit
+      is Stage.Open -> now.overlay.removeNow()
+    }
+    resetToResting("cancelled")
+  }
+
+  private fun resetToResting(reason: String?) {
+    animate().cancel()
+    scaleX = 1f
+    scaleY = 1f
+    alpha = 1f
+    stage = Stage.Resting
+    releaseCoordinator()
+    if (reason != null) {
+      onClose(mapOf("itemKey" to itemKey, "reason" to reason))
+    }
+  }
+
+  private fun releaseCoordinator() {
+    val token = coordinatorToken ?: return
+    HoldMenuCoordinator.release(token)
+    coordinatorToken = null
+  }
+
+  private fun begin(finger: Pair<Float, Float>?): Boolean {
+    if (disabled || stage is Stage.Waiting || stage is Stage.Open || stage is Stage.HeadlessActive || !isAttachedToWindow) {
+      return false
+    }
+    val token = HoldMenuCoordinator.tryAcquire(this) ?: return false
+    coordinatorToken = token
+
+    if (finger != null && hapticsEnabled) {
+      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    val frame = computeWindowFrame()
+    val density = resources.displayMetrics.density.toDouble()
+    val framePayload = mapOf(
+      "x" to frame.left / density,
+      "y" to frame.top / density,
+      "width" to frame.width() / density,
+      "height" to frame.height() / density,
+    )
+
+    if (headless) {
+      stage = Stage.HeadlessActive(holdToken = token, fingerDown = finger != null)
+      if (hideSourceWhileHeld) alpha = 0f
+      onHoldStart(mapOf("itemKey" to itemKey, "token" to token.toDouble(), "frame" to framePayload))
+      return true
+    }
+
+    val initialPayload = if (lazyMenu) null else declarativePayload
+    val hardTimeout = Runnable {
+      val current = stage as? Stage.Waiting ?: return@Runnable
+      if (current.holdToken != token) return@Runnable
+      Log.w(TAG, "getMenu() did not resolve within 1.0s for itemKey='$itemKey'; aborting hold.")
+      resetToResting("cancelled")
+    }
+    val atRestCap = if (initialPayload != null) {
+      Runnable { presentIfReady(token) }.also { postDelayed(it, AT_REST_CAP_MS) }
+    } else {
+      null
+    }
+
+    stage = Stage.Waiting(
+      holdToken = token,
+      finger = finger,
+      payload = initialPayload,
+      atRestReady = false,
+      atRestCap = atRestCap,
+      hardTimeout = hardTimeout,
+    )
+    postDelayed(hardTimeout, LAZY_MENU_TIMEOUT_MS)
+    onHoldStart(mapOf("itemKey" to itemKey, "token" to token.toDouble(), "frame" to framePayload))
+    return true
+  }
+
+  private fun presentIfReady(expectedToken: Long) {
+    val waiting = stage as? Stage.Waiting ?: return
+    if (waiting.holdToken != expectedToken) return
+    val payload = waiting.payload ?: return
+    waiting.atRestCap?.let { removeCallbacks(it) }
+    removeCallbacks(waiting.hardTimeout)
+
+    val host = resolveHost()
+    if (host == null || !isAttachedToWindow) {
+      resetToResting("cancelled")
+      return
+    }
+
+    val offer = HoldMenuOffer.from(payload, alignRight, rtl)
+    if (offer.isEmpty) {
+      resetToResting("cancelled")
+      return
+    }
+
+    val shownScale = scaleX
+    animate().cancel()
+    scaleX = 1f
+    scaleY = 1f
+
+    val frame = computeWindowFrame()
+    val windowHeightPx = host.container.height.coerceAtLeast(1)
+    val boundedCapture = frame.height() > windowHeightPx * 2
+    val maxCaptureHeightPx = if (boundedCapture) {
+      ceil(windowHeightPx / HoldMenuLayoutOptions.DEFAULT.minScale).toInt()
+    } else {
+      null
+    }
+
+    capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps ->
+      if (stage !== waiting) return@capturePicture
+      val overlay = HoldMenuOverlay(
+        context = context,
+        hostContainer = host.container,
+        blurTarget = host.blurTarget,
+        fallbackLifecycleOwner = host.activity as? LifecycleOwner,
+        fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
+        from = frame,
+        picture = bitmaps,
+        shownScale = shownScale,
+        boundedCapture = boundedCapture,
+        offer = offer,
+        finger = waiting.finger,
+        restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
+        fading = { alpha = 1f },
+        closed = { picked -> overlayClosed(picked) },
+      )
+      stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
+      overlay.attach()
+      alpha = 0f
+      onOpen(mapOf("itemKey" to itemKey))
+
+      HoldMenuDebugHooks.closeNextAfterMs?.let { after ->
+        HoldMenuDebugHooks.closeNextAfterMs = null
+        postDelayed({ overlay.close(null) }, after)
+      }
+    }
+  }
+
+  private fun overlayClosed(picked: HoldMenuPick?) {
+    alpha = 1f
+    stage = Stage.Resting
+    releaseCoordinator()
+    when (picked) {
+      is HoldMenuPick.Emoji -> {
+        onPick(mapOf("itemKey" to itemKey, "kind" to "emoji", "emoji" to picked.emoji))
+        onClose(mapOf("itemKey" to itemKey, "reason" to "picked"))
+      }
+      is HoldMenuPick.Action -> {
+        onPick(mapOf("itemKey" to itemKey, "kind" to "action", "id" to picked.id))
+        onClose(mapOf("itemKey" to itemKey, "reason" to "picked"))
+      }
+      is HoldMenuPick.More -> {
+        onPick(mapOf("itemKey" to itemKey, "kind" to "more"))
+        onClose(mapOf("itemKey" to itemKey, "reason" to "picked"))
+      }
+      null -> onClose(mapOf("itemKey" to itemKey, "reason" to "dismissed"))
+    }
+  }
+
+  // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping
+
+  private class HostWindow(
+    val container: ViewGroup,
+    val blurTarget: View,
+    val window: Window?,
+    val activity: Activity?,
+  )
+
+  private fun resolveHost(): HostWindow? {
+    val decor = rootView as? ViewGroup ?: return null
+    val content = decor.findViewById<ViewGroup>(android.R.id.content) ?: decor
+    val blurTarget = content.getChildAt(0) ?: content
+    val activity = appContext.currentActivity ?: findActivity(context)
+    val window = if (decor === activity?.window?.decorView) activity.window else null
+    return HostWindow(container = content, blurTarget = blurTarget, window = window, activity = activity)
+  }
+
+  private fun findActivity(ctx: Context): Activity? {
+    var current: Context? = ctx
+    while (current is ContextWrapper) {
+      if (current is Activity) return current
+      current = current.baseContext
+    }
+    return null
+  }
+
+  /**
+   * Maps all four corners through ancestor matrices so inverted lists (scaleY = -1) and
+   * transformed containers report accurate positive-width/height window bounds.
+   */
+  private fun computeWindowFrame(): Rect {
+    val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+    var current: View? = this
+    val matrix = Matrix()
+    while (current != null && current !== rootView) {
+      matrix.set(current.matrix)
+      matrix.postTranslate(current.left.toFloat() - current.scrollX.toFloat(), current.top.toFloat() - current.scrollY.toFloat())
+      matrix.mapRect(rect)
+      current = current.parent as? View
+    }
+    return Rect(
+      rect.left.roundToInt(),
+      rect.top.roundToInt(),
+      rect.right.roundToInt(),
+      rect.bottom.roundToInt(),
+    )
+  }
+
+  // MARK: - Bounded Strip Snapshot + SurfaceView Compositing
+
+  private fun capturePicture(
+    frame: Rect,
+    maxHeightPx: Int?,
+    hostWindow: Window?,
+    done: (List<Bitmap>) -> Unit,
+  ) {
+    if (width <= 0 || height <= 0) return done(emptyList())
+    val captureHeight = maxHeightPx?.let { min(height, it) } ?: height
+    if (Build.VERSION.SDK_INT >= 29) {
+      val strips = renderStripsApi29(captureHeight)
+      val surfaceViews = collectVisibleSurfaceViews(this)
+      if (surfaceViews.isEmpty() || strips.isEmpty()) {
+        return done(strips)
+      }
+      compositeSurfaceViews(strips, surfaceViews, done)
+      return
+    }
+    val win = hostWindow ?: return done(emptyList())
+    val clippedFrame = Rect(frame.left, frame.top, frame.right, frame.top + captureHeight)
+    val bitmap = Bitmap.createBitmap(width, captureHeight, Bitmap.Config.ARGB_8888)
+    postOnAnimation {
+      PixelCopy.request(
+        win,
+        clippedFrame,
+        bitmap,
+        { result -> done(if (result == PixelCopy.SUCCESS) listOf(bitmap) else emptyList()) },
+        Handler(Looper.getMainLooper()),
+      )
+    }
+  }
+
+  @androidx.annotation.RequiresApi(29)
+  private fun renderStripsApi29(captureHeight: Int): List<Bitmap> {
+    val pictureNode = RenderNode("hold-menu-picture")
+    pictureNode.setPosition(0, 0, width, captureHeight)
+    val canvas = pictureNode.beginRecording()
+    draw(canvas)
+    pictureNode.endRecording()
+
+    val stripNode = RenderNode("hold-menu-strip")
+    val renderer = HardwareRenderer()
+    renderer.setContentRoot(stripNode)
+    return try {
+      (0 until captureHeight step STRIP_PX).map { top ->
+        renderOneStrip(renderer, stripNode, pictureNode, top, min(STRIP_PX, captureHeight - top))
+          ?: return emptyList()
+      }
+    } finally {
+      renderer.destroy()
+      stripNode.discardDisplayList()
+      pictureNode.discardDisplayList()
+    }
+  }
+
+  @androidx.annotation.RequiresApi(29)
+  private fun renderOneStrip(
+    renderer: HardwareRenderer,
+    stripNode: RenderNode,
+    pictureNode: RenderNode,
+    top: Int,
+    stripHeight: Int,
+  ): Bitmap? {
+    stripNode.setPosition(0, 0, width, stripHeight)
+    val canvas = stripNode.beginRecording()
+    canvas.translate(0f, -top.toFloat())
+    canvas.drawRenderNode(pictureNode)
+    stripNode.endRecording()
+
+    val reader = ImageReader.newInstance(
+      width,
+      stripHeight,
+      PixelFormat.RGBA_8888,
+      1,
+      HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
+    )
+    return try {
+      renderer.setSurface(reader.surface)
+      renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+      reader.acquireNextImage()?.use { image ->
+        image.hardwareBuffer?.use { buffer ->
+          Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))
+            ?.copy(Bitmap.Config.ARGB_8888, true)
+        }
+      }
+    } finally {
+      renderer.setSurface(null)
+      reader.close()
+    }
+  }
+
+  private fun collectVisibleSurfaceViews(view: View): List<SurfaceView> {
+    val out = mutableListOf<SurfaceView>()
+    fun walk(v: View) {
+      if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return
+      if (v is SurfaceView && v.holder.surface.isValid) {
+        out.add(v)
+      } else if (v is ViewGroup) {
+        for (i in 0 until v.childCount) walk(v.getChildAt(i))
+      }
+    }
+    walk(view)
+    return out
+  }
+
+  /**
+   * Composites any visible SurfaceView children (e.g. expo-video, Skia) into the captured strips
+   * using public PixelCopy.request(SurfaceView, ...), so video bubbles never lift blank.
+   */
+  private fun compositeSurfaceViews(
+    strips: List<Bitmap>,
+    surfaceViews: List<SurfaceView>,
+    done: (List<Bitmap>) -> Unit,
+  ) {
+    val selfOrigin = IntArray(2).also { getLocationInWindow(it) }
+    val handler = Handler(Looper.getMainLooper())
+    var remaining = surfaceViews.size
+    for (sv in surfaceViews) {
+      val svOrigin = IntArray(2).also { sv.getLocationInWindow(it) }
+      val relX = (svOrigin[0] - selfOrigin[0]).toFloat()
+      val relY = (svOrigin[1] - selfOrigin[1]).toFloat()
+      val copy = Bitmap.createBitmap(sv.width, sv.height, Bitmap.Config.ARGB_8888)
+      try {
+        PixelCopy.request(
+          sv,
+          copy,
+          { result ->
+            if (result == PixelCopy.SUCCESS) {
+              var stripTop = 0
+              for (strip in strips) {
+                val stripBottom = stripTop + strip.height
+                if (relY + sv.height > stripTop && relY < stripBottom) {
+                  val c = Canvas(strip)
+                  c.drawBitmap(copy, relX, relY - stripTop, null)
+                }
+                stripTop = stripBottom
+              }
+            }
+            copy.recycle()
+            remaining -= 1
+            if (remaining == 0) done(strips)
+          },
+          handler,
+        )
+      } catch (_: IllegalArgumentException) {
+        copy.recycle()
+        remaining -= 1
+        if (remaining == 0) done(strips)
+      }
+    }
+  }
+
+  companion object {
+    private const val TAG = "ExpoHoldMenu"
+    private const val PRESSED_SCALE = 0.96f
+    private const val REST_BEFORE_SHRINK_MS = 150L
+    private const val AT_REST_CAP_MS = 150L
+    private const val LAZY_MENU_TIMEOUT_MS = 1000L
+    private const val STRIP_PX = 4096
+  }
 }

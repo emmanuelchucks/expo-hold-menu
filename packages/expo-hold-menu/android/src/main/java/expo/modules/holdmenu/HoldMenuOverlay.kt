@@ -1,0 +1,841 @@
+package expo.modules.holdmenu
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Build
+import android.provider.Settings
+import android.view.ContextThemeWrapper
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowInsetsCompat
+import androidx.emoji2.emojipicker.EmojiPickerView
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.findViewTreeSavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.facebook.react.common.assets.ReactFontManager
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+
+private enum class EmojiSheetState { NONE, UP, GOING }
+
+private sealed interface OverlayItem {
+  val id: String
+
+  data class Emoji(val emoji: String) : OverlayItem {
+    override val id: String get() = "emoji:$emoji"
+  }
+
+  data object AnyEmoji : OverlayItem {
+    override val id: String get() = "any-emoji"
+  }
+
+  data class Action(val actionId: String, val disabled: Boolean) : OverlayItem {
+    override val id: String get() = "action:$actionId"
+  }
+}
+
+/**
+ * Native Jetpack Compose + Material 3 overlay for expo-hold-menu on Android.
+ * Hosted on the triggering view's own rootView (works inside RN <Modal> Dialog windows as well as
+ * the main Activity window), with single-spring animation, RenderEffect blur, tactile emoji bounce,
+ * deterministic resource-ids, and deferred detach to avoid ScreenStack.drawAndRelease crashes.
+ */
+class HoldMenuOverlay(
+  private val context: Context,
+  private val hostContainer: ViewGroup,
+  private val blurTarget: View,
+  private val fallbackLifecycleOwner: androidx.lifecycle.LifecycleOwner?,
+  private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
+  private val from: Rect,
+  private val picture: List<Bitmap>,
+  private val shownScale: Float,
+  private val boundedCapture: Boolean,
+  private val offer: HoldMenuOffer,
+  finger: Pair<Float, Float>?,
+  private val restingFrame: () -> Rect?,
+  private val fading: () -> Unit,
+  private val closed: (HoldMenuPick?) -> Unit,
+) {
+  private val theme = offer.theme
+  private val resolvedColors = HoldMenuResolvedColors.resolve(context, theme.rawRecord)
+  private val view = ComposeView(context)
+  private val density = context.resources.displayMetrics.density
+  private val progress = Animatable(0f)
+
+  private var closing by mutableStateOf(false)
+  private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
+  private var highlighted by mutableStateOf<String?>(null)
+  private var back by mutableStateOf<Rect?>(null)
+  private var picked: HoldMenuPick? = null
+  private var slide = finger?.let { (x, y) ->
+    HoldMenuSlide(HoldMenuPoint(x / density.toDouble(), y / density.toDouble()))
+  }
+  private val items = mutableMapOf<String, Pair<OverlayItem, LayoutCoordinates>>()
+  private var placement by mutableStateOf<HoldMenuPlacement?>(null)
+  private var openedSize: IntSize? = null
+  private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+
+  private val reduceMotion: Boolean = run {
+    val scale = Settings.Global.getFloat(
+      context.contentResolver,
+      Settings.Global.ANIMATOR_DURATION_SCALE,
+      1f,
+    )
+    scale == 0f
+  }
+  private val usesCrossFadeFlight: Boolean get() = reduceMotion || boundedCapture
+
+  private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
+  private val windowSize = HoldMenuSize(
+    hostContainer.width / density.toDouble(),
+    hostContainer.height / density.toDouble(),
+  )
+  private val safe = run {
+    val insets = blurTarget.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, blurTarget) }
+      ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    HoldMenuInsets(
+      (insets?.top ?: 0) / density.toDouble(),
+      (insets?.left ?: 0) / density.toDouble(),
+      (insets?.bottom ?: 0) / density.toDouble(),
+      (insets?.right ?: 0) / density.toDouble(),
+    )
+  }
+  private val copyRect = HoldMenuRect(
+    (from.left - origin[0]) / density.toDouble(),
+    (from.top - origin[1]) / density.toDouble(),
+    from.width() / density.toDouble(),
+    from.height() / density.toDouble(),
+  )
+  private val area = HoldMenuLayout.area(windowSize, safe)
+
+  fun attach() {
+    // Ensure ComposeView inside RN <Modal> Dialog decor views has lifecycle & saved-state owners.
+    if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
+      hostContainer.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
+    }
+    if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
+      hostContainer.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
+    }
+
+    view.setContent { OverlayContent() }
+    hostContainer.addView(
+      view,
+      ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+    )
+    previousRootAccessibility = blurTarget.importantForAccessibility
+    blurTarget.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+  }
+
+  fun back() {
+    when (emojiSheet) {
+      EmojiSheetState.NONE -> close(null)
+      EmojiSheetState.UP -> emojiSheet = EmojiSheetState.GOING
+      EmojiSheetState.GOING -> Unit
+    }
+  }
+
+  fun close(pick: HoldMenuPick?, fade: Boolean = false) {
+    if (closing) return
+    picked = pick
+    val rest = if (fade || usesCrossFadeFlight) null else restingFrame()
+    back = rest
+    if (rest == null) fading()
+    if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
+    closing = true
+  }
+
+  /**
+   * Hides immediately and defers removal to the next main-loop turn so detaching during
+   * react-native-screens' drawAndRelease never mutates children mid-draw.
+   */
+  fun removeNow() {
+    blurTarget.importantForAccessibility = previousRootAccessibility
+    if (Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null)
+    view.visibility = View.GONE
+    hostContainer.post { hostContainer.removeView(view) }
+  }
+
+  private fun finish() {
+    removeNow()
+    closed(picked)
+  }
+
+  private fun choose(item: OverlayItem) {
+    if (closing) return
+    when (item) {
+      is OverlayItem.AnyEmoji -> {
+        val reactions = offer.reactions ?: return
+        if (reactions.moreButton == "native") {
+          emojiSheet = EmojiSheetState.UP
+        } else {
+          close(HoldMenuPick.More)
+        }
+      }
+      is OverlayItem.Emoji -> close(HoldMenuPick.Emoji(item.emoji))
+      is OverlayItem.Action -> if (!item.disabled) close(HoldMenuPick.Action(item.actionId))
+    }
+  }
+
+  private fun itemAt(point: HoldMenuPoint): String? {
+    val screen = IntArray(2).also { hostContainer.rootView.getLocationOnScreen(it) }
+    val x = (point.x * density).toFloat() - screen[0]
+    val y = (point.y * density).toFloat() - screen[1]
+    return items.values.firstOrNull { (item, coords) ->
+      coords.isAttached &&
+        !(emojiSheet != EmojiSheetState.NONE && item is OverlayItem.Action) &&
+        !(item is OverlayItem.Action && item.disabled) &&
+        coords.boundsInWindow().contains(Offset(x, y))
+    }?.first?.id
+  }
+
+  private fun dp(raw: Float): Double = raw / density.toDouble()
+
+  fun track(rawX: Float, rawY: Float) {
+    val now = slide ?: return
+    if (closing) return
+    if (!now.move(HoldMenuPoint(dp(rawX), dp(rawY))) { itemAt(it) }) return
+    highlighted = now.over
+    if (now.over != null && theme.hapticsEnabled) {
+      view.performHapticFeedback(
+        if (Build.VERSION.SDK_INT >= 34) {
+          HapticFeedbackConstants.SEGMENT_TICK
+        } else {
+          HapticFeedbackConstants.CLOCK_TICK
+        },
+      )
+    }
+  }
+
+  fun letGo(at: Pair<Float, Float>?) {
+    val now = slide ?: return
+    if (closing) return
+    val ending = at?.let { (x, y) -> now.end(HoldMenuPoint(dp(x), dp(y))) { itemAt(it) } } ?: now.cancel()
+    slide = null
+    highlighted = null
+    if (ending is HoldMenuSlide.Ending.Pick) {
+      items[ending.id]?.first?.let { choose(it) }
+    }
+  }
+
+  private fun setBlur(fraction: Float) {
+    if (Build.VERSION.SDK_INT < 31) return
+    if (theme.backdropKind != "platform" && theme.backdropKind != "blur") return
+    val radius = theme.blurRadiusDp * density * fraction
+    blurTarget.setRenderEffect(
+      if (radius < 0.5f) null else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP),
+    )
+  }
+
+  private fun barItems(): List<OverlayItem> {
+    val reactions = offer.reactions ?: return emptyList()
+    val hasMore = reactions.moreButton != "none"
+    val totalSlots = max(1, ((area.width - 2.0 * BAR_PADDING) / CELL).toInt())
+    val emojiRoom = if (hasMore) max(0, totalSlots - 1) else totalSlots
+    val kept = reactions.emojis.toMutableList()
+    while (kept.size > emojiRoom) {
+      val drop = kept.indexOfLast { it !in reactions.selected }
+      if (drop >= 0) kept.removeAt(drop) else kept.removeAt(kept.lastIndex)
+    }
+    val list = kept.map { OverlayItem.Emoji(it) }.toMutableList<OverlayItem>()
+    if (hasMore) list.add(OverlayItem.AnyEmoji)
+    return list
+  }
+
+  private fun registerItem(item: OverlayItem, coords: LayoutCoordinates) {
+    items[item.id] = item to coords
+  }
+
+  @OptIn(ExperimentalComposeUiApi::class)
+  @Composable
+  private fun OverlayContent() {
+    val motion = spring<Float>(dampingRatio = 0.9f, stiffness = 1400f)
+    val firstFocus = remember { FocusRequester() }
+    val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    LaunchedEffect(closing) {
+      if (!closing) {
+        if (reduceMotion) progress.snapTo(1f) else progress.animateTo(1f, motion)
+        runCatching { firstFocus.requestFocus() }
+      } else {
+        if (reduceMotion) progress.snapTo(0f) else progress.animateTo(0f, motion)
+        snapshotFlow { emojiSheet }.first { it == EmojiSheetState.NONE }
+        finish()
+      }
+    }
+    LaunchedEffect(Unit) {
+      snapshotFlow { progress.value }.collect { setBlur(it.coerceIn(0f, 1f)) }
+    }
+
+    val needsScrim = theme.backdropKind == "scrim" ||
+      (theme.backdropKind == "platform" && Build.VERSION.SDK_INT < 31)
+
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+      MaterialTheme(colorScheme = resolvedColors.colorScheme) {
+        Box(
+          Modifier
+            .fillMaxSize()
+            .semantics { testTagsAsResourceId = true }
+            .onSizeChanged { size ->
+              val first = openedSize
+              if (first == null) openedSize = size else if (first != size) close(null, fade = true)
+            },
+        ) {
+          Box(
+            Modifier
+              .fillMaxSize()
+              .testTag("holdmenu.backdrop")
+              .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+              .background(if (needsScrim) resolvedColors.scrim else Color.Transparent)
+              .semantics {
+                contentDescription = offer.labels.closeMenu
+                role = Role.Button
+              }
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+              ) { close(null) },
+          )
+          Stack(firstFocus)
+          if (emojiSheet != EmojiSheetState.NONE) AnyEmojiSheet()
+        }
+      }
+    }
+  }
+
+  @Composable
+  private fun Stack(firstFocus: FocusRequester) {
+    val hasReactions = offer.hasReactions
+    val hasActions = offer.hasActions
+    Layout(
+      content = {
+        Copy()
+        if (hasReactions) Bar(firstFocus) else Box(Modifier.size(0.dp))
+        if (hasActions) Actions(if (!hasReactions) firstFocus else null) else Box(Modifier.size(0.dp))
+      },
+      modifier = Modifier
+        .fillMaxSize()
+        .drawWithContent {
+          val shown = placement
+          if (shown == null) {
+            drawContent()
+          } else {
+            clipRect(
+              top = (shown.clip.y * density).toFloat(),
+              bottom = (shown.clip.maxY * density).toFloat(),
+            ) {
+              this@drawWithContent.drawContent()
+            }
+          }
+        },
+    ) { measurables, constraints ->
+      val widest = (area.width * density).roundToInt().coerceAtLeast(1)
+      val copyH = picture.sumOf { it.height }.takeIf { it > 0 } ?: from.height().coerceAtLeast(1)
+      val copyW = picture.firstOrNull()?.width ?: from.width().coerceAtLeast(1)
+      val copyPlaceable = measurables[0].measure(Constraints.fixed(copyW, copyH))
+
+      val barPlaceable = if (hasReactions) {
+        measurables[1].measure(Constraints(maxWidth = widest))
+      } else {
+        measurables[1].measure(Constraints.fixed(0, 0))
+      }
+
+      val actionsNaturalWidth = if (hasActions) {
+        measurables[2].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(widest)
+      } else {
+        0
+      }
+      val actionsNaturalHeight = if (hasActions) {
+        measurables[2].maxIntrinsicHeight(actionsNaturalWidth)
+      } else {
+        0
+      }
+
+      val shown = placement ?: HoldMenuLayout.place(
+        window = windowSize,
+        safe = safe,
+        copy = copyRect,
+        bar = if (hasReactions) {
+          HoldMenuSize(barPlaceable.width / density.toDouble(), barPlaceable.height / density.toDouble())
+        } else {
+          null
+        },
+        actions = if (hasActions) {
+          HoldMenuSize(actionsNaturalWidth / density.toDouble(), actionsNaturalHeight / density.toDouble())
+        } else {
+          null
+        },
+        alignRight = offer.alignRight,
+        options = HoldMenuLayoutOptions(pixelScale = density.toDouble()),
+      ).also { placement = it }
+
+      val actionsPlaceable = if (hasActions && shown.actions != null) {
+        measurables[2].measure(
+          Constraints(
+            maxWidth = widest,
+            maxHeight = min(actionsNaturalHeight, (shown.actions.height * density).roundToInt()).coerceAtLeast(0),
+          ),
+        )
+      } else {
+        measurables[2].measure(Constraints.fixed(0, 0))
+      }
+
+      fun px(value: Double) = (value * density).roundToInt()
+      val target = shown.copy
+      val rest = shown.scale.toFloat()
+      val w = copyW.toFloat()
+      val h = copyH.toFloat()
+      val targetCenter = Offset(
+        ((target.x + target.width / 2.0) * density).toFloat(),
+        (target.y * density + h * rest / 2.0).toFloat(),
+      )
+
+      layout(constraints.maxWidth, constraints.maxHeight) {
+        fun copyNow(): Pair<Offset, Float> {
+          val p = progress.value
+          val end = back
+          if (usesCrossFadeFlight || (closing && end == null)) return targetCenter to rest
+          val start = if (closing && end != null) end else from
+          val startCenter = Offset(
+            start.exactCenterX() - origin[0].toFloat(),
+            start.top - origin[1].toFloat() + h / 2f,
+          )
+          val startScale = if (closing) 1f else shownScale
+          return Offset(
+            startCenter.x + (targetCenter.x - startCenter.x) * p,
+            startCenter.y + (targetCenter.y - startCenter.y) * p,
+          ) to (startScale + (rest - startScale) * p)
+        }
+
+        copyPlaceable.placeWithLayer(0, 0) {
+          val (center, scale) = copyNow()
+          translationX = center.x - w / 2f
+          translationY = center.y - h / 2f
+          scaleX = scale
+          scaleY = scale
+          transformOrigin = TransformOrigin(0.5f, 0.5f)
+          shadowElevation = if (boundedCapture) 0f else (10f * density * progress.value.coerceIn(0f, 1f))
+          alpha = if (usesCrossFadeFlight || (closing && back == null)) progress.value.coerceIn(0f, 1f) else 1f
+          compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
+
+        fun placePanel(
+          placeable: androidx.compose.ui.layout.Placeable,
+          rect: HoldMenuRect?,
+          hide: Boolean,
+        ) {
+          if (rect == null || placeable.width == 0 || placeable.height == 0) return
+          val x = px(rect.x)
+          val y = px(rect.y)
+          val side = if (offer.alignRight) 1f else -1f
+          val vertical = if (rect.y < target.y) -1f else 1f
+          fun corner(center: Offset, scale: Float) =
+            Offset(center.x + side * w * scale / 2f, center.y + vertical * h * scale / 2f)
+          val resting = corner(targetCenter, rest)
+          placeable.placeWithLayer(x, y) {
+            val p = progress.value
+            val (center, scale) = copyNow()
+            val now = corner(center, scale)
+            translationX = if (reduceMotion) 0f else (now.x - resting.x)
+            translationY = if (reduceMotion) 0f else (now.y - resting.y)
+            val grown = if (reduceMotion) 1f else (SURFACE_FROM + (1f - SURFACE_FROM) * p)
+            scaleX = grown
+            scaleY = grown
+            transformOrigin = TransformOrigin(
+              (resting.x - x) / placeable.width.coerceAtLeast(1),
+              (resting.y - y) / placeable.height.coerceAtLeast(1),
+            )
+            alpha = if (hide) 0f else p.coerceIn(0f, 1f)
+          }
+        }
+
+        placePanel(barPlaceable, shown.bar, hide = false)
+        placePanel(actionsPlaceable, shown.actions, hide = emojiSheet != EmojiSheetState.NONE)
+      }
+    }
+  }
+
+  @Composable
+  private fun Copy() {
+    val strips = remember { picture.map { it.asImageBitmap() } }
+    Box(
+      Modifier
+        .fillMaxSize()
+        .drawBehind {
+          fun DrawScope.drawStrips() {
+            var top = 0f
+            for (strip in strips) {
+              drawImage(strip, topLeft = Offset(0f, top))
+              top += strip.height
+            }
+          }
+          val shown = placement
+          if (shown == null || shown.arrangement != HoldMenuArrangement.CUT) {
+            drawStrips()
+            return@drawBehind
+          }
+          val rest = shown.scale.toFloat()
+          val fade = CUT_FADE * density / rest
+          val cut = (shown.copy.height * density).toFloat() / rest
+          val end = if (closing && back != null && !usesCrossFadeFlight) {
+            cut + (size.height + fade - cut) * (1f - progress.value)
+          } else {
+            cut
+          }
+          val solidBottom = max(0f, end - fade)
+          clipRect(bottom = solidBottom) { drawStrips() }
+          val band = androidx.compose.ui.geometry.Rect(0f, solidBottom, size.width, end)
+          if (band.height > 0.5f) {
+            drawIntoCanvas { canvas ->
+              canvas.saveLayer(band, Paint())
+              clipRect(top = band.top, bottom = band.bottom) { drawStrips() }
+              drawRect(
+                Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = band.top, endY = band.bottom),
+                topLeft = band.topLeft,
+                size = band.size,
+                blendMode = BlendMode.DstIn,
+              )
+              canvas.restore()
+            }
+          }
+        },
+    )
+  }
+
+  @Composable
+  private fun Bar(firstFocus: FocusRequester) {
+    val localDensity = LocalDensity.current
+    val reactions = offer.reactions ?: return
+    val barShape = theme.barRadiusDp?.let { RoundedCornerShape(it.dp) } ?: CircleShape
+    val border = resolvedColors.surfaceBorder?.let { BorderStroke(1.dp, it) }
+
+    Surface(
+      shape = barShape,
+      shadowElevation = BAR_ELEVATION.dp,
+      color = resolvedColors.surface,
+      border = border,
+    ) {
+      Row(Modifier.padding(BAR_PADDING.toFloat().dp)) {
+        barItems().forEachIndexed { index, item ->
+          val isSelected = item is OverlayItem.Emoji && item.emoji in reactions.selected
+          val isFocused = highlighted == item.id
+          val lifts = isFocused && item is OverlayItem.Emoji && !reduceMotion
+          val scale by animateFloatAsState(
+            targetValue = if (lifts) 1.22f else 1f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
+            label = "emojiScale",
+          )
+          val liftY by animateFloatAsState(
+            targetValue = if (lifts) -8f * density else 0f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
+            label = "emojiLift",
+          )
+          val tag = when (item) {
+            is OverlayItem.Emoji -> "holdmenu.reaction.${item.emoji}"
+            is OverlayItem.AnyEmoji -> "holdmenu.more"
+            is OverlayItem.Action -> "holdmenu.action.${item.actionId}"
+          }
+          Box(
+            Modifier
+              .size(CELL.toFloat().dp)
+              .testTag(tag)
+              .onGloballyPositioned { registerItem(item, it) }
+              .let { if (index == 0) it.focusRequester(firstFocus) else it }
+              .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = liftY
+              }
+              .background(
+                when {
+                  isSelected -> resolvedColors.reactionSelected
+                  isFocused && !lifts -> resolvedColors.highlight
+                  else -> Color.Transparent
+                },
+                CircleShape,
+              )
+              .semantics {
+                contentDescription = if (item is OverlayItem.Emoji) {
+                  "${offer.labels.reactWithPrefix} ${item.emoji}"
+                } else {
+                  offer.labels.moreEmoji
+                }
+                role = Role.Button
+                if (isSelected) selected = true
+              }
+              .clickable { choose(item) },
+            contentAlignment = Alignment.Center,
+          ) {
+            when (item) {
+              is OverlayItem.Emoji -> Text(
+                text = item.emoji,
+                fontSize = with(localDensity) { theme.emojiSizeDp.dp.toSp() },
+              )
+              else -> HoldMenuActionIcon(
+                context = context,
+                kind = "builtin",
+                name = "add",
+                fontFamilyName = null,
+                defaultIconFont = theme.defaultIconFont,
+                tint = resolvedColors.secondaryText,
+                rtl = offer.rtl,
+                mirrorInRTL = false,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Composable
+  private fun Actions(firstFocus: FocusRequester?) {
+    val localDensity = LocalDensity.current
+    val currentFontScale = localDensity.fontScale.coerceAtMost(theme.maxFontSizeMultiplier)
+    val titleSize = (theme.titleSizeSp * currentFontScale / localDensity.fontScale).sp
+    val subtitleSize = (theme.subtitleSizeSp * currentFontScale / localDensity.fontScale).sp
+    val customFont = remember(theme.fontFamily) {
+      theme.fontFamily?.takeIf { it.isNotEmpty() }?.let { family ->
+        ReactFontManager.getInstance().getTypeface(family, Typeface.NORMAL, context.assets)?.let { FontFamily(it) }
+      }
+    }
+    val panelShape = theme.panelRadiusDp?.let { RoundedCornerShape(it.dp) } ?: MaterialTheme.shapes.large
+    val border = resolvedColors.surfaceBorder?.let { BorderStroke(1.dp, it) }
+    var assignedFocus = false
+
+    Surface(
+      shape = panelShape,
+      tonalElevation = MenuDefaults.TonalElevation,
+      shadowElevation = MenuDefaults.ShadowElevation,
+      color = resolvedColors.surface,
+      border = border,
+    ) {
+      Column(
+        Modifier
+          .width(IntrinsicSize.Max)
+          .widthIn(min = MENU_WIDTH.dp)
+          .verticalScroll(rememberScrollState())
+          .padding(vertical = 8.dp),
+      ) {
+        offer.sections.forEachIndexed { sectionIndex, section ->
+          if (sectionIndex > 0) {
+            HorizontalDivider(
+              color = resolvedColors.separator,
+              modifier = Modifier.padding(vertical = 4.dp),
+            )
+          }
+          if (!section.title.isNullOrEmpty()) {
+            Text(
+              text = section.title,
+              color = resolvedColors.secondaryText,
+              fontSize = subtitleSize,
+              fontWeight = FontWeight.SemiBold,
+              fontFamily = customFont,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+          }
+          for (action in section.items) {
+            val item = OverlayItem.Action(action.id, action.disabled)
+            val tint = when {
+              action.disabled -> resolvedColors.secondaryText.copy(alpha = 0.5f)
+              action.destructive -> resolvedColors.destructive
+              else -> resolvedColors.text
+            }
+            val needsFocus = firstFocus != null && !assignedFocus && !action.disabled
+            if (needsFocus) assignedFocus = true
+            val iconKind = if (action.checked) "builtin" else action.iconKind
+            val iconName = if (action.checked) "check" else action.iconName
+
+            DropdownMenuItem(
+              text = {
+                Column {
+                  Text(
+                    text = action.title,
+                    color = tint,
+                    fontSize = titleSize,
+                    fontFamily = customFont,
+                  )
+                  if (!action.subtitle.isNullOrEmpty()) {
+                    Text(
+                      text = action.subtitle,
+                      color = if (action.disabled) tint else resolvedColors.secondaryText,
+                      fontSize = subtitleSize,
+                      fontFamily = customFont,
+                    )
+                  }
+                }
+              },
+              leadingIcon = if (!iconName.isNullOrEmpty()) {
+                {
+                  HoldMenuActionIcon(
+                    context = context,
+                    kind = iconKind,
+                    name = iconName,
+                    fontFamilyName = action.iconFont,
+                    defaultIconFont = theme.defaultIconFont,
+                    tint = tint,
+                    rtl = offer.rtl,
+                    mirrorInRTL = action.mirrorInRTL,
+                  )
+                }
+              } else {
+                null
+              },
+              enabled = !action.disabled,
+              onClick = { choose(item) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("holdmenu.action.${action.id}")
+                .onGloballyPositioned { registerItem(item, it) }
+                .let { if (needsFocus) it.focusRequester(firstFocus) else it }
+                .semantics {
+                  if (action.checked) selected = true
+                  if (action.disabled) disabled()
+                }
+                .background(
+                  if (!action.disabled && highlighted == item.id) resolvedColors.highlight else Color.Transparent,
+                ),
+            )
+          }
+        }
+      }
+    }
+  }
+
+  @OptIn(ExperimentalMaterial3Api::class)
+  @Composable
+  private fun AnyEmojiSheet() {
+    val sheetState = rememberModalBottomSheetState(
+      skipPartiallyExpanded = false,
+      confirmValueChange = { emojiSheet != EmojiSheetState.GOING || it == SheetValue.Hidden },
+    )
+    LaunchedEffect(emojiSheet) {
+      if (emojiSheet == EmojiSheetState.GOING) {
+        sheetState.hide()
+        emojiSheet = EmojiSheetState.NONE
+      }
+    }
+    ModalBottomSheet(
+      onDismissRequest = { emojiSheet = EmojiSheetState.NONE },
+      sheetState = sheetState,
+      sheetGesturesEnabled = emojiSheet == EmojiSheetState.UP,
+      containerColor = resolvedColors.surface,
+      contentWindowInsets = { WindowInsets.safeDrawing },
+    ) {
+      AndroidView(
+        factory = { ctx ->
+          val themeRes = if (resolvedColors.isDark) {
+            android.R.style.Theme_DeviceDefault
+          } else {
+            android.R.style.Theme_DeviceDefault_Light
+          }
+          EmojiPickerView(ContextThemeWrapper(ctx, themeRes)).apply {
+            setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
+          }
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+  }
+
+  companion object {
+    private const val BAR_PADDING = 8.0
+    private const val CELL = 48.0
+    private const val BAR_ELEVATION = 2f
+    private const val MENU_WIDTH = 140f
+    private const val SURFACE_FROM = 0.2f
+    private const val CUT_FADE = 32f
+  }
+}
