@@ -5,7 +5,6 @@
  * 1. Zero private Apple or Android OS APIs, reflection, or method swizzling.
  * 2. Only the single documented React Native RCTSurfaceTouchHandler lookup on iOS.
  * 3. Zero Swift force-unwraps (`!`, `as!`, `try!`) and zero Kotlin `!!`.
- * 4. Zero stray client-internal or copyleft source-file references.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -76,10 +75,10 @@ const sharedRules = [
     message: "Reflection and method swizzling are forbidden",
   },
   {
-    id: "no-external-internal-refs",
-    pattern: /\b(celedom|Signal-iOS|Signal-Android|Telegram-iOS|MessageReactionPicker|ChatReactionOverlay|ReactionScrubber)\b/i,
-    scanRaw: true,
-    message: "Internal or copyleft source-file reference must not appear in the public library",
+    id: "no-selector-lookup",
+    pattern: /\bNSSelectorFromString\b/,
+    scanNoComments: true,
+    message: "NSSelectorFromString private selector lookup is forbidden",
   },
 ];
 

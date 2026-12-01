@@ -85,6 +85,29 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private var stage: Stage = Stage.Resting
   private var coordinatorToken: Long? = null
+  private var activeItemKey: String = ""
+  private var sourceHidden: Boolean = false
+  private var savedSourceAlpha: Float = 1f
+
+  private fun hideSource() {
+    if (sourceHidden) return
+    savedSourceAlpha = alpha
+    sourceHidden = true
+    alpha = 0f
+  }
+
+  private fun restoreSource() {
+    if (!sourceHidden) return
+    sourceHidden = false
+    alpha = savedSourceAlpha
+  }
+
+  private fun rawToWindowDp(rawX: Float, rawY: Float): Pair<Double, Double> {
+    val origin = IntArray(2)
+    rootView.getLocationOnScreen(origin)
+    val density = resources.displayMetrics.density.toDouble().coerceAtLeast(1.0)
+    return ((rawX - origin[0]) / density) to ((rawY - origin[1]) / density)
+  }
 
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
@@ -153,10 +176,14 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         if (!now.fingerDown) return super.dispatchTouchEvent(event)
         when (event.actionMasked) {
           MotionEvent.ACTION_MOVE ->
-            if (trackFinger) onFingerMove(mapOf("x" to event.rawX.toDouble(), "y" to event.rawY.toDouble()))
+            if (trackFinger) {
+              val (wx, wy) = rawToWindowDp(event.rawX, event.rawY)
+              onFingerMove(mapOf("x" to wx, "y" to wy))
+            }
           MotionEvent.ACTION_UP -> {
             now.fingerDown = false
-            onFingerRelease(mapOf("x" to event.rawX.toDouble(), "y" to event.rawY.toDouble()))
+            val (wx, wy) = rawToWindowDp(event.rawX, event.rawY)
+            onFingerRelease(mapOf("x" to wx, "y" to wy))
             resetToResting("dismissed")
           }
           MotionEvent.ACTION_CANCEL -> {
@@ -295,7 +322,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         animate().cancel()
         scaleX = 1f
         scaleY = 1f
-        alpha = 1f
+        restoreSource()
       }
       is Stage.Pressing -> stopPressing(now)
       is Stage.Waiting -> {
@@ -333,11 +360,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     animate().cancel()
     scaleX = 1f
     scaleY = 1f
-    alpha = 1f
+    restoreSource()
     stage = Stage.Resting
     releaseCoordinator()
+    val closingKey = activeItemKey.ifEmpty { itemKey }
+    activeItemKey = ""
     if (reason != null) {
-      onClose(mapOf("itemKey" to itemKey, "reason" to reason))
+      onClose(mapOf("itemKey" to closingKey, "reason" to reason))
     }
   }
 
@@ -353,6 +382,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
     val token = HoldMenuCoordinator.tryAcquire(this) ?: return false
     coordinatorToken = token
+    activeItemKey = itemKey
 
     if (finger != null && hapticsEnabled) {
       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -369,7 +399,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
     if (headless) {
       stage = Stage.HeadlessActive(holdToken = token, fingerDown = finger != null)
-      if (hideSourceWhileHeld) alpha = 0f
+      if (hideSourceWhileHeld) hideSource()
       onHoldStart(mapOf("itemKey" to itemKey, "token" to token.toDouble(), "frame" to framePayload))
       return true
     }
@@ -435,6 +465,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
     capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps ->
       if (stage !== waiting) return@capturePicture
+      if (bitmaps.isEmpty()) {
+        resetToResting("cancelled")
+        return@capturePicture
+      }
       val overlay = HoldMenuOverlay(
         context = context,
         hostContainer = host.container,
@@ -448,13 +482,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         offer = offer,
         finger = waiting.finger,
         restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
-        fading = { alpha = 1f },
+        fading = { restoreSource() },
         closed = { picked -> overlayClosed(picked) },
       )
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
       overlay.attach()
-      alpha = 0f
-      onOpen(mapOf("itemKey" to itemKey))
+      hideSource()
+      onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
 
       HoldMenuDebugHooks.closeNextAfterMs?.let { after ->
         HoldMenuDebugHooks.closeNextAfterMs = null
@@ -464,23 +498,25 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun overlayClosed(picked: HoldMenuPick?) {
-    alpha = 1f
+    restoreSource()
     stage = Stage.Resting
     releaseCoordinator()
+    val closingKey = activeItemKey.ifEmpty { itemKey }
+    activeItemKey = ""
     when (picked) {
       is HoldMenuPick.Emoji -> {
-        onPick(mapOf("itemKey" to itemKey, "kind" to "emoji", "emoji" to picked.emoji))
-        onClose(mapOf("itemKey" to itemKey, "reason" to "picked"))
+        onPick(mapOf("itemKey" to closingKey, "kind" to "emoji", "emoji" to picked.emoji))
+        onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
       }
       is HoldMenuPick.Action -> {
-        onPick(mapOf("itemKey" to itemKey, "kind" to "action", "id" to picked.id))
-        onClose(mapOf("itemKey" to itemKey, "reason" to "picked"))
+        onPick(mapOf("itemKey" to closingKey, "kind" to "action", "id" to picked.id))
+        onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
       }
       is HoldMenuPick.More -> {
-        onPick(mapOf("itemKey" to itemKey, "kind" to "more"))
-        onClose(mapOf("itemKey" to itemKey, "reason" to "picked"))
+        onPick(mapOf("itemKey" to closingKey, "kind" to "more"))
+        onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
       }
-      null -> onClose(mapOf("itemKey" to itemKey, "reason" to "dismissed"))
+      null -> onClose(mapOf("itemKey" to closingKey, "reason" to "dismissed"))
     }
   }
 
@@ -552,18 +588,37 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       compositeSurfaceViews(strips, surfaceViews, done)
       return
     }
-    val win = hostWindow ?: return done(emptyList())
-    val clippedFrame = Rect(frame.left, frame.top, frame.right, frame.top + captureHeight)
-    val bitmap = Bitmap.createBitmap(width, captureHeight, Bitmap.Config.ARGB_8888)
-    postOnAnimation {
-      PixelCopy.request(
-        win,
-        clippedFrame,
-        bitmap,
-        { result -> done(if (result == PixelCopy.SUCCESS) listOf(bitmap) else emptyList()) },
-        Handler(Looper.getMainLooper()),
-      )
+    if (Build.VERSION.SDK_INT >= 26 && hostWindow != null) {
+      val clippedFrame = Rect(frame.left, frame.top, frame.right, frame.top + captureHeight)
+      val bitmap = Bitmap.createBitmap(width, captureHeight, Bitmap.Config.ARGB_8888)
+      postOnAnimation {
+        PixelCopy.request(
+          hostWindow,
+          clippedFrame,
+          bitmap,
+          { result ->
+            if (result == PixelCopy.SUCCESS) {
+              done(listOf(bitmap))
+            } else {
+              bitmap.recycle()
+              done(drawSoftwareFallback(captureHeight))
+            }
+          },
+          Handler(Looper.getMainLooper()),
+        )
+      }
+      return
     }
+    done(drawSoftwareFallback(captureHeight))
+  }
+
+  private fun drawSoftwareFallback(captureHeight: Int): List<Bitmap> {
+    return runCatching {
+      val bitmap = Bitmap.createBitmap(width, captureHeight, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bitmap)
+      draw(canvas)
+      listOf(bitmap)
+    }.getOrDefault(emptyList())
   }
 
   @androidx.annotation.RequiresApi(29)

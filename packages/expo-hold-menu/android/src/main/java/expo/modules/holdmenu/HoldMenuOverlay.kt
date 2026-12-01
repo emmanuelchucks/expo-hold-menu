@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -80,10 +81,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -371,7 +374,10 @@ class HoldMenuOverlay(
         Box(
           Modifier
             .fillMaxSize()
-            .semantics { testTagsAsResourceId = true }
+            .semantics {
+              testTagsAsResourceId = true
+              paneTitle = offer.labels.closeMenu
+            }
             .onSizeChanged { size ->
               val first = openedSize
               if (first == null) openedSize = size else if (first != size) close(null, fade = true)
@@ -510,7 +516,6 @@ class HoldMenuOverlay(
           scaleX = scale
           scaleY = scale
           transformOrigin = TransformOrigin(0.5f, 0.5f)
-          shadowElevation = if (boundedCapture) 0f else (10f * density * progress.value.coerceIn(0f, 1f))
           alpha = if (usesCrossFadeFlight || (closing && back == null)) progress.value.coerceIn(0f, 1f) else 1f
           compositingStrategy = CompositingStrategy.ModulateAlpha
         }
@@ -652,7 +657,8 @@ class HoldMenuOverlay(
               )
               .semantics {
                 contentDescription = if (item is OverlayItem.Emoji) {
-                  "${offer.labels.reactWithPrefix} ${item.emoji}"
+                  val origIdx = reactions.emojis.indexOf(item.emoji)
+                  offer.labels.reactLabel(item.emoji, origIdx)
                 } else {
                   offer.labels.moreEmoji
                 }
@@ -818,6 +824,7 @@ class HoldMenuOverlay(
       containerColor = resolvedColors.surface,
       contentWindowInsets = { WindowInsets.safeDrawing },
     ) {
+      val nestedInterop = rememberNestedScrollInteropConnection()
       AndroidView(
         factory = { ctx ->
           val themeRes = if (resolvedColors.isDark) {
@@ -829,14 +836,16 @@ class HoldMenuOverlay(
             setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
           }
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+          .fillMaxSize()
+          .nestedScroll(nestedInterop),
       )
     }
   }
 
   companion object {
-    private const val BAR_PADDING = 8.0
-    private const val CELL = 48.0
+    private const val BAR_PADDING = 6.0
+    private const val CELL = 44.0
     private const val BAR_ELEVATION = 2f
     private const val MENU_WIDTH = 212f
     private const val SURFACE_FROM = 0.2f

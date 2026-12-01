@@ -10,9 +10,11 @@ public class HoldMenuModule: Module {
 
     // Development/stress-test hook: closes the next opened menu after `milliseconds`.
     Function("closeNextAfter") { (milliseconds: Double) in
+      #if DEBUG
       Task { @MainActor in
         HoldMenuDebugHooks.closeNextAfter = milliseconds > 0 ? (milliseconds / 1000.0) : nil
       }
+      #endif
     }
 
     View(HoldMenuView.self) {

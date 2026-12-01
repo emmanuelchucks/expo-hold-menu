@@ -33,6 +33,7 @@ final class HoldMenuOverlay: UIView {
   private let shownScale: CGFloat
   private let boundedCapture: Bool
   private let openedSize: CGSize
+  private weak var hostContainer: UIView?
   private weak var hostWindow: UIWindow?
 
   private let rootShieldContainer = UIView()
@@ -90,6 +91,7 @@ final class HoldMenuOverlay: UIView {
     offer: HoldMenuOffer,
     finger: CGPoint?
   ) {
+    self.hostContainer = hostView
     self.hostWindow = window
     self.picture = picture
     self.from = from
@@ -232,6 +234,7 @@ final class HoldMenuOverlay: UIView {
     follows.addSubview(picture)
 
     anyEmoji.tintColor = .clear
+    anyEmoji.isAccessibilityElement = false
     anyEmoji.addAction(
       UIAction { [weak self] _ in
         guard let self, let text = self.anyEmoji.text, !text.isEmpty else { return }
@@ -270,9 +273,9 @@ final class HoldMenuOverlay: UIView {
 
   // MARK: - Surface Style & Constants
 
-  private static let barHeight: CGFloat = 56
-  private static let cell: CGFloat = 48
-  private static let barPadding: CGFloat = 4
+  private static let barHeight: CGFloat = 52
+  private static let cell: CGFloat = 44
+  private static let barPadding: CGFloat = 6
   private static let focusScale: CGFloat = 1.24
   private static let focusRise: CGFloat = 10
   private static let neighborNudge: CGFloat = 3.5
@@ -393,7 +396,8 @@ final class HoldMenuOverlay: UIView {
         label.font = .systemFont(ofSize: theme.emojiSize)
         label.textAlignment = .center
         control.addSubview(label)
-        control.accessibilityLabel = "\(offer.labels.reactWithPrefix) \(emoji)"
+        let origIdx = reactions.emojis.firstIndex(of: emoji) ?? -1
+        control.accessibilityLabel = offer.labels.reactLabel(for: emoji, at: origIdx)
         control.accessibilityIdentifier = "holdmenu.reaction.\(emoji)"
         if reactions.selected.contains(emoji) {
           control.backgroundColor = colors.reactionSelected
@@ -465,6 +469,7 @@ final class HoldMenuOverlay: UIView {
         header.font = sectionFont
         header.textColor = colors.secondaryText
         header.textAlignment = offer.rtl ? .right : .left
+        header.accessibilityTraits.insert(.header)
         header.numberOfLines = 0
         let h = ceil(header.sizeThatFits(CGSize(width: panelWidth - 2 * look.sideMargin, height: .greatestFiniteMagnitude)).height)
         header.frame = CGRect(x: look.sideMargin, y: y + 4, width: panelWidth - 2 * look.sideMargin, height: h)
@@ -671,8 +676,6 @@ final class HoldMenuOverlay: UIView {
     copyLiftShadow.transform = picture.transform
 
     if usesCrossFadeFlight {
-      bar.alpha = 0
-      panel.alpha = 0
       picture.center = restCenter
       picture.transform = restTransform
       picture.alpha = 0
@@ -785,6 +788,7 @@ final class HoldMenuOverlay: UIView {
           self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd)
         }
       }
+      self.panelMaterial.effect = nil
       self.panel.alpha = 0
       self.barMaterial.effect = nil
       self.bar.alpha = 0
@@ -884,7 +888,7 @@ final class HoldMenuOverlay: UIView {
 
   func track(_ at: CGPoint) {
     guard !closing, var slide else { return }
-    stretch(toward: convert(at, from: nil))
+    stretch(toward: at)
     let changed = slide.move(to: menuPoint(at)) { itemAt($0) }
     self.slide = slide
     guard changed else { return }
@@ -1060,9 +1064,9 @@ final class HoldMenuOverlay: UIView {
   // MARK: - Native "+" Emoji Keyboard & Root-Snapshot Shield
 
   private func installRootSnapshotShield() {
-    guard rootSnapshotShield == nil, let window = hostWindow else { return }
+    guard rootSnapshotShield == nil, let host = hostContainer ?? hostWindow else { return }
     isHidden = true
-    let snapshot = window.snapshotView(afterScreenUpdates: false)
+    let snapshot = host.snapshotView(afterScreenUpdates: true)
     isHidden = false
     guard let snapshot else { return }
     snapshot.frame = rootShieldContainer.bounds

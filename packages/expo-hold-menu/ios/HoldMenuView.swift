@@ -46,6 +46,7 @@ final class HoldMenuView: ExpoView {
   private let secondaryClick = UITapGestureRecognizer()
   private var stage: Stage = .resting
   private var coordinatorToken: UInt64?
+  private var activeItemKey: String = ""
 
   private enum Stage {
     case resting
@@ -147,8 +148,10 @@ final class HoldMenuView: ExpoView {
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
+    let closingKey = activeItemKey.isEmpty ? itemKey : activeItemKey
+    activeItemKey = ""
     if let reason {
-      onClose(["itemKey": itemKey, "reason": reason])
+      onClose(["itemKey": closingKey, "reason": reason])
     }
   }
 
@@ -302,6 +305,7 @@ final class HoldMenuView: ExpoView {
     guard !disabled, case .resting = stage, let window else { return false }
     guard let token = HoldMenuCoordinator.shared.tryAcquire(owner: self) else { return false }
     coordinatorToken = token
+    activeItemKey = itemKey
 
     cancelReactNativeTouch()
     cancelAncestorRecognizers()
@@ -463,18 +467,20 @@ final class HoldMenuView: ExpoView {
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
+    let closingKey = activeItemKey.isEmpty ? itemKey : activeItemKey
+    activeItemKey = ""
     switch picked {
     case .emoji(let emoji):
-      onPick(["itemKey": itemKey, "kind": "emoji", "emoji": emoji])
-      onClose(["itemKey": itemKey, "reason": "picked"])
+      onPick(["itemKey": closingKey, "kind": "emoji", "emoji": emoji])
+      onClose(["itemKey": closingKey, "reason": "picked"])
     case .action(let id):
-      onPick(["itemKey": itemKey, "kind": "action", "id": id])
-      onClose(["itemKey": itemKey, "reason": "picked"])
+      onPick(["itemKey": closingKey, "kind": "action", "id": id])
+      onClose(["itemKey": closingKey, "reason": "picked"])
     case .more:
-      onPick(["itemKey": itemKey, "kind": "more"])
-      onClose(["itemKey": itemKey, "reason": "picked"])
+      onPick(["itemKey": closingKey, "kind": "more"])
+      onClose(["itemKey": closingKey, "reason": "picked"])
     case nil:
-      onClose(["itemKey": itemKey, "reason": "dismissed"])
+      onClose(["itemKey": closingKey, "reason": "dismissed"])
     }
   }
 

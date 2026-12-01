@@ -62,6 +62,7 @@ struct HoldMenuLabelsRecord: Record {
   @Field var closeMenu: String = "Close menu"
   @Field var moreEmoji: String = "More emoji"
   @Field var reactWithPrefix: String = "React with"
+  @Field var reactionLabels: [String] = []
 }
 
 struct HoldMenuPayloadRecord: Record {
@@ -140,7 +141,7 @@ struct HoldMenuResolvedTheme {
     fontFamily = record?.fontFamily
     titleSize = CGFloat(record?.titleSize ?? 17)
     subtitleSize = CGFloat(record?.subtitleSize ?? 13)
-    emojiSize = CGFloat(record?.emojiSize ?? 32)
+    emojiSize = CGFloat(record?.emojiSize ?? 28)
     maxFontSizeMultiplier = CGFloat(max(1.0, record?.maxFontSizeMultiplier ?? 2.0))
     hapticsEnabled = record?.hapticsEnabled ?? true
     openDuration = max(0.05, (record?.openMs ?? 300) / 1000.0)
@@ -198,11 +199,20 @@ struct HoldMenuOffer {
     let closeMenu: String
     let moreEmoji: String
     let reactWithPrefix: String
+    let reactionLabels: [String]
+
+    func reactLabel(for emoji: String, at index: Int) -> String {
+      if index >= 0 && index < reactionLabels.count, !reactionLabels[index].isEmpty {
+        return reactionLabels[index]
+      }
+      return "\(reactWithPrefix) \(emoji)"
+    }
 
     static let `default` = Labels(
       closeMenu: "Close menu",
       moreEmoji: "More emoji",
-      reactWithPrefix: "React with"
+      reactWithPrefix: "React with",
+      reactionLabels: []
     )
   }
 
@@ -250,7 +260,12 @@ struct HoldMenuOffer {
       )
     }
     let labels = payload.labels.map {
-      Labels(closeMenu: $0.closeMenu, moreEmoji: $0.moreEmoji, reactWithPrefix: $0.reactWithPrefix)
+      Labels(
+        closeMenu: $0.closeMenu,
+        moreEmoji: $0.moreEmoji,
+        reactWithPrefix: $0.reactWithPrefix,
+        reactionLabels: $0.reactionLabels
+      )
     } ?? .default
     return HoldMenuOffer(
       alignRight: alignRight,

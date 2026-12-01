@@ -388,6 +388,7 @@ function HoldMenuCore({
 
   const handleClose = useCallback(
     ({ nativeEvent }: { nativeEvent: { itemKey: string; reason: string } }) => {
+      if (nativeEvent.itemKey !== itemKey) return;
       const reason: HoldMenuCloseReason =
         nativeEvent.reason === "picked" || nativeEvent.reason === "dismissed"
           ? nativeEvent.reason

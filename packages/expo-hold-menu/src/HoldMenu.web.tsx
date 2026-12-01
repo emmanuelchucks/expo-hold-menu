@@ -15,6 +15,7 @@ import {
   MenuSection,
   Popover,
   Separator,
+  Toolbar,
 } from "react-aria-components";
 import { StyleSheet, View as RNView } from "react-native";
 import {
@@ -134,6 +135,7 @@ function HoldMenuWebCore({
   alignment = "leading",
   disabled = false,
   theme,
+  returnFocusRef,
   onHoldStart,
   onOpen,
   onClose,
@@ -163,6 +165,7 @@ function HoldMenuWebCore({
 
   const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTouchOpenAtRef = useRef<number>(0);
   const closingReasonRef = useRef<HoldMenuCloseReason>("dismissed");
 
   const lazyGetMenuRef = useRef(lazyGetMenu);
@@ -199,10 +202,14 @@ function HoldMenuWebCore({
       setHoveredId(null);
       setStage("resting");
       controller?._setStage(itemKey, "resting");
+      const target =
+        typeof returnFocusRef === "function" ? returnFocusRef() : returnFocusRef?.current;
+      const focusable = target as unknown as { focus?: () => void } | null | undefined;
+      focusable?.focus?.();
       onClose?.(reason);
       return true;
     },
-    [activeMenu, cancelTouchTimer, closeFromOutside, controller, itemKey, onClose, stage],
+    [activeMenu, cancelTouchTimer, closeFromOutside, controller, itemKey, onClose, returnFocusRef, stage],
   );
 
   closeRef.current = () => {
@@ -267,9 +274,11 @@ function HoldMenuWebCore({
     (event: MouseEvent<HTMLDivElement>) => {
       if (disabled) return;
       event.preventDefault();
+      // Suppress Android Chrome's delayed contextmenu event right after touch long-press already opened.
+      if (stage === "open" || Date.now() - lastTouchOpenAtRef.current < 600) return;
       openInternal();
     },
-    [disabled, openInternal],
+    [disabled, openInternal, stage],
   );
 
   const handleKeyDown = useCallback(
@@ -292,7 +301,9 @@ function HoldMenuWebCore({
       controller?._setStage(itemKey, "waiting");
       touchTimerRef.current = setTimeout(() => {
         touchTimerRef.current = null;
-        if (!openInternal()) {
+        if (openInternal()) {
+          lastTouchOpenAtRef.current = Date.now();
+        } else {
           setStage("resting");
           controller?._setStage(itemKey, "resting");
         }
@@ -342,17 +353,8 @@ function HoldMenuWebCore({
   const subtitleSize = mergedTheme?.typography?.subtitleSize ?? 12;
   const emojiSize = mergedTheme?.typography?.emojiSize ?? 22;
 
-  const isRtl =
-    typeof document !== "undefined" &&
-    (document.documentElement.dir === "rtl" || document.body?.dir === "rtl");
-  const popoverPlacement =
-    alignment === "trailing"
-      ? isRtl
-        ? "bottom start"
-        : "bottom end"
-      : isRtl
-        ? "bottom end"
-        : "bottom start";
+  // React Aria's start/end placements automatically flip with document/locale direction.
+  const popoverPlacement = alignment === "trailing" ? "bottom end" : "bottom start";
 
   const showReactions =
     activeMenu?.reactions !== null &&
@@ -366,6 +368,8 @@ function HoldMenuWebCore({
   return (
     <RowHoldContext.Provider value={rowState}>
       <div
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
         data-hold-menu-item={itemKey}
         data-hold-menu-open={isOpen ? "true" : undefined}
         onContextMenu={handleContextMenu}
@@ -376,15 +380,15 @@ function HoldMenuWebCore({
         onPointerUp={handlePointerEnd}
         ref={triggerRef}
         style={{
-          display: "inline-flex",
+          display: "flex",
           flexDirection: "column",
+          ...wrapperFlatStyle,
           WebkitTouchCallout: "none",
-          userSelect: stage === "waiting" ? "none" : undefined,
+          userSelect: stage === "waiting" ? "none" : wrapperFlatStyle?.userSelect,
         }}
+        tabIndex={disabled ? undefined : 0}
       >
-        <RNView style={wrapperFlatStyle as never} {...rest}>
-          {children}
-        </RNView>
+        <RNView {...rest}>{children}</RNView>
       </div>
 
       <Popover
@@ -409,10 +413,9 @@ function HoldMenuWebCore({
         triggerRef={triggerRef}
       >
         {showReactions && activeMenu?.reactions && (
-          <div
+          <Toolbar
             aria-label="Reactions"
             data-hold-menu-reactions=""
-            role="toolbar"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -499,7 +502,7 @@ function HoldMenuWebCore({
                   +
                 </button>
               )}
-          </div>
+          </Toolbar>
         )}
 
         {activeMenu && activeMenu.sections.length > 0 && (

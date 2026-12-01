@@ -4,18 +4,16 @@ Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and W
 
 ## Why I built this
 
-Chat apps like iMessage, WhatsApp, and Telegram share a specific long-press interaction: the message shrinks under your thumb, lifts smoothly out of the list over a blurred backdrop with a floating reaction pill and an action list, and lets you slide directly from the hold onto a reaction or action without lifting your finger.
+Modern chat apps share a specific long-press interaction: the message shrinks under your thumb, lifts smoothly out of the list over a blurred backdrop with a floating reaction pill and an action list, and lets you slide directly from the hold onto a reaction or action without lifting your finger.
 
 Existing React Native context menu libraries either wrap `UIContextMenuInteraction` (which does not support an auxiliary reaction bar with continuous hold-to-slide without private view-hierarchy hacks), draw the whole overlay in JS (which fights scroll views, modals, and keyboard transitions), or skip Android Material 3 and Web. `expo-hold-menu` keeps every gesture, lift, blur, spring, and hit-test native using only documented public APIs.
 
-## Highlights
+## Platform Support
 
-- **iOS (UIKit + Liquid Glass):** Native `UIGlassEffect` on iOS 26+ (honoring `UIDesignRequiresCompatibility`), smooth pre-26 blur fallback, rubber-band stretch funnel, magnetic emoji bounce with neighbor nudge, native `+` emoji keyboard with hardware-keyboard/no-emoji fallback, VoiceOver modal focus trap, and dynamic type scaling.
-- **Android (Jetpack Compose + Material 3):** Hardware-accelerated `RenderEffect` blur on Android 12+ with clean scrim fallback pre-12, Material 3 dynamic color + light/dark fallbacks, 15 built-in vector icons (plus custom icon font ligatures and Android drawables), native Jetpack `EmojiPickerView` inside a Material 3 `ModalBottomSheet`, RN `<Modal>` Dialog window hosting, and hardware Back interception.
-- **Web (React Aria):** Accessible `Popover` + `Menu` triggered by right-click, `Shift+F10` / `ContextMenu` key, or mobile-web touch long-press, with RTL flipping and zero mobile bundle cost.
-- **Zero private OS APIs:** Enforced by automated static audit in CI — no `NSSelectorFromString`, no `_` UIKit selectors, no Kotlin reflection on hidden Android APIs, no force-unwraps.
-- **Three-tier API:** Plug-and-play data-driven or lazy compound components, lower-level `<HoldSurface>` and scoped controller primitives, and `useHoldMenuState` / `useHoldMenuAccessibilityAction` hooks.
-- **Deterministic test IDs:** `holdmenu.backdrop`, `holdmenu.reaction.<emoji>`, `holdmenu.more`, and `holdmenu.action.<id>` across iOS (`accessibilityIdentifier`), Android (`resource-id`), and Web (`data-hold-menu-*`).
+- **iOS 16.4+** (UIKit): Native `UIGlassEffect` Liquid Glass on iOS 26+ when built with Xcode 26 / Swift 6.2+ (honoring `UIDesignRequiresCompatibility`), smooth pre-26 blur fallback on iOS 16.4–25 or older toolchains, rubber-band stretch funnel, magnetic emoji bounce with neighbor nudge, native `+` emoji keyboard, VoiceOver modal focus trap, and dynamic type scaling.
+- **Android API 24+** (Jetpack Compose + Material 3): Hardware-accelerated `RenderEffect` blur on Android 12+ (API 31+) with scrim fallback on API 24–30, `HardwareRenderer` bounded strip capture on API 29+ (`PixelCopy` on API 26–28, software `Canvas` fallback on API 24–25 and modal dialogs), Material 3 dynamic color (API 31+) with neutral light/dark fallbacks, 15 built-in vector icons (plus custom icon font ligatures and Android drawables), Jetpack `EmojiPickerView` inside a Material 3 `ModalBottomSheet`, RN `<Modal>` Dialog window hosting, and hardware Back interception.
+- **Web** (React Aria): Accessible `Popover` + `Toolbar` + `Menu` triggered by right-click, `Shift+F10` / `ContextMenu` key, or mobile-web touch long-press, with RTL flipping and zero mobile bundle cost.
+- **Zero private OS APIs:** Enforced by `pnpm audit:native` in CI (`.github/workflows/ci.yml`) — no `NSSelectorFromString`, no `_` UIKit selectors, no Kotlin reflection on hidden Android APIs, no force-unwraps.
 
 ## Installation
 
@@ -27,7 +25,7 @@ Rebuild your native development client (`npx expo run:ios` / `npx expo run:andro
 
 ### Optional: `react-native-keyboard-controller`
 
-If your chat screen uses `react-native-keyboard-controller`, wrap your app with `<HoldMenuProvider>` and pass `useKeyboardControllerAdapter()` so the keyboard dismisses cleanly before lifting and `KeyboardProvider` pauses while the iOS `+` emoji keyboard is open:
+If your chat screen uses `react-native-keyboard-controller`, wrap your app with `<HoldMenuProvider>` and pass `useKeyboardControllerAdapter()` so the keyboard dismisses cleanly on hold and `KeyboardProvider` pauses while the iOS `+` emoji keyboard is open:
 
 ```tsx
 import { HoldMenuProvider } from "expo-hold-menu";
@@ -43,12 +41,12 @@ function ChatProvider({ children }: { children: React.ReactNode }) {
 
 ### Data-driven (recommended for chat lists)
 
-Use `getMenu` in virtualized lists (`FlatList`, `FlashList`, `LegendList`) so menus are built lazily only when the user actually long-presses a row. Return `null` to opt a row out dynamically.
+Use `getMenu` in virtualized lists (`FlatList`, `FlashList`, `LegendList`) so menus are built lazily only when the user actually long-presses a row. Return `null` to opt a row out dynamically. `getMenu()` is synchronous and must resolve within 1 s (native cancels the hold if JS stalls past 1 s).
 
 ```tsx
 import { HoldMenu, HoldMenuPressable } from "expo-hold-menu";
 
-function MessageRow({ message, onReact, onReply, onDelete }: Props) {
+function MessageRow({ message, onReact, onReply, onDelete, onTap }: Props) {
   return (
     <HoldMenu
       itemKey={message.id}
@@ -128,13 +126,27 @@ For static cards or detail screens where JSX composition reads cleaner. Only `<H
 </HoldMenu.Root>
 ```
 
+## Platform Notes
+
+- **`moreButton: "native"`:**
+  - **iOS:** Raises the system emoji keyboard directly; if no emoji keyboard is enabled or a hardware keyboard is connected, falls back to `onMorePress` (or hides `+` when `onMorePress` is omitted).
+  - **Android:** Opens a Material 3 `ModalBottomSheet` hosting Jetpack `EmojiPickerView`.
+  - **Web:** Renders `+` when `onMorePress` is provided.
+- **Theming & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
+  - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }`
+  - `typography`: defaults differ naturally by platform (iOS: `titleSize: 17`, `emojiSize: 28`; Android: `titleSize: 16`, `emojiSize: 24`).
+  - `motion`: `{ openMs, closeMs, touchMs }` applies on iOS (Android uses Material 3 spring physics).
+  - `labels`: localize `closeMenu`, `moreEmoji`, `reactWith(emoji)`, and `moreAction` across all platforms.
+  - `returnFocusRef`: ref or getter (`() => ref`) restoring screen-reader focus on close.
+  - `dismissAllHoldMenus()`: imperative escape hatch closing whichever native menu is currently open.
+
 ## Primitives & Hooks
 
-- **`<HoldSurface>`** (`expo-hold-menu/primitives`): Headless native long-press, press-shrink, ancestor gesture cancellation, `hideSourceWhileHeld`, and opt-in `trackFinger` geometry without prescribing the overlay UI.
+- **`<HoldSurface>`** (`expo-hold-menu/primitives`): Headless native long-press, press-shrink, ancestor gesture cancellation, `hideSourceWhileHeld`, and opt-in `trackFinger` geometry without prescribing the overlay UI. Ends on finger lift with `"dismissed"` (designed for peek-while-held interactions or custom portals).
 - **`useHoldMenuController()` + `<HoldMenuControllerScope>`**: Scoped programmatic control (`controller.open(itemKey)`, `controller.close()`, `controller.getState()`, `controller.subscribe(...)`).
 - **`useHoldMenuState()`**: Returns `{ isHolding, isOpen, open }` for the enclosing `<HoldMenu>`.
-- **`useHoldMenuAccessibilityAction(label?)`**: Returns `accessibilityActions` and `onAccessibilityAction` props to attach a VoiceOver/TalkBack "More" action to a custom inner focusable element.
-- **`expo-hold-menu/layout`**: Pure TypeScript placement and slide-scrubber engine (`unstable_computeHoldMenuPlacement`, `unstable_HoldMenuSlide`) mirrored in Swift and Kotlin.
+- **`useHoldMenuAccessibilityAction(label?)`**: Returns `accessibilityActions` and `onAccessibilityAction` props to attach a VoiceOver/TalkBack custom action to an inner focusable element.
+- **`expo-hold-menu/layout`**: Pure TypeScript placement and slide-scrubber engine (`unstable_computeHoldMenuPlacement`, `unstable_createSlideScrubber`) mirrored in Swift and Kotlin.
 
 ## Android Gradle Version Overrides
 

@@ -214,6 +214,9 @@ export function normalizeMenu(params: {
     (nativeReactions.emojis.length > 0 || nativeReactions.moreButton !== "none");
 
   const reactWithPrefix = labels.reactWith("").trim();
+  const reactionLabels = nativeReactions
+    ? nativeReactions.emojis.map((emoji) => labels.reactWith(emoji))
+    : [];
 
   const payload: NativeMenuPayload = {
     token,
@@ -224,6 +227,7 @@ export function normalizeMenu(params: {
       closeMenu: labels.closeMenu,
       moreEmoji: labels.moreEmoji,
       reactWithPrefix: reactWithPrefix.length > 0 ? reactWithPrefix : "React with",
+      reactionLabels,
     },
   };
 

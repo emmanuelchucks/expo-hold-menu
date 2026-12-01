@@ -7,6 +7,7 @@ import {
 import type { HoldMenuKeyboardAdapter } from "./types";
 
 const DISMISS_TIMEOUT_MS = 600;
+const PAUSE_COMMIT_TIMEOUT_MS = 400;
 
 /**
  * Keyboard adapter for `react-native-keyboard-controller`.
@@ -99,7 +100,15 @@ export function useKeyboardControllerAdapter(): HoldMenuKeyboardAdapter {
         }
 
         return new Promise<() => void>((resolve) => {
-          pauseCommitWaitersRef.current.push(() => resolve(resume));
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(resume);
+          };
+          const timer = setTimeout(finish, PAUSE_COMMIT_TIMEOUT_MS);
+          pauseCommitWaitersRef.current.push(finish);
           setEnabled(false);
         });
       },

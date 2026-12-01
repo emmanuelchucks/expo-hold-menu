@@ -1,5 +1,6 @@
 package expo.modules.holdmenu
 
+import android.content.pm.ApplicationInfo
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -13,7 +14,11 @@ class HoldMenuModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     Function("closeNextAfter") { milliseconds: Double ->
-      HoldMenuDebugHooks.closeNextAfterMs = if (milliseconds > 0) milliseconds.toLong() else null
+      val debuggable = ((appContext.reactContext?.applicationInfo?.flags ?: 0) and
+        ApplicationInfo.FLAG_DEBUGGABLE) != 0
+      if (debuggable) {
+        HoldMenuDebugHooks.closeNextAfterMs = if (milliseconds > 0) milliseconds.toLong() else null
+      }
     }
 
     View(HoldMenuView::class) {

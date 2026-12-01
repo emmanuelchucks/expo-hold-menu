@@ -68,6 +68,7 @@ export interface NativeLabelsRecord {
   closeMenu: string;
   moreEmoji: string;
   reactWithPrefix: string;
+  reactionLabels: string[];
 }
 
 export interface NativeMenuPayload {
@@ -151,7 +152,9 @@ export async function dismissAllHoldMenus(): Promise<boolean> {
   return nativeModule.dismissAll();
 }
 
-/** Dev/stress-test hook: closes the next opened native hold menu after `milliseconds`. */
+/** Dev/stress-test hook (no-op in release builds): closes the next opened native hold menu after `milliseconds`. */
 export function closeNextHoldMenuAfter(milliseconds: number): void {
-  nativeModule?.closeNextAfter(milliseconds);
+  if (__DEV__) {
+    nativeModule?.closeNextAfter(milliseconds);
+  }
 }

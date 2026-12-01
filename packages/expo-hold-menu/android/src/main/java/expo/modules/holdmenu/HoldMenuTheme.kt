@@ -74,6 +74,7 @@ class HoldMenuLabelsRecord : Record {
   @Field var closeMenu: String = "Close menu"
   @Field var moreEmoji: String = "More emoji"
   @Field var reactWithPrefix: String = "React with"
+  @Field var reactionLabels: List<String> = emptyList()
 }
 
 class HoldMenuPayloadRecord : Record {
@@ -182,7 +183,7 @@ data class HoldMenuResolvedTheme(
       fontFamily = record?.fontFamily,
       titleSizeSp = (record?.titleSize ?: 16.0).toFloat(),
       subtitleSizeSp = (record?.subtitleSize ?: 13.0).toFloat(),
-      emojiSizeDp = (record?.emojiSize ?: 26.0).toFloat(),
+      emojiSizeDp = (record?.emojiSize ?: 24.0).toFloat(),
       maxFontSizeMultiplier = (record?.maxFontSizeMultiplier ?: 2.0).toFloat().coerceAtLeast(1.0f),
       hapticsEnabled = record?.hapticsEnabled ?: true,
       defaultIconFont = record?.androidIconFont ?: "",
@@ -229,7 +230,13 @@ data class HoldMenuOffer(
     val closeMenu: String = "Close menu",
     val moreEmoji: String = "More emoji",
     val reactWithPrefix: String = "React with",
-  )
+    val reactionLabels: List<String> = emptyList(),
+  ) {
+    fun reactLabel(emoji: String, index: Int): String {
+      val custom = reactionLabels.getOrNull(index)
+      return if (!custom.isNullOrEmpty()) custom else "$reactWithPrefix $emoji"
+    }
+  }
 
   val hasActions: Boolean get() = sections.any { it.items.isNotEmpty() }
   val hasReactions: Boolean
@@ -264,7 +271,7 @@ data class HoldMenuOffer(
         )
       }
       val labels = payload.labels?.let {
-        Labels(it.closeMenu, it.moreEmoji, it.reactWithPrefix)
+        Labels(it.closeMenu, it.moreEmoji, it.reactWithPrefix, it.reactionLabels)
       } ?: Labels()
       return HoldMenuOffer(
         alignRight = alignRight,
