@@ -580,4 +580,52 @@ describe("expo-hold-menu native React layer", () => {
     });
     expect(actionA).not.toHaveBeenCalled();
   });
+
+  it("omits nullish keys in serialized native payloads (actionsOnly & reactionsOnly)", () => {
+    const assertNoNullishKeys = (value: unknown, path = "payload") => {
+      if (Array.isArray(value)) {
+        value.forEach((v, i) => assertNoNullishKeys(v, `${path}[${i}]`));
+        return;
+      }
+      if (value && typeof value === "object") {
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+          expect(v, `${path}.${k} should not be null`).not.toBeNull();
+          expect(v, `${path}.${k} should not be undefined`).not.toBeUndefined();
+          assertNoNullishKeys(v, `${path}.${k}`);
+        }
+      }
+    };
+
+    const { rerender } = render(
+      <HoldMenu
+        actions={[{ id: "copy", title: "Copy", onPress: vi.fn() }]}
+        itemKey="m-comp"
+        reactions={null}
+      >
+        <div>Actions only</div>
+      </HoldMenu>,
+    );
+
+    const actionsOnly = recordedViews.get("m-comp")?.props;
+    expect(actionsOnly?.disabled).toBe(false);
+    expect(actionsOnly?.declarativePayload).toBeDefined();
+    expect("reactions" in (actionsOnly?.declarativePayload ?? {})).toBe(false);
+    assertNoNullishKeys(actionsOnly?.declarativePayload);
+
+    rerender(
+      <HoldMenu
+        actions={[]}
+        itemKey="m-comp"
+        reactions={{ emojis: ["👍", "❤️"], moreButton: "native", onSelect: vi.fn() }}
+      >
+        <div>Reactions only</div>
+      </HoldMenu>,
+    );
+
+    const reactionsOnly = recordedViews.get("m-comp")?.props;
+    expect(reactionsOnly?.disabled).toBe(false);
+    expect(reactionsOnly?.declarativePayload?.sections).toEqual([]);
+    expect(reactionsOnly?.declarativePayload?.reactions?.emojis).toEqual(["👍", "❤️"]);
+    assertNoNullishKeys(reactionsOnly?.declarativePayload);
+  });
 });

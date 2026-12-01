@@ -24,9 +24,9 @@ struct HoldMenuThemeRecord: Record {
   @Field var panelRadius: Double?
   @Field var barRadius: Double?
   @Field var fontFamily: String?
-  @Field var titleSize: Double = 17
-  @Field var subtitleSize: Double = 13
-  @Field var emojiSize: Double = 32
+  @Field var titleSize: Double?
+  @Field var subtitleSize: Double?
+  @Field var emojiSize: Double?
   @Field var maxFontSizeMultiplier: Double = 2.0
   @Field var hapticsEnabled: Bool = true
   @Field var openMs: Double = 300

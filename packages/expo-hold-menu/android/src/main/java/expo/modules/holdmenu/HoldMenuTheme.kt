@@ -9,81 +9,173 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
-import expo.modules.kotlin.records.Field
-import expo.modules.kotlin.records.Record
 
-// MARK: - Serializable Records
+// MARK: - Serializable Payloads (parsed directly from Map to avoid kotlin-reflect main-thread stalls)
 
-class HoldMenuColorSetRecord : Record {
-  @Field var surface: Int? = null
-  @Field var surfaceBorder: Int? = null
-  @Field var text: Int? = null
-  @Field var secondaryText: Int? = null
-  @Field var destructive: Int? = null
-  @Field var highlight: Int? = null
-  @Field var reactionSelected: Int? = null
-  @Field var separator: Int? = null
-  @Field var scrim: Int? = null
+data class HoldMenuColorSetRecord(
+  val surface: Int? = null,
+  val surfaceBorder: Int? = null,
+  val text: Int? = null,
+  val secondaryText: Int? = null,
+  val destructive: Int? = null,
+  val highlight: Int? = null,
+  val reactionSelected: Int? = null,
+  val separator: Int? = null,
+  val scrim: Int? = null,
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuColorSetRecord = HoldMenuColorSetRecord(
+      surface = map.optInt("surface"),
+      surfaceBorder = map.optInt("surfaceBorder"),
+      text = map.optInt("text"),
+      secondaryText = map.optInt("secondaryText"),
+      destructive = map.optInt("destructive"),
+      highlight = map.optInt("highlight"),
+      reactionSelected = map.optInt("reactionSelected"),
+      separator = map.optInt("separator"),
+      scrim = map.optInt("scrim"),
+    )
+  }
 }
 
-class HoldMenuThemeRecord : Record {
-  @Field var colorScheme: String = "system"
-  @Field var androidDynamicColor: Boolean = true
-  @Field var lightColors: HoldMenuColorSetRecord? = null
-  @Field var darkColors: HoldMenuColorSetRecord? = null
-  @Field var backdropKind: String = "platform"
-  @Field var androidBlurRadius: Double = 24.0
-  @Field var panelRadius: Double? = null
-  @Field var barRadius: Double? = null
-  @Field var fontFamily: String? = null
-  @Field var titleSize: Double = 16.0
-  @Field var subtitleSize: Double = 13.0
-  @Field var emojiSize: Double = 26.0
-  @Field var maxFontSizeMultiplier: Double = 2.0
-  @Field var hapticsEnabled: Boolean = true
-  @Field var androidIconFont: String = ""
+data class HoldMenuThemeRecord(
+  val colorScheme: String = "system",
+  val androidDynamicColor: Boolean = true,
+  val lightColors: HoldMenuColorSetRecord? = null,
+  val darkColors: HoldMenuColorSetRecord? = null,
+  val backdropKind: String = "platform",
+  val androidBlurRadius: Double = 24.0,
+  val panelRadius: Double? = null,
+  val barRadius: Double? = null,
+  val fontFamily: String? = null,
+  val titleSize: Double? = null,
+  val subtitleSize: Double? = null,
+  val emojiSize: Double? = null,
+  val maxFontSizeMultiplier: Double = 2.0,
+  val hapticsEnabled: Boolean = true,
+  val androidIconFont: String = "",
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuThemeRecord = HoldMenuThemeRecord(
+      colorScheme = map.optString("colorScheme") ?: "system",
+      androidDynamicColor = map.optBool("androidDynamicColor", true),
+      lightColors = (map["lightColors"] as? Map<*, *>)?.let { HoldMenuColorSetRecord.fromMap(it) },
+      darkColors = (map["darkColors"] as? Map<*, *>)?.let { HoldMenuColorSetRecord.fromMap(it) },
+      backdropKind = map.optString("backdropKind") ?: "platform",
+      androidBlurRadius = map.optDouble("androidBlurRadius") ?: 24.0,
+      panelRadius = map.optDouble("panelRadius"),
+      barRadius = map.optDouble("barRadius"),
+      fontFamily = map.optString("fontFamily"),
+      titleSize = map.optDouble("titleSize"),
+      subtitleSize = map.optDouble("subtitleSize"),
+      emojiSize = map.optDouble("emojiSize"),
+      maxFontSizeMultiplier = map.optDouble("maxFontSizeMultiplier") ?: 2.0,
+      hapticsEnabled = map.optBool("hapticsEnabled", true),
+      androidIconFont = map.optString("androidIconFont") ?: "",
+    )
+  }
 }
 
-class HoldMenuActionItemRecord : Record {
-  @Field var id: String = ""
-  @Field var title: String = ""
-  @Field var subtitle: String? = null
-  @Field var androidIconKind: String? = null // "builtin" | "symbol" | "drawable"
-  @Field var androidIconName: String? = null
-  @Field var androidIconFont: String? = null
-  @Field var mirrorInRTL: Boolean = false
-  @Field var destructive: Boolean = false
-  @Field var disabled: Boolean = false
-  @Field var checked: Boolean = false
+data class HoldMenuActionItemRecord(
+  val id: String = "",
+  val title: String = "",
+  val subtitle: String? = null,
+  val androidIconKind: String? = null, // "builtin" | "symbol" | "drawable"
+  val androidIconName: String? = null,
+  val androidIconFont: String? = null,
+  val mirrorInRTL: Boolean = false,
+  val destructive: Boolean = false,
+  val disabled: Boolean = false,
+  val checked: Boolean = false,
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuActionItemRecord = HoldMenuActionItemRecord(
+      id = map.optString("id") ?: "",
+      title = map.optString("title") ?: "",
+      subtitle = map.optString("subtitle"),
+      androidIconKind = map.optString("androidIconKind"),
+      androidIconName = map.optString("androidIconName"),
+      androidIconFont = map.optString("androidIconFont"),
+      mirrorInRTL = map.optBool("mirrorInRTL", false),
+      destructive = map.optBool("destructive", false),
+      disabled = map.optBool("disabled", false),
+      checked = map.optBool("checked", false),
+    )
+  }
 }
 
-class HoldMenuSectionRecord : Record {
-  @Field var id: String = ""
-  @Field var title: String? = null
-  @Field var items: List<HoldMenuActionItemRecord> = emptyList()
+data class HoldMenuSectionRecord(
+  val id: String = "",
+  val title: String? = null,
+  val items: List<HoldMenuActionItemRecord> = emptyList(),
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuSectionRecord = HoldMenuSectionRecord(
+      id = map.optString("id") ?: "",
+      title = map.optString("title"),
+      items = (map["items"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let(HoldMenuActionItemRecord::fromMap) }
+        ?: emptyList(),
+    )
+  }
 }
 
-class HoldMenuReactionsRecord : Record {
-  @Field var emojis: List<String> = emptyList()
-  @Field var selected: List<String> = emptyList()
-  @Field var moreButton: String = "none" // "native" | "callback" | "none"
-  @Field var hasMoreCallback: Boolean = false
+data class HoldMenuReactionsRecord(
+  val emojis: List<String> = emptyList(),
+  val selected: List<String> = emptyList(),
+  val moreButton: String = "none", // "native" | "callback" | "none"
+  val hasMoreCallback: Boolean = false,
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuReactionsRecord = HoldMenuReactionsRecord(
+      emojis = map.optStringList("emojis"),
+      selected = map.optStringList("selected"),
+      moreButton = map.optString("moreButton") ?: "none",
+      hasMoreCallback = map.optBool("hasMoreCallback", false),
+    )
+  }
 }
 
-class HoldMenuLabelsRecord : Record {
-  @Field var closeMenu: String = "Close menu"
-  @Field var moreEmoji: String = "More emoji"
-  @Field var reactWithPrefix: String = "React with"
-  @Field var reactionLabels: List<String> = emptyList()
+data class HoldMenuLabelsRecord(
+  val closeMenu: String = "Close menu",
+  val moreEmoji: String = "More emoji",
+  val reactWithPrefix: String = "React with",
+  val reactionLabels: List<String> = emptyList(),
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuLabelsRecord = HoldMenuLabelsRecord(
+      closeMenu = map.optString("closeMenu") ?: "Close menu",
+      moreEmoji = map.optString("moreEmoji") ?: "More emoji",
+      reactWithPrefix = map.optString("reactWithPrefix") ?: "React with",
+      reactionLabels = map.optStringList("reactionLabels"),
+    )
+  }
 }
 
-class HoldMenuPayloadRecord : Record {
-  @Field var token: Double = 0.0
-  @Field var sections: List<HoldMenuSectionRecord> = emptyList()
-  @Field var reactions: HoldMenuReactionsRecord? = null
-  @Field var theme: HoldMenuThemeRecord? = null
-  @Field var labels: HoldMenuLabelsRecord? = null
+data class HoldMenuPayloadRecord(
+  val token: Double = 0.0,
+  val sections: List<HoldMenuSectionRecord> = emptyList(),
+  val reactions: HoldMenuReactionsRecord? = null,
+  val theme: HoldMenuThemeRecord? = null,
+  val labels: HoldMenuLabelsRecord? = null,
+) {
+  companion object {
+    fun fromMap(map: Map<*, *>): HoldMenuPayloadRecord = HoldMenuPayloadRecord(
+      token = map.optDouble("token") ?: 0.0,
+      sections = (map["sections"] as? List<*>)?.mapNotNull { (it as? Map<*, *>)?.let(HoldMenuSectionRecord::fromMap) }
+        ?: emptyList(),
+      reactions = (map["reactions"] as? Map<*, *>)?.let(HoldMenuReactionsRecord::fromMap),
+      theme = (map["theme"] as? Map<*, *>)?.let(HoldMenuThemeRecord::fromMap),
+      labels = (map["labels"] as? Map<*, *>)?.let(HoldMenuLabelsRecord::fromMap),
+    )
+  }
 }
+
+private fun Map<*, *>.optString(key: String): String? = this[key] as? String
+private fun Map<*, *>.optDouble(key: String): Double? = (this[key] as? Number)?.toDouble()
+private fun Map<*, *>.optInt(key: String): Int? = (this[key] as? Number)?.toInt()
+private fun Map<*, *>.optBool(key: String, default: Boolean): Boolean = (this[key] as? Boolean) ?: default
+private fun Map<*, *>.optStringList(key: String): List<String> =
+  (this[key] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
 
 // MARK: - Resolved Runtime Models
 
@@ -183,7 +275,7 @@ data class HoldMenuResolvedTheme(
       fontFamily = record?.fontFamily,
       titleSizeSp = (record?.titleSize ?: 16.0).toFloat(),
       subtitleSizeSp = (record?.subtitleSize ?: 13.0).toFloat(),
-      emojiSizeDp = (record?.emojiSize ?: 24.0).toFloat(),
+      emojiSizeDp = (record?.emojiSize ?: 26.0).toFloat(),
       maxFontSizeMultiplier = (record?.maxFontSizeMultiplier ?: 2.0).toFloat().coerceAtLeast(1.0f),
       hapticsEnabled = record?.hapticsEnabled ?: true,
       defaultIconFont = record?.androidIconFont ?: "",

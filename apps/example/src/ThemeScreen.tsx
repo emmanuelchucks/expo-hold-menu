@@ -12,12 +12,11 @@ interface ThemeScreenProps {
 }
 
 export function ThemeScreen({ dark, themeKey, onSelectThemeKey, onLog }: ThemeScreenProps) {
-  const [backdropKind, setBackdropKind] = useState<"platform" | "blur" | "scrim" | "none">("platform");
+  const [backdropKind, setBackdropKind] = useState<"inherit" | "platform" | "blur" | "scrim" | "none">("inherit");
   const [variant, setVariant] = useState<"both" | "actionsOnly" | "reactionsOnly">("both");
 
-  const overrideTheme: Partial<HoldMenuTheme> = {
-    backdrop: { kind: backdropKind },
-  };
+  const overrideTheme: Partial<HoldMenuTheme> | undefined =
+    backdropKind === "inherit" ? undefined : { backdrop: { kind: backdropKind } };
 
   const bg = dark ? "#0D0E12" : "#F2F4F7";
   const cardBg = dark ? "#181A20" : "#FFFFFF";
@@ -46,7 +45,7 @@ export function ThemeScreen({ dark, themeKey, onSelectThemeKey, onLog }: ThemeSc
 
       <Text style={[styles.heading, { color: text }]}>Per-Item Backdrop Override</Text>
       <View style={styles.pillRow}>
-        {(["platform", "blur", "scrim", "none"] as const).map((kind) => (
+        {(["inherit", "platform", "blur", "scrim", "none"] as const).map((kind) => (
           <Pressable
             key={kind}
             onPress={() => setBackdropKind(kind)}

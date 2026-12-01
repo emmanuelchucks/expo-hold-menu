@@ -682,8 +682,12 @@ final class HoldMenuOverlay: UIView {
       copyLiftShadow.center = CGPoint(x: target.midX, y: target.midY)
       copyLiftShadow.transform = restTransform
     } else {
-      bar.transform = shrunk(bar, scale: 0.2, copy: start)
-      panel.transform = shrunk(panel, scale: 0.2, copy: start)
+      if offer.hasReactions {
+        bar.transform = shrunk(bar, scale: 0.2, copy: start)
+      }
+      if offer.hasActions {
+        panel.transform = shrunk(panel, scale: 0.2, copy: start)
+      }
     }
 
     let step = theme.openDuration / 22
@@ -713,7 +717,8 @@ final class HoldMenuOverlay: UIView {
       self.picture.alpha = 1
       self.copyLiftShadow.transform = self.restTransform
       self.copyLiftShadow.center = CGPoint(x: self.target.midX, y: self.target.midY)
-      self.copyLiftShadow.layer.shadowOpacity = self.boundedCapture ? 0 : 0.16
+      self.copyLiftShadow.layer.shadowOpacity =
+        (self.boundedCapture || self.placement.arrangement == .cut) ? 0 : 0.16
     }
 
     let usesBlur = theme.backdropKind == "platform" || theme.backdropKind == "blur"

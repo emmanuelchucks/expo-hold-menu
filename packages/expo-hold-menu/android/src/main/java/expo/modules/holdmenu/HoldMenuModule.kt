@@ -33,11 +33,11 @@ class HoldMenuModule : Module() {
       Prop("hideSourceWhileHeld") { view: HoldMenuView, hide: Boolean -> view.hideSourceWhileHeld = hide }
       Prop("trackFinger") { view: HoldMenuView, track: Boolean -> view.trackFinger = track }
       Prop("hapticsEnabled") { view: HoldMenuView, enabled: Boolean -> view.hapticsEnabled = enabled }
-      Prop("declarativePayload") { view: HoldMenuView, payload: HoldMenuPayloadRecord? ->
-        view.declarativePayload = payload
+      Prop("declarativePayload") { view: HoldMenuView, payload: Map<String, Any?>? ->
+        view.declarativePayload = payload?.let(HoldMenuPayloadRecord::fromMap)
       }
-      Prop("menuPayload") { view: HoldMenuView, payload: HoldMenuPayloadRecord? ->
-        if (payload != null) view.setMenuPayload(payload)
+      Prop("menuPayload") { view: HoldMenuView, payload: Map<String, Any?>? ->
+        if (payload != null) view.setMenuPayload(HoldMenuPayloadRecord.fromMap(payload))
       }
       Prop("atRest") { view: HoldMenuView, atRest: Boolean -> view.setAtRest(atRest) }
 

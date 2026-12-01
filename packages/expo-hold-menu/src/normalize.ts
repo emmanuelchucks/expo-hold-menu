@@ -84,6 +84,16 @@ function serializeAndroidIcon(
   };
 }
 
+function omitNullish<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined && v !== null) {
+      out[k] = v;
+    }
+  }
+  return out as Partial<T>;
+}
+
 function serializeColorSet(set: Partial<HoldMenuColorTokens> | undefined): NativeColorSet | undefined {
   if (!set) return undefined;
   const convert = (val: HoldMenuColorTokens[keyof HoldMenuColorTokens] | undefined) => {
@@ -94,7 +104,7 @@ function serializeColorSet(set: Partial<HoldMenuColorTokens> | undefined): Nativ
     }
     return val;
   };
-  return {
+  const result = omitNullish({
     surface: convert(set.surface),
     surfaceBorder: convert(set.surfaceBorder),
     text: convert(set.text),
@@ -104,7 +114,8 @@ function serializeColorSet(set: Partial<HoldMenuColorTokens> | undefined): Nativ
     reactionSelected: convert(set.reactionSelected),
     separator: convert(set.separator),
     scrim: convert(set.scrim),
-  };
+  }) as NativeColorSet;
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export function mergeThemes(
@@ -132,7 +143,7 @@ function serializeTheme(
   androidIconFont: string | undefined,
 ): NativeThemeRecord | undefined {
   if (!theme && !androidIconFont) return undefined;
-  return {
+  return omitNullish({
     colorScheme: theme?.colorScheme ?? "system",
     androidDynamicColor: theme?.androidDynamicColor ?? true,
     lightColors: serializeColorSet(theme?.colors?.light),
@@ -152,7 +163,7 @@ function serializeTheme(
     closeMs: theme?.motion?.closeMs ?? 200,
     touchMs: theme?.motion?.touchMs ?? 120,
     androidIconFont: androidIconFont ?? "",
-  };
+  }) as NativeThemeRecord;
 }
 
 export function normalizeMenu(params: {
@@ -173,10 +184,8 @@ export function normalizeMenu(params: {
   };
 
   const seenIds = new Set<string>();
-  const nativeSections: NativeSectionRecord[] = sections.map((sec) => ({
-    id: sec.id,
-    title: sec.title,
-    items: sec.items.map((item) => {
+  const nativeSections: NativeSectionRecord[] = sections.map((sec) => {
+    const items = sec.items.map((item) => {
       if (__DEV__ && seenIds.has(item.id)) {
         console.warn(
           `[expo-hold-menu] Duplicate action id "${item.id}" across menu sections; action ids must be unique.`,
@@ -186,7 +195,7 @@ export function normalizeMenu(params: {
       if (!item.disabled) {
         callbacks.actions.set(item.id, item.onPress);
       }
-      return {
+      return omitNullish({
         id: item.id,
         title: item.title,
         subtitle: item.subtitle,
@@ -195,9 +204,12 @@ export function normalizeMenu(params: {
         destructive: item.role === "destructive",
         disabled: item.disabled === true,
         checked: item.checked === true,
-      };
-    }),
-  }));
+      }) as NativeActionItemRecord;
+    });
+    return sec.title !== undefined
+      ? { id: sec.id, title: sec.title, items }
+      : { id: sec.id, items };
+  });
 
   const nativeReactions = reactions
     ? {
@@ -218,11 +230,14 @@ export function normalizeMenu(params: {
     ? nativeReactions.emojis.map((emoji) => labels.reactWith(emoji))
     : [];
 
+  const serializedTheme = serializeTheme(theme, androidIconFont);
+  // Omit nullish optional fields instead of passing `null` so Expo Modules Swift Record
+  // decoding never hits FieldRequiredException on optional `@Field` properties.
   const payload: NativeMenuPayload = {
     token,
     sections: nativeSections,
-    reactions: nativeReactions,
-    theme: serializeTheme(theme, androidIconFont),
+    ...(nativeReactions !== null ? { reactions: nativeReactions } : {}),
+    ...(serializedTheme !== undefined ? { theme: serializedTheme } : {}),
     labels: {
       closeMenu: labels.closeMenu,
       moreEmoji: labels.moreEmoji,

@@ -580,13 +580,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     if (width <= 0 || height <= 0) return done(emptyList())
     val captureHeight = maxHeightPx?.let { min(height, it) } ?: height
     if (Build.VERSION.SDK_INT >= 29) {
-      val strips = renderStripsApi29(captureHeight)
-      val surfaceViews = collectVisibleSurfaceViews(this)
-      if (surfaceViews.isEmpty() || strips.isEmpty()) {
-        return done(strips)
+      val strips = runCatching { renderStripsApi29(captureHeight) }.getOrDefault(emptyList())
+      if (strips.isNotEmpty()) {
+        val surfaceViews = collectVisibleSurfaceViews(this)
+        if (surfaceViews.isEmpty()) {
+          return done(strips)
+        }
+        compositeSurfaceViews(strips, surfaceViews, done)
+        return
       }
-      compositeSurfaceViews(strips, surfaceViews, done)
-      return
     }
     if (Build.VERSION.SDK_INT >= 26 && hostWindow != null) {
       val clippedFrame = Rect(frame.left, frame.top, frame.right, frame.top + captureHeight)
@@ -630,15 +632,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     pictureNode.endRecording()
 
     val stripNode = RenderNode("hold-menu-strip")
-    val renderer = HardwareRenderer()
-    renderer.setContentRoot(stripNode)
     return try {
       (0 until captureHeight step STRIP_PX).map { top ->
-        renderOneStrip(renderer, stripNode, pictureNode, top, min(STRIP_PX, captureHeight - top))
+        renderOneStrip(stripNode, pictureNode, top, min(STRIP_PX, captureHeight - top))
           ?: return emptyList()
       }
     } finally {
-      renderer.destroy()
       stripNode.discardDisplayList()
       pictureNode.discardDisplayList()
     }
@@ -646,7 +645,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   @androidx.annotation.RequiresApi(29)
   private fun renderOneStrip(
-    renderer: HardwareRenderer,
     stripNode: RenderNode,
     pictureNode: RenderNode,
     top: Int,
@@ -665,8 +663,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       1,
       HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
     )
+    // Use a per-strip HardwareRenderer and tear it down via destroy() without calling
+    // setSurface(null): Android 10-11 (API 29-30) libhwui dereferences nullptr inside
+    // ANativeWindow_acquire when setSurface(null) is called.
+    val renderer = HardwareRenderer()
     return try {
-      renderer.setSurface(reader.surface)
+      val surface = reader.surface
+      if (!surface.isValid) return null
+      renderer.setContentRoot(stripNode)
+      renderer.setSurface(surface)
       renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
       reader.acquireNextImage()?.use { image ->
         image.hardwareBuffer?.use { buffer ->
@@ -675,7 +680,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         }
       }
     } finally {
-      renderer.setSurface(null)
+      renderer.destroy()
       reader.close()
     }
   }
