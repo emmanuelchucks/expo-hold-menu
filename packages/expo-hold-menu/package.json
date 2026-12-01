@@ -1,0 +1,64 @@
+{
+  "name": "expo-hold-menu",
+  "version": "0.0.1",
+  "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo — zero private OS APIs.",
+  "license": "MIT",
+  "author": "Emmanuel Chucks",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./primitives": {
+      "types": "./src/primitives.ts",
+      "default": "./src/primitives.ts"
+    },
+    "./layout": {
+      "types": "./src/layout.ts",
+      "default": "./src/layout.ts"
+    },
+    "./keyboard-controller": {
+      "types": "./src/keyboard-controller.ts",
+      "default": "./src/keyboard-controller.ts"
+    }
+  },
+  "files": [
+    "src",
+    "ios",
+    "android",
+    "expo-module.config.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react-aria-components": "^1.22.0"
+  },
+  "peerDependencies": {
+    "expo": ">=53.0.0",
+    "expo-modules-core": "*",
+    "react": ">=18.2.0",
+    "react-native": ">=0.79.0",
+    "react-native-keyboard-controller": "*"
+  },
+  "peerDependenciesMeta": {
+    "expo": {
+      "optional": true
+    },
+    "react-native-keyboard-controller": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "expo": "~58.0.26",
+    "expo-modules-core": "*",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-keyboard-controller": "1.24.0"
+  }
+}

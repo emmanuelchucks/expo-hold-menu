@@ -1,0 +1,482 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  unstable_computeHoldMenuPlacement,
+  unstable_createSlideScrubber,
+  unstable_rectContains,
+  unstable_snap,
+} from "../../packages/expo-hold-menu/src/layout";
+import type {
+  HoldMenuArrangement,
+  HoldMenuPlacement,
+  HoldMenuPlacementInput,
+  HoldMenuRect,
+} from "../../packages/expo-hold-menu/src/layout";
+
+const root = join(import.meta.dirname, "../..");
+const swiftSources = [
+  join(root, "packages/expo-hold-menu/ios/HoldMenuPlacement.swift"),
+  join(root, "packages/expo-hold-menu/ios/HoldMenuStretch.swift"),
+  join(root, "tests/placement/main.swift"),
+];
+const kotlinSources = [
+  join(root, "packages/expo-hold-menu/android/src/main/java/expo/modules/holdmenu/HoldMenuPlacement.kt"),
+  join(root, "tests/placement/Runner.kt"),
+];
+
+function buildRunner(name: string, sources: string[], build: (out: string) => void): string {
+  const hash = createHash("sha256");
+  for (const file of sources) hash.update(readFileSync(file));
+  const dir = join(tmpdir(), "expo-hold-menu-placement-runners");
+  mkdirSync(dir, { recursive: true });
+  const out = join(dir, `${hash.digest("hex").slice(0, 16)}-${name}`);
+  if (!existsSync(out)) build(out);
+  return out;
+}
+
+const swiftBin = () =>
+  buildRunner("swift", swiftSources, (out) => {
+    execFileSync("swiftc", ["-O", ...swiftSources, "-o", out], { stdio: "pipe" });
+  });
+
+const kotlinJar = () =>
+  buildRunner("kotlin.jar", kotlinSources, (out) => {
+    execFileSync("kotlinc", [...kotlinSources, "-include-runtime", "-nowarn", "-d", out], {
+      stdio: "pipe",
+    });
+  });
+
+function runBatch(lines: string[], cmd: string, args: string[] = []): string[] {
+  const out = execFileSync(cmd, args, {
+    input: `${lines.join("\n")}\n`,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  }).trimEnd();
+  return out === "" ? [] : out.split("\n");
+}
+
+function runNativeTwins(lines: string[]): { swift: string[]; kotlin: string[] } {
+  return {
+    swift: runBatch(lines, swiftBin()),
+    kotlin: runBatch(lines, "java", ["-jar", kotlinJar()]),
+  };
+}
+
+function placementLine(input: HoldMenuPlacementInput): string {
+  const { window, safe, copy, bar, actions, alignRight, options } = input;
+  return [
+    "P",
+    window.width,
+    window.height,
+    safe.top,
+    safe.left,
+    safe.bottom,
+    safe.right,
+    copy.x,
+    copy.y,
+    copy.width,
+    copy.height,
+    bar ? bar.width : -1,
+    bar ? bar.height : -1,
+    actions ? actions.width : -1,
+    actions ? actions.height : -1,
+    alignRight ? 1 : 0,
+    options?.pixelScale ?? 0,
+  ].join(" ");
+}
+
+function parseRect(raw: string): HoldMenuRect | null {
+  if (raw === "none") return null;
+  const [x = 0, y = 0, width = 0, height = 0] = raw.split(" ").map(Number);
+  return { x, y, width, height };
+}
+
+function parsePlacement(line: string): HoldMenuPlacement {
+  const parts = line.split(" | ");
+  return {
+    arrangement: parts[0] as HoldMenuArrangement,
+    scale: Number(parts[1]),
+    boundedCapture: parts[2] === "1",
+    copy: parseRect(parts[3] ?? "none")!,
+    bar: parseRect(parts[4] ?? "none"),
+    actions: parseRect(parts[5] ?? "none"),
+    viewport: parseRect(parts[6] ?? "none")!,
+    clip: parseRect(parts[7] ?? "none")!,
+  };
+}
+
+const TOLERANCE = 0.01;
+
+function rectClose(a: HoldMenuRect | null, b: HoldMenuRect | null, tol = TOLERANCE): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    Math.abs(a.x - b.x) <= tol &&
+    Math.abs(a.y - b.y) <= tol &&
+    Math.abs(a.width - b.width) <= tol &&
+    Math.abs(a.height - b.height) <= tol
+  );
+}
+
+function placementsMatch(a: HoldMenuPlacement, b: HoldMenuPlacement): string[] {
+  const errs: string[] = [];
+  if (a.arrangement !== b.arrangement) errs.push(`arrangement ${a.arrangement} != ${b.arrangement}`);
+  if (Math.abs(a.scale - b.scale) > 0.001) errs.push(`scale ${a.scale} != ${b.scale}`);
+  if (a.boundedCapture !== b.boundedCapture) errs.push(`boundedCapture mismatch`);
+  if (!rectClose(a.copy, b.copy)) errs.push(`copy mismatch`);
+  if (!rectClose(a.bar, b.bar)) errs.push(`bar mismatch`);
+  if (!rectClose(a.actions, b.actions)) errs.push(`actions mismatch`);
+  if (!rectClose(a.viewport, b.viewport)) errs.push(`viewport mismatch`);
+  if (!rectClose(a.clip, b.clip)) errs.push(`clip mismatch`);
+  return errs;
+}
+
+function overlaps(a: HoldMenuRect, b: HoldMenuRect): boolean {
+  const eps = 0.01;
+  return (
+    a.x < b.x + b.width - eps &&
+    b.x < a.x + a.width - eps &&
+    a.y < b.y + b.height - eps &&
+    b.y < a.y + a.height - eps
+  );
+}
+
+function inside(inner: HoldMenuRect, outer: HoldMenuRect): boolean {
+  const eps = 0.02;
+  return (
+    inner.x >= outer.x - eps &&
+    inner.y >= outer.y - eps &&
+    inner.x + inner.width <= outer.x + outer.width + eps &&
+    inner.y + inner.height <= outer.y + outer.height + eps
+  );
+}
+
+function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): string[] {
+  const errs: string[] = [];
+  const area = p.viewport;
+  if (area.width <= 0 || area.height <= 0) return errs;
+
+  if (!inside(p.copy, area)) errs.push("copy outside viewport");
+  if (p.bar !== null && !inside(p.bar, area)) errs.push("bar outside viewport");
+  if (p.actions !== null && !inside(p.actions, area)) errs.push("actions outside viewport");
+  if (p.clip.y < input.safe.top - 0.01) errs.push("clip enters status bar");
+  if (p.bar !== null && overlaps(p.bar, p.copy)) errs.push("bar overlaps copy");
+  if (p.actions !== null && overlaps(p.actions, p.copy)) errs.push("actions overlap copy");
+  if (p.bar !== null && p.actions !== null && overlaps(p.bar, p.actions)) {
+    errs.push("bar overlaps actions");
+  }
+  if (p.scale > 1.001 || p.scale <= 0) errs.push(`invalid scale ${p.scale}`);
+  if (input.bar === null && p.bar !== null) errs.push("bar created when omitted");
+  if (input.actions === null && p.actions !== null) errs.push("actions created when omitted");
+  return errs;
+}
+
+describe("deterministic snap() across Swift, Kotlin, and TypeScript", () => {
+  const cases: Array<[number, number]> = [
+    [0, 1],
+    [0, 2],
+    [0, 3],
+    [0.5, 1],
+    [-0.5, 1],
+    [1.5, 1],
+    [-1.5, 1],
+    [2.5, 1],
+    [-2.5, 1],
+    [10.25, 2],
+    [-10.25, 2],
+    [10.75, 2],
+    [-10.75, 2],
+    [100.5, 2],
+    [100.5, 3],
+    [33.1666667, 3],
+    [42.190476, 2.625],
+    [-0.0001, 2],
+  ];
+
+  it("produces identical half-away-from-zero results on exact .5 ties", () => {
+    const lines = cases.map(([v, s]) => `N ${v} ${s}`);
+    const { swift, kotlin } = runNativeTwins(lines);
+    cases.forEach(([v, s], i) => {
+      const tsVal = unstable_snap(v, s);
+      expect(Math.abs(Number(swift[i]) - tsVal)).toBeLessThanOrEqual(1e-5);
+      expect(Math.abs(Number(kotlin[i]) - tsVal)).toBeLessThanOrEqual(1e-5);
+      expect(swift[i]).toBe(kotlin[i]);
+    });
+  });
+});
+
+describe("placement differential suite (Swift, Kotlin, TypeScript)", () => {
+  const windows = [
+    { name: "se", w: 320, h: 568, safe: { top: 20, left: 0, bottom: 0, right: 0 } },
+    { name: "phone", w: 390, h: 844, safe: { top: 59, left: 0, bottom: 34, right: 0 } },
+    { name: "promax", w: 430, h: 932, safe: { top: 59, left: 0, bottom: 34, right: 0 } },
+    { name: "android-zoom", w: 274, h: 610, safe: { top: 32, left: 0, bottom: 24, right: 0 } },
+    { name: "landscape", w: 844, h: 390, safe: { top: 0, left: 59, bottom: 21, right: 59 } },
+    { name: "ipad-split", w: 375, h: 1024, safe: { top: 24, left: 0, bottom: 20, right: 0 } },
+    { name: "ipad-wide", w: 1194, h: 834, safe: { top: 24, left: 0, bottom: 20, right: 0 } },
+  ];
+
+  const barVariants = [
+    { width: 344, height: 67 },
+    { width: 240, height: 67 },
+    null, // actions-only
+  ];
+
+  const actionVariants = [
+    { width: 250, height: 220 },
+    { width: 250, height: 420 },
+    { width: 340, height: 520 }, // large AX5 text
+    null, // reactions-only
+  ];
+
+  const copyHeights = [44, 160, 420, 760, 2200, 6000];
+  const yPositions = [20, 140, 340, 680];
+
+  const sweep: HoldMenuPlacementInput[] = [];
+  for (const win of windows) {
+    for (const bar of barVariants) {
+      for (const actions of actionVariants) {
+        for (const ch of copyHeights) {
+          for (const cy of yPositions) {
+            for (const alignRight of [false, true]) {
+              const cw = Math.min(280, Math.max(120, win.w - win.safe.left - win.safe.right - 32));
+              const cx = alignRight
+                ? win.w - win.safe.right - 16 - cw
+                : win.safe.left + 16;
+              sweep.push({
+                window: { width: win.w, height: win.h },
+                safe: win.safe,
+                copy: { x: cx, y: cy, width: cw, height: ch },
+                bar,
+                actions,
+                alignRight,
+                options: { pixelScale: 2 },
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Edge cases: edge-to-edge full-bleed card, zero-height copy, cramped split-screen
+  const edgeCases: HoldMenuPlacementInput[] = [
+    {
+      window: { width: 390, height: 844 },
+      safe: { top: 59, left: 0, bottom: 34, right: 0 },
+      copy: { x: 0, y: 200, width: 390, height: 180 },
+      bar: { width: 344, height: 67 },
+      actions: { width: 250, height: 220 },
+      alignRight: false,
+      options: { pixelScale: 3 },
+    },
+    {
+      window: { width: 390, height: 844 },
+      safe: { top: 59, left: 0, bottom: 34, right: 0 },
+      copy: { x: 16, y: 300, width: 200, height: 0 },
+      bar: { width: 300, height: 67 },
+      actions: { width: 250, height: 180 },
+      alignRight: true,
+    },
+    {
+      window: { width: 320, height: 240 },
+      safe: { top: 20, left: 0, bottom: 10, right: 0 },
+      copy: { x: 16, y: 80, width: 240, height: 500 },
+      bar: { width: 280, height: 67 },
+      actions: { width: 240, height: 320 },
+      alignRight: false,
+    },
+  ];
+
+  const allCases = [...sweep, ...edgeCases];
+
+  it(`agrees within ${TOLERANCE} pt across Swift, Kotlin, and TypeScript for all ${allCases.length} matrix cases and exercises all 5 arrangements`, () => {
+    const lines = allCases.map(placementLine);
+    const { swift, kotlin } = runNativeTwins(lines);
+    expect(swift).toHaveLength(allCases.length);
+    expect(kotlin).toHaveLength(allCases.length);
+
+    const seen = new Set<HoldMenuArrangement>();
+    const mismatches: string[] = [];
+    const invariantErrors: string[] = [];
+
+    for (let i = 0; i < allCases.length; i++) {
+      const input = allCases[i]!;
+      const tsP = unstable_computeHoldMenuPlacement(input);
+      const swP = parsePlacement(swift[i]!);
+      const ktP = parsePlacement(kotlin[i]!);
+      seen.add(tsP.arrangement);
+
+      const swDiff = placementsMatch(tsP, swP);
+      const ktDiff = placementsMatch(tsP, ktP);
+      if (swDiff.length > 0) mismatches.push(`case ${i} swift: ${swDiff.join(", ")}`);
+      if (ktDiff.length > 0) mismatches.push(`case ${i} kotlin: ${ktDiff.join(", ")}`);
+
+      const inv = checkInvariants(input, tsP);
+      if (inv.length > 0) invariantErrors.push(`case ${i}: ${inv.join(", ")}`);
+    }
+
+    expect(mismatches.slice(0, 10)).toStrictEqual([]);
+    expect(invariantErrors.slice(0, 10)).toStrictEqual([]);
+    expect([...seen].sort()).toStrictEqual(["beside", "cut", "keep", "shift", "shrink"]);
+  });
+
+  it("matches Swift, Kotlin, and TypeScript on 400 fast-check fuzzed layouts", () => {
+    const samples = fc.sample(
+      fc.record({
+        window: fc.record({
+          width: fc.integer({ min: 260, max: 1400 }),
+          height: fc.integer({ min: 300, max: 1400 }),
+        }),
+        safe: fc.record({
+          top: fc.integer({ min: 0, max: 64 }),
+          left: fc.integer({ min: 0, max: 60 }),
+          bottom: fc.integer({ min: 0, max: 40 }),
+          right: fc.integer({ min: 0, max: 60 }),
+        }),
+        copy: fc.record({
+          x: fc.integer({ min: 0, max: 500 }),
+          y: fc.integer({ min: 0, max: 900 }),
+          width: fc.integer({ min: 40, max: 420 }),
+          height: fc.integer({ min: 24, max: 4000 }),
+        }),
+        bar: fc.option(
+          fc.record({
+            width: fc.integer({ min: 100, max: 400 }),
+            height: fc.integer({ min: 48, max: 80 }),
+          }),
+          { nil: null },
+        ),
+        actions: fc.option(
+          fc.record({
+            width: fc.integer({ min: 140, max: 360 }),
+            height: fc.integer({ min: 44, max: 560 }),
+          }),
+          { nil: null },
+        ),
+        alignRight: fc.boolean(),
+        pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
+      }),
+      400,
+    );
+
+    const inputs: HoldMenuPlacementInput[] = samples.map((s) => ({
+      window: s.window,
+      safe: s.safe,
+      copy: s.copy,
+      bar: s.bar,
+      actions: s.actions,
+      alignRight: s.alignRight,
+      options: { pixelScale: s.pixelScale },
+    }));
+
+    const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));
+    const diffs: string[] = [];
+    for (let i = 0; i < inputs.length; i++) {
+      const tsP = unstable_computeHoldMenuPlacement(inputs[i]!);
+      const swP = parsePlacement(swift[i]!);
+      const ktP = parsePlacement(kotlin[i]!);
+      const swErr = placementsMatch(tsP, swP);
+      const ktErr = placementsMatch(tsP, ktP);
+      if (swErr.length > 0 || ktErr.length > 0) {
+        diffs.push(`fuzz #${i}: sw=[${swErr.join(",")}] kt=[${ktErr.join(",")}]`);
+      }
+      const inv = checkInvariants(inputs[i]!, tsP);
+      if (inv.length > 0) diffs.push(`fuzz #${i} inv: ${inv.join(",")}`);
+    }
+    expect(diffs.slice(0, 10)).toStrictEqual([]);
+  });
+});
+
+describe("slide scrubber state machine (Swift, Kotlin, TypeScript)", () => {
+  const boxes = [
+    { id: "emoji:👍", rect: { x: 20, y: 100, width: 48, height: 48 } },
+    { id: "action:reply", rect: { x: 20, y: 260, width: 250, height: 44 } },
+    { id: "action:copy", rect: { x: 20, y: 304, width: 250, height: 44 } },
+  ];
+  const boxSpec = boxes
+    .map((b) => `${b.id}=${b.rect.x},${b.rect.y},${b.rect.width},${b.rect.height}`)
+    .join(";");
+
+  const cases = [
+    { name: "still finger stays open", start: [40, 200], steps: ["M:44,203", "E:44,203"] },
+    {
+      name: "slide onto emoji and release picks emoji",
+      start: [40, 200],
+      steps: ["M:40,120", "E:40,120"],
+    },
+    {
+      name: "slide across actions then off stays open",
+      start: [40, 200],
+      steps: ["M:80,280", "M:80,320", "M:350,320", "E:350,320"],
+    },
+    {
+      name: "cancel over action stays open",
+      start: [40, 200],
+      steps: ["M:80,280", "C"],
+    },
+  ];
+
+  it("produces identical transitions in Swift, Kotlin, and TypeScript", () => {
+    const lines = cases.map((c) => `S ${c.start[0]} ${c.start[1]} | ${boxSpec} | ${c.steps.join(" ")}`);
+    const { swift, kotlin } = runNativeTwins(lines);
+
+    cases.forEach((c, i) => {
+      const itemAt = (pt: { x: number; y: number }) =>
+        boxes.find((b) => unstable_rectContains(b.rect, pt))?.id ?? null;
+      const scrubber = unstable_createSlideScrubber({ x: c.start[0]!, y: c.start[1]! });
+      const tsOut: string[] = [];
+      for (const step of c.steps) {
+        if (step === "C") {
+          const end = scrubber.cancel();
+          tsOut.push(end.kind === "pick" ? `pick:${end.id}` : "stayOpen");
+        } else {
+          const [kind, coords] = step.split(":");
+          const [x = 0, y = 0] = (coords ?? "").split(",").map(Number);
+          if (kind === "M") {
+            const changed = scrubber.move({ x, y }, itemAt);
+            tsOut.push(`${changed ? "1" : "0"}:${scrubber.over() ?? "none"}`);
+          } else if (kind === "E") {
+            const end = scrubber.end({ x, y }, itemAt);
+            tsOut.push(end.kind === "pick" ? `pick:${end.id}` : "stayOpen");
+          }
+        }
+      }
+      const tsLine = tsOut.join(" ");
+      expect(swift[i]).toBe(tsLine);
+      expect(kotlin[i]).toBe(tsLine);
+    });
+  });
+});
+
+describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
+  it("computes rubber-band pull, suppresses pull toward actions, clamps clipTop, and converges spring", () => {
+    const base = "57 215 20 169 106 72.5 20 261.5 250 220 20 94 344 67";
+    const queries = [
+      "T band 50 0",
+      "T band 150 0",
+      "T band 300 0",
+      `T pull ${base} 0 -150`, // away from actions -> pulled up
+      `T pull ${base} 0 150`, // toward actions -> suppressed to 0
+      `T scale ${base} 300 120 0`, // over reaction bar -> stays 1.0
+      `T scale ${base} 330 400 1`, // 60pt outside actions -> 0.8
+      `T kept ${base} 3 -12 90`, // bar top 94, clipTop 90 -> clamped to -4
+      "T spring 12 0 0.016667 45", // 0.75s at 60Hz -> settled at 0
+    ];
+    const out = runBatch(queries, swiftBin());
+
+    expect(out[0]).toBe("6.0000 0.0000");
+    expect(out[1]).toBe("10.0000 0.0000");
+    expect(out[2]).toBe("12.0000 0.0000");
+    expect(out[3]).toBe("0.0000 -10.0000");
+    expect(out[4]).toBe("0.0000 0.0000");
+    expect(out[5]).toBe("1.0000");
+    expect(out[6]).toBe("0.8000");
+    expect(out[7]).toBe("3.0000 -4.0000");
+    expect(out[8]?.endsWith(" 1")).toBe(true);
+  });
+});

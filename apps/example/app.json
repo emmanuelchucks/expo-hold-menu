@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "HoldMenu Example",
+    "slug": "expo-hold-menu-example",
+    "version": "0.0.1",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.emmanuelchucks.holdmenuexample",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.emmanuelchucks.holdmenuexample",
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}

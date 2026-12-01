@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.expo/
+ios/
+android/
+!packages/expo-hold-menu/ios/
+!packages/expo-hold-menu/ios/**
+!packages/expo-hold-menu/android/
+!packages/expo-hold-menu/android/**
+*.tsbuildinfo
+*.log
+.DS_Store
+coverage/
+playwright-report/
+test-results/
+*.tgz

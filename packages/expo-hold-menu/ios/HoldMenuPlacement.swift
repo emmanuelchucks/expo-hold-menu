@@ -1,0 +1,413 @@
+import Foundation
+
+// Pure placement geometry, deterministic pixel snapping, and slide-to-pick state machine.
+// Foundation-only so Linux CI compiles and differential-tests this alongside the Kotlin and TS twins.
+
+public struct HoldMenuPoint: Equatable, Sendable {
+  public var x: Double
+  public var y: Double
+
+  public init(x: Double, y: Double) {
+    self.x = x
+    self.y = y
+  }
+}
+
+public struct HoldMenuSize: Equatable, Sendable {
+  public var width: Double
+  public var height: Double
+
+  public init(width: Double, height: Double) {
+    self.width = width
+    self.height = height
+  }
+}
+
+public struct HoldMenuRect: Equatable, Sendable {
+  public var x: Double
+  public var y: Double
+  public var width: Double
+  public var height: Double
+
+  public init(x: Double, y: Double, width: Double, height: Double) {
+    self.x = x
+    self.y = y
+    self.width = width
+    self.height = height
+  }
+
+  public var maxX: Double { x + width }
+  public var maxY: Double { y + height }
+
+  public func contains(_ point: HoldMenuPoint) -> Bool {
+    point.x >= x && point.x < maxX && point.y >= y && point.y < maxY
+  }
+}
+
+public struct HoldMenuInsets: Equatable, Sendable {
+  public var top: Double
+  public var left: Double
+  public var bottom: Double
+  public var right: Double
+
+  public init(top: Double, left: Double, bottom: Double, right: Double) {
+    self.top = top
+    self.left = left
+    self.bottom = bottom
+    self.right = right
+  }
+}
+
+public struct HoldMenuLayoutOptions: Equatable, Sendable {
+  public var gap: Double
+  public var margin: Double
+  public var minScale: Double
+  public var leastShown: Double
+  public var boundedCaptureMultiplier: Double
+  /// Pixel density scale for output snapping (0 disables snapping).
+  public var pixelScale: Double
+
+  public init(
+    gap: Double = 8.0,
+    margin: Double = 8.0,
+    minScale: Double = 0.55,
+    leastShown: Double = 44.0,
+    boundedCaptureMultiplier: Double = 2.0,
+    pixelScale: Double = 0.0
+  ) {
+    self.gap = gap
+    self.margin = margin
+    self.minScale = minScale
+    self.leastShown = leastShown
+    self.boundedCaptureMultiplier = boundedCaptureMultiplier
+    self.pixelScale = pixelScale
+  }
+
+  public static let `default` = HoldMenuLayoutOptions()
+}
+
+/// Deterministic half-away-from-zero pixel snapping shared identically across Swift, Kotlin, and TypeScript.
+public func holdMenuSnap(_ value: Double, scale: Double) -> Double {
+  guard scale > 0, value.isFinite else { return value }
+  let scaled = value * scale
+  let rounded = scaled >= 0 ? floor(scaled + 0.5) : ceil(scaled - 0.5)
+  return rounded == 0 ? 0 : rounded / scale
+}
+
+public func holdMenuSnapRect(_ rect: HoldMenuRect, scale: Double) -> HoldMenuRect {
+  guard scale > 0 else { return rect }
+  let x = holdMenuSnap(rect.x, scale: scale)
+  let y = holdMenuSnap(rect.y, scale: scale)
+  let maxX = holdMenuSnap(rect.maxX, scale: scale)
+  let maxY = holdMenuSnap(rect.maxY, scale: scale)
+  return HoldMenuRect(
+    x: x,
+    y: y,
+    width: max(0.0, maxX - x),
+    height: max(0.0, maxY - y)
+  )
+}
+
+public enum HoldMenuArrangement: String, Equatable, Sendable {
+  case keep
+  case shift
+  case beside
+  case shrink
+  case cut
+}
+
+public struct HoldMenuPlacement: Equatable, Sendable {
+  public var arrangement: HoldMenuArrangement
+  public var copy: HoldMenuRect
+  public var scale: Double
+  public var bar: HoldMenuRect?
+  public var actions: HoldMenuRect?
+  public var viewport: HoldMenuRect
+  public var clip: HoldMenuRect
+  /// True when the item exceeds the bounded-capture height threshold (native should capture top slice and cross-fade).
+  public var boundedCapture: Bool
+
+  public init(
+    arrangement: HoldMenuArrangement,
+    copy: HoldMenuRect,
+    scale: Double,
+    bar: HoldMenuRect?,
+    actions: HoldMenuRect?,
+    viewport: HoldMenuRect,
+    clip: HoldMenuRect,
+    boundedCapture: Bool
+  ) {
+    self.arrangement = arrangement
+    self.copy = copy
+    self.scale = scale
+    self.bar = bar
+    self.actions = actions
+    self.viewport = viewport
+    self.clip = clip
+    self.boundedCapture = boundedCapture
+  }
+}
+
+public enum HoldMenuLayout {
+  public static func area(
+    window: HoldMenuSize,
+    safe: HoldMenuInsets,
+    margin: Double = HoldMenuLayoutOptions.default.margin
+  ) -> HoldMenuRect {
+    HoldMenuRect(
+      x: safe.left + margin,
+      y: safe.top + margin,
+      width: max(0.0, window.width - safe.left - safe.right - 2.0 * margin),
+      height: max(0.0, window.height - safe.top - safe.bottom - 2.0 * margin)
+    )
+  }
+
+  public static func place(
+    window: HoldMenuSize,
+    safe: HoldMenuInsets,
+    copy: HoldMenuRect,
+    bar barSize: HoldMenuSize?,
+    actions actionsSize: HoldMenuSize?,
+    alignRight: Bool,
+    options: HoldMenuLayoutOptions = .default
+  ) -> HoldMenuPlacement {
+    let gap = options.gap
+    let minScale = options.minScale
+    let leastShown = options.leastShown
+    let area = area(window: window, safe: safe, margin: options.margin)
+    let clip = HoldMenuRect(
+      x: 0.0,
+      y: area.y,
+      width: max(0.0, window.width),
+      height: max(0.0, window.height - area.y)
+    )
+
+    let activeBar = barSize.flatMap { ($0.width > 0 && $0.height > 0) ? $0 : nil }
+    let activeActions = actionsSize.flatMap { ($0.width > 0 && $0.height > 0) ? $0 : nil }
+
+    let barWidth = activeBar.map { min($0.width, area.width) } ?? 0.0
+    let barHeight = activeBar?.height ?? 0.0
+    let actionsWidth = activeActions.map { min($0.width, area.width) } ?? 0.0
+    let actionsHeight = activeActions?.height ?? 0.0
+
+    let above = activeBar != nil ? barHeight + gap : 0.0
+    let below = activeActions != nil ? gap + actionsHeight : 0.0
+    let boundedCapture =
+      window.height > 0 && copy.height > window.height * options.boundedCaptureMultiplier
+
+    let widthCapScale: Double
+    if copy.width > 0 && area.width > 0 && copy.width > area.width {
+      widthCapScale = area.width / copy.width
+    } else {
+      widthCapScale = 1.0
+    }
+
+    func clampX(_ x: Double, width: Double) -> Double {
+      if width >= area.width { return area.x }
+      return min(max(x, area.x), area.maxX - width)
+    }
+
+    func edgeX(_ width: Double, copyX: Double, copyWidth: Double) -> Double {
+      let wanted = alignRight ? (copyX + copyWidth - width) : copyX
+      return clampX(wanted, width: width)
+    }
+
+    func shrunk(_ scale: Double, y: Double) -> HoldMenuRect {
+      let width = copy.width * scale
+      let height = copy.height * scale
+      let rawX = alignRight ? (copy.maxX - width) : copy.x
+      return HoldMenuRect(x: clampX(rawX, width: width), y: y, width: width, height: height)
+    }
+
+    func finalize(_ placement: HoldMenuPlacement) -> HoldMenuPlacement {
+      guard options.pixelScale > 0 else { return placement }
+      let ps = options.pixelScale
+      return HoldMenuPlacement(
+        arrangement: placement.arrangement,
+        copy: holdMenuSnapRect(placement.copy, scale: ps),
+        scale: placement.scale,
+        bar: placement.bar.map { holdMenuSnapRect($0, scale: ps) },
+        actions: placement.actions.map { holdMenuSnapRect($0, scale: ps) },
+        viewport: holdMenuSnapRect(placement.viewport, scale: ps),
+        clip: holdMenuSnapRect(placement.clip, scale: ps),
+        boundedCapture: placement.boundedCapture
+      )
+    }
+
+    func stacked(
+      _ arrangement: HoldMenuArrangement,
+      scale: Double,
+      shown: Double? = nil,
+      placedActionsHeight: Double = actionsHeight
+    ) -> HoldMenuPlacement {
+      let drawn = shrunk(scale, y: 0.0)
+      let height = shown ?? drawn.height
+      let actH = activeActions != nil ? placedActionsHeight : 0.0
+      let belowSpace = activeActions != nil ? gap + actH : 0.0
+      let lowest = area.maxY - belowSpace - height
+      let placedY = max(min(copy.y, lowest), area.y + above)
+      let placedCopy = HoldMenuRect(x: drawn.x, y: placedY, width: drawn.width, height: height)
+
+      let placedBar = activeBar.map { _ in
+        HoldMenuRect(
+          x: edgeX(barWidth, copyX: placedCopy.x, copyWidth: placedCopy.width),
+          y: placedCopy.y - above,
+          width: barWidth,
+          height: barHeight
+        )
+      }
+      let placedActions = activeActions.map { _ in
+        HoldMenuRect(
+          x: edgeX(actionsWidth, copyX: placedCopy.x, copyWidth: placedCopy.width),
+          y: placedCopy.maxY + gap,
+          width: actionsWidth,
+          height: actH
+        )
+      }
+
+      return finalize(
+        HoldMenuPlacement(
+          arrangement: arrangement,
+          copy: placedCopy,
+          scale: scale,
+          bar: placedBar,
+          actions: placedActions,
+          viewport: area,
+          clip: clip,
+          boundedCapture: boundedCapture
+        )
+      )
+    }
+
+    if widthCapScale >= 1.0
+      && copy.x >= area.x
+      && copy.maxX <= area.maxX
+      && copy.y - above >= area.y
+      && copy.maxY + below <= area.maxY
+    {
+      return stacked(.keep, scale: 1.0)
+    }
+
+    if widthCapScale >= 1.0 && above + copy.height + below <= area.height {
+      return stacked(.shift, scale: 1.0)
+    }
+
+    if activeActions != nil
+      && window.width > window.height
+      && above + actionsHeight <= area.height
+      && copy.width > 0
+      && copy.height > 0
+    {
+      let availableW = area.width - gap - actionsWidth
+      let availableH = area.height - above
+      if availableW > 0 && availableH > 0 {
+        let scale = min(1.0, min(availableH / copy.height, availableW / copy.width))
+        if scale >= minScale {
+          let width = copy.width * scale
+          let height = copy.height * scale
+          let besideWidth = width + gap + actionsWidth
+          let besideHeight = max(height, actionsHeight)
+          let pairX = alignRight ? (copy.maxX - besideWidth) : copy.x
+          let left = clampX(pairX, width: besideWidth)
+          let copyX = alignRight ? (left + actionsWidth + gap) : left
+          let copyY = max(min(copy.y, area.maxY - besideHeight), area.y + above)
+          let placedCopy = HoldMenuRect(x: copyX, y: copyY, width: width, height: height)
+          let placedBar = activeBar.map { _ in
+            HoldMenuRect(
+              x: edgeX(barWidth, copyX: copyX, copyWidth: width),
+              y: copyY - above,
+              width: barWidth,
+              height: barHeight
+            )
+          }
+          let placedActions = HoldMenuRect(
+            x: alignRight ? left : (copyX + width + gap),
+            y: copyY,
+            width: actionsWidth,
+            height: actionsHeight
+          )
+          return finalize(
+            HoldMenuPlacement(
+              arrangement: .beside,
+              copy: placedCopy,
+              scale: scale,
+              bar: placedBar,
+              actions: placedActions,
+              viewport: area,
+              clip: clip,
+              boundedCapture: boundedCapture
+            )
+          )
+        }
+      }
+    }
+
+    let room = area.height - above - below
+    if copy.height > 0 {
+      let candidateScale = min(widthCapScale, room / copy.height)
+      if candidateScale >= minScale && candidateScale <= 1.0 {
+        return stacked(.shrink, scale: candidateScale)
+      }
+    } else {
+      return stacked(.shift, scale: min(1.0, widthCapScale))
+    }
+
+    let effectiveScale = min(widthCapScale, minScale)
+    let drawnHeight = copy.height * effectiveScale
+    let actionsGap = activeActions != nil ? gap : 0.0
+    let maxForCopyAndActions = max(0.0, area.height - above - actionsGap)
+    let minCopyShown = min(drawnHeight, min(leastShown, maxForCopyAndActions))
+    let shown = max(0.0, min(drawnHeight, max(room, minCopyShown)))
+    let remainingForActions = max(0.0, area.height - above - shown - actionsGap)
+    let cutActionsHeight = activeActions != nil ? min(actionsHeight, remainingForActions) : 0.0
+
+    return stacked(.cut, scale: effectiveScale, shown: shown, placedActionsHeight: cutActionsHeight)
+  }
+}
+
+/// Continuous hold-to-slide state machine.
+public struct HoldMenuSlide: Equatable, Sendable {
+  public static let defaultStartDistance = 10.0
+
+  public enum Ending: Equatable, Sendable {
+    case pick(String)
+    case stayOpen
+  }
+
+  public let start: HoldMenuPoint
+  public let startDistance: Double
+  public private(set) var sliding = false
+  public private(set) var over: String?
+
+  public init(start: HoldMenuPoint, startDistance: Double = HoldMenuSlide.defaultStartDistance) {
+    self.start = start
+    self.startDistance = startDistance
+  }
+
+  public mutating func move(to point: HoldMenuPoint, itemAt: (HoldMenuPoint) -> String?) -> Bool {
+    if !sliding {
+      guard hypot(point.x - start.x, point.y - start.y) >= startDistance else { return false }
+      sliding = true
+    }
+    let now = itemAt(point)
+    guard now != over else { return false }
+    over = now
+    return true
+  }
+
+  public mutating func end(at point: HoldMenuPoint, itemAt: (HoldMenuPoint) -> String?) -> Ending {
+    defer { reset() }
+    guard sliding, let picked = itemAt(point) else { return .stayOpen }
+    return .pick(picked)
+  }
+
+  public mutating func cancel() -> Ending {
+    reset()
+    return .stayOpen
+  }
+
+  private mutating func reset() {
+    sliding = false
+    over = nil
+  }
+}

@@ -1,0 +1,44 @@
+buildscript {
+  repositories {
+    mavenCentral()
+  }
+  dependencies {
+    classpath("org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}")
+  }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+group = 'expo.modules.holdmenu'
+version = '0.0.1'
+
+// Stable floor versions compatible with Expo SDK 53+ (compileSdk 35+, Kotlin 2.0+) and newer SDKs.
+// Host apps may override upward via rootProject.ext; Gradle also resolves upward automatically
+// when a newer Compose / Material 3 version (e.g. @expo/ui) is present in the graph.
+def composeUiVersion = rootProject.ext.has('holdMenuComposeVersion')
+  ? rootProject.ext.get('holdMenuComposeVersion')
+  : '1.8.3'
+def material3Version = rootProject.ext.has('holdMenuMaterial3Version')
+  ? rootProject.ext.get('holdMenuMaterial3Version')
+  : '1.4.0'
+def emojiPickerVersion = rootProject.ext.has('holdMenuEmojiPickerVersion')
+  ? rootProject.ext.get('holdMenuEmojiPickerVersion')
+  : '1.5.0'
+
+android {
+  namespace "expo.modules.holdmenu"
+  buildFeatures {
+    compose true
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation "androidx.compose.foundation:foundation-android:${composeUiVersion}"
+  implementation "androidx.compose.ui:ui-android:${composeUiVersion}"
+  implementation "androidx.compose.material3:material3:${material3Version}"
+  implementation 'androidx.activity:activity-ktx:1.10.1'
+  implementation "androidx.emoji2:emoji2-emojipicker:${emojiPickerVersion}"
+}

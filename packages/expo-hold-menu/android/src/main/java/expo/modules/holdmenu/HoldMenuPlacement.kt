@@ -1,0 +1,329 @@
+package expo.modules.holdmenu
+
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+// Pure placement geometry, deterministic pixel snapping, and slide-to-pick state machine.
+// Zero Android imports so Linux CI compiles and differential-tests this alongside the Swift and TS twins.
+
+data class HoldMenuPoint(val x: Double, val y: Double)
+
+data class HoldMenuSize(val width: Double, val height: Double)
+
+data class HoldMenuRect(val x: Double, val y: Double, val width: Double, val height: Double) {
+  val maxX: Double get() = x + width
+  val maxY: Double get() = y + height
+
+  fun contains(point: HoldMenuPoint): Boolean =
+    point.x >= x && point.x < maxX && point.y >= y && point.y < maxY
+}
+
+data class HoldMenuInsets(val top: Double, val left: Double, val bottom: Double, val right: Double)
+
+data class HoldMenuLayoutOptions(
+  val gap: Double = 8.0,
+  val margin: Double = 8.0,
+  val minScale: Double = 0.55,
+  val leastShown: Double = 44.0,
+  val boundedCaptureMultiplier: Double = 2.0,
+  val pixelScale: Double = 0.0,
+) {
+  companion object {
+    val DEFAULT = HoldMenuLayoutOptions()
+  }
+}
+
+/** Deterministic half-away-from-zero pixel snapping shared identically across Swift, Kotlin, and TypeScript. */
+fun holdMenuSnap(value: Double, scale: Double): Double {
+  if (scale <= 0.0 || !value.isFinite()) return value
+  val scaled = value * scale
+  val rounded = if (scaled >= 0.0) floor(scaled + 0.5) else ceil(scaled - 0.5)
+  return if (rounded == 0.0) 0.0 else rounded / scale
+}
+
+fun holdMenuSnapRect(rect: HoldMenuRect, scale: Double): HoldMenuRect {
+  if (scale <= 0.0) return rect
+  val x = holdMenuSnap(rect.x, scale)
+  val y = holdMenuSnap(rect.y, scale)
+  val maxX = holdMenuSnap(rect.maxX, scale)
+  val maxY = holdMenuSnap(rect.maxY, scale)
+  return HoldMenuRect(
+    x = x,
+    y = y,
+    width = max(0.0, maxX - x),
+    height = max(0.0, maxY - y),
+  )
+}
+
+enum class HoldMenuArrangement { KEEP, SHIFT, BESIDE, SHRINK, CUT }
+
+data class HoldMenuPlacement(
+  val arrangement: HoldMenuArrangement,
+  val copy: HoldMenuRect,
+  val scale: Double,
+  val bar: HoldMenuRect?,
+  val actions: HoldMenuRect?,
+  val viewport: HoldMenuRect,
+  val clip: HoldMenuRect,
+  val boundedCapture: Boolean,
+)
+
+object HoldMenuLayout {
+  fun area(
+    window: HoldMenuSize,
+    safe: HoldMenuInsets,
+    margin: Double = HoldMenuLayoutOptions.DEFAULT.margin,
+  ): HoldMenuRect = HoldMenuRect(
+    x = safe.left + margin,
+    y = safe.top + margin,
+    width = max(0.0, window.width - safe.left - safe.right - 2.0 * margin),
+    height = max(0.0, window.height - safe.top - safe.bottom - 2.0 * margin),
+  )
+
+  fun place(
+    window: HoldMenuSize,
+    safe: HoldMenuInsets,
+    copy: HoldMenuRect,
+    bar: HoldMenuSize?,
+    actions: HoldMenuSize?,
+    alignRight: Boolean,
+    options: HoldMenuLayoutOptions = HoldMenuLayoutOptions.DEFAULT,
+  ): HoldMenuPlacement {
+    val gap = options.gap
+    val minScale = options.minScale
+    val leastShown = options.leastShown
+    val area = area(window, safe, options.margin)
+    val clip = HoldMenuRect(
+      x = 0.0,
+      y = area.y,
+      width = max(0.0, window.width),
+      height = max(0.0, window.height - area.y),
+    )
+
+    val activeBar = bar?.takeIf { it.width > 0.0 && it.height > 0.0 }
+    val activeActions = actions?.takeIf { it.width > 0.0 && it.height > 0.0 }
+
+    val barWidth = activeBar?.let { min(it.width, area.width) } ?: 0.0
+    val barHeight = activeBar?.height ?: 0.0
+    val actionsWidth = activeActions?.let { min(it.width, area.width) } ?: 0.0
+    val actionsHeight = activeActions?.height ?: 0.0
+
+    val above = if (activeBar != null) barHeight + gap else 0.0
+    val below = if (activeActions != null) gap + actionsHeight else 0.0
+    val boundedCapture =
+      window.height > 0.0 && copy.height > window.height * options.boundedCaptureMultiplier
+
+    val widthCapScale =
+      if (copy.width > 0.0 && area.width > 0.0 && copy.width > area.width) {
+        area.width / copy.width
+      } else {
+        1.0
+      }
+
+    fun clampX(x: Double, width: Double): Double =
+      if (width >= area.width) area.x else min(max(x, area.x), area.maxX - width)
+
+    fun edgeX(width: Double, copyX: Double, copyWidth: Double): Double {
+      val wanted = if (alignRight) copyX + copyWidth - width else copyX
+      return clampX(wanted, width)
+    }
+
+    fun shrunk(scale: Double, y: Double): HoldMenuRect {
+      val width = copy.width * scale
+      val height = copy.height * scale
+      val rawX = if (alignRight) copy.maxX - width else copy.x
+      return HoldMenuRect(clampX(rawX, width), y, width, height)
+    }
+
+    fun finalize(placement: HoldMenuPlacement): HoldMenuPlacement {
+      val ps = options.pixelScale
+      if (ps <= 0.0) return placement
+      return HoldMenuPlacement(
+        arrangement = placement.arrangement,
+        copy = holdMenuSnapRect(placement.copy, ps),
+        scale = placement.scale,
+        bar = placement.bar?.let { holdMenuSnapRect(it, ps) },
+        actions = placement.actions?.let { holdMenuSnapRect(it, ps) },
+        viewport = holdMenuSnapRect(placement.viewport, ps),
+        clip = holdMenuSnapRect(placement.clip, ps),
+        boundedCapture = placement.boundedCapture,
+      )
+    }
+
+    fun stacked(
+      arrangement: HoldMenuArrangement,
+      scale: Double,
+      shown: Double? = null,
+      placedActionsHeight: Double = actionsHeight,
+    ): HoldMenuPlacement {
+      val drawn = shrunk(scale, 0.0)
+      val height = shown ?: drawn.height
+      val actH = if (activeActions != null) placedActionsHeight else 0.0
+      val belowSpace = if (activeActions != null) gap + actH else 0.0
+      val lowest = area.maxY - belowSpace - height
+      val placedY = max(min(copy.y, lowest), area.y + above)
+      val placedCopy = HoldMenuRect(drawn.x, placedY, drawn.width, height)
+
+      val placedBar = activeBar?.let {
+        HoldMenuRect(
+          edgeX(barWidth, placedCopy.x, placedCopy.width),
+          placedCopy.y - above,
+          barWidth,
+          barHeight,
+        )
+      }
+      val placedActions = activeActions?.let {
+        HoldMenuRect(
+          edgeX(actionsWidth, placedCopy.x, placedCopy.width),
+          placedCopy.maxY + gap,
+          actionsWidth,
+          actH,
+        )
+      }
+
+      return finalize(
+        HoldMenuPlacement(
+          arrangement = arrangement,
+          copy = placedCopy,
+          scale = scale,
+          bar = placedBar,
+          actions = placedActions,
+          viewport = area,
+          clip = clip,
+          boundedCapture = boundedCapture,
+        ),
+      )
+    }
+
+    if (
+      widthCapScale >= 1.0 &&
+      copy.x >= area.x &&
+      copy.maxX <= area.maxX &&
+      copy.y - above >= area.y &&
+      copy.maxY + below <= area.maxY
+    ) {
+      return stacked(HoldMenuArrangement.KEEP, 1.0)
+    }
+
+    if (widthCapScale >= 1.0 && above + copy.height + below <= area.height) {
+      return stacked(HoldMenuArrangement.SHIFT, 1.0)
+    }
+
+    if (
+      activeActions != null &&
+      window.width > window.height &&
+      above + actionsHeight <= area.height &&
+      copy.width > 0.0 &&
+      copy.height > 0.0
+    ) {
+      val availableW = area.width - gap - actionsWidth
+      val availableH = area.height - above
+      if (availableW > 0.0 && availableH > 0.0) {
+        val scale = min(1.0, min(availableH / copy.height, availableW / copy.width))
+        if (scale >= minScale) {
+          val width = copy.width * scale
+          val height = copy.height * scale
+          val besideWidth = width + gap + actionsWidth
+          val besideHeight = max(height, actionsHeight)
+          val pairX = if (alignRight) copy.maxX - besideWidth else copy.x
+          val left = clampX(pairX, besideWidth)
+          val copyX = if (alignRight) left + actionsWidth + gap else left
+          val copyY = max(min(copy.y, area.maxY - besideHeight), area.y + above)
+          val placedCopy = HoldMenuRect(copyX, copyY, width, height)
+          val placedBar = activeBar?.let {
+            HoldMenuRect(edgeX(barWidth, copyX, width), copyY - above, barWidth, barHeight)
+          }
+          val placedActions = HoldMenuRect(
+            if (alignRight) left else copyX + width + gap,
+            copyY,
+            actionsWidth,
+            actionsHeight,
+          )
+          return finalize(
+            HoldMenuPlacement(
+              arrangement = HoldMenuArrangement.BESIDE,
+              copy = placedCopy,
+              scale = scale,
+              bar = placedBar,
+              actions = placedActions,
+              viewport = area,
+              clip = clip,
+              boundedCapture = boundedCapture,
+            ),
+          )
+        }
+      }
+    }
+
+    val room = area.height - above - below
+    if (copy.height > 0.0) {
+      val candidateScale = min(widthCapScale, room / copy.height)
+      if (candidateScale >= minScale && candidateScale <= 1.0) {
+        return stacked(HoldMenuArrangement.SHRINK, candidateScale)
+      }
+    } else {
+      return stacked(HoldMenuArrangement.SHIFT, min(1.0, widthCapScale))
+    }
+
+    val effectiveScale = min(widthCapScale, minScale)
+    val drawnHeight = copy.height * effectiveScale
+    val actionsGap = if (activeActions != null) gap else 0.0
+    val maxForCopyAndActions = max(0.0, area.height - above - actionsGap)
+    val minCopyShown = min(drawnHeight, min(leastShown, maxForCopyAndActions))
+    val shown = max(0.0, min(drawnHeight, max(room, minCopyShown)))
+    val remainingForActions = max(0.0, area.height - above - shown - actionsGap)
+    val cutActionsHeight = if (activeActions != null) min(actionsHeight, remainingForActions) else 0.0
+
+    return stacked(HoldMenuArrangement.CUT, effectiveScale, shown, cutActionsHeight)
+  }
+}
+
+/** Continuous hold-to-slide state machine. */
+class HoldMenuSlide(
+  val start: HoldMenuPoint,
+  val startDistance: Double = DEFAULT_START_DISTANCE,
+) {
+  sealed interface Ending {
+    data class Pick(val id: String) : Ending
+    data object StayOpen : Ending
+  }
+
+  var sliding: Boolean = false
+    private set
+  var over: String? = null
+    private set
+
+  fun move(point: HoldMenuPoint, itemAt: (HoldMenuPoint) -> String?): Boolean {
+    if (!sliding) {
+      if (hypot(point.x - start.x, point.y - start.y) < startDistance) return false
+      sliding = true
+    }
+    val now = itemAt(point)
+    if (now == over) return false
+    over = now
+    return true
+  }
+
+  fun end(point: HoldMenuPoint, itemAt: (HoldMenuPoint) -> String?): Ending {
+    val picked = if (sliding) itemAt(point) else null
+    reset()
+    return if (picked == null) Ending.StayOpen else Ending.Pick(picked)
+  }
+
+  fun cancel(): Ending {
+    reset()
+    return Ending.StayOpen
+  }
+
+  private fun reset() {
+    sliding = false
+    over = null
+  }
+
+  companion object {
+    const val DEFAULT_START_DISTANCE = 10.0
+  }
+}
