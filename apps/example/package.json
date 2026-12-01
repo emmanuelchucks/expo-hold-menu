@@ -12,6 +12,7 @@
   "dependencies": {
     "expo": "~58.0.26",
     "expo-hold-menu": "workspace:*",
+    "expo-modules-core": "*",
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",
     "react-dom": "19.3.0",
