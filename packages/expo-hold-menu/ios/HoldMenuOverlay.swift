@@ -38,6 +38,7 @@ final class HoldMenuOverlay: UIView {
   private let rootShieldContainer = UIView()
   private var rootSnapshotShield: UIView?
   private let blur = UIVisualEffectView(effect: nil)
+  private var blurAnimator: UIViewPropertyAnimator?
   private let scrim = UIView()
   private let dismiss = UIControl()
   private let clip = ClipView()
@@ -80,6 +81,7 @@ final class HoldMenuOverlay: UIView {
   private var usesCrossFadeFlight: Bool { still || boundedCapture }
 
   init(
+    hostView: UIView,
     window: UIWindow,
     picture: UIView,
     from: CGRect,
@@ -97,13 +99,13 @@ final class HoldMenuOverlay: UIView {
     self.theme = offer.theme
     self.colors = HoldMenuResolvedColors.resolve(
       record: offer.theme.rawRecord,
-      traitCollection: window.traitCollection
+      traitCollection: hostView.traitCollection
     )
-    self.openedSize = window.bounds.size
+    self.openedSize = hostView.bounds.size
     self.slide = finger.map { HoldMenuSlide(start: menuPoint($0)) }
     self.fingerStart = finger
 
-    super.init(frame: window.bounds)
+    super.init(frame: hostView.bounds)
     autoresizingMask = [.flexibleWidth, .flexibleHeight]
     overrideUserInterfaceStyle = theme.interfaceStyle
     semanticContentAttribute = offer.rtl ? .forceRightToLeft : .forceLeftToRight
@@ -135,15 +137,15 @@ final class HoldMenuOverlay: UIView {
     addSubview(dismiss)
 
     let area = HoldMenuLayout.area(
-      window: menuSize(window.bounds.size),
-      safe: menuInsets(window.safeAreaInsets)
+      window: menuSize(hostView.bounds.size),
+      safe: menuInsets(hostView.safeAreaInsets)
     )
     let barSize = offer.hasReactions ? buildBar(width: CGFloat(area.width)) : nil
     let panelSize = offer.hasActions ? buildPanel(width: CGFloat(area.width)) : nil
     let options = HoldMenuLayoutOptions(pixelScale: Double(window.screen.scale))
     placement = HoldMenuLayout.place(
-      window: menuSize(window.bounds.size),
-      safe: menuInsets(window.safeAreaInsets),
+      window: menuSize(hostView.bounds.size),
+      safe: menuInsets(hostView.safeAreaInsets),
       copy: menuRect(from),
       bar: barSize.map(menuSize),
       actions: panelSize.map(menuSize),
@@ -262,6 +264,7 @@ final class HoldMenuOverlay: UIView {
   required init?(coder: NSCoder) { nil }
 
   deinit {
+    blurAnimator?.stopAnimation(true)
     NotificationCenter.default.removeObserver(self)
   }
 
@@ -710,12 +713,27 @@ final class HoldMenuOverlay: UIView {
       self.copyLiftShadow.layer.shadowOpacity = self.boundedCapture ? 0 : 0.16
     }
 
-    spring(theme.openDuration, damping: 0.82) {
-      if self.theme.backdropKind == "platform" || self.theme.backdropKind == "blur" {
-        self.blur.effect = UIBlurEffect(style: self.theme.blurStyle)
+    let usesBlur = theme.backdropKind == "platform" || theme.backdropKind == "blur"
+    if usesBlur {
+      blurAnimator?.stopAnimation(true)
+      let effect = UIBlurEffect(style: theme.blurStyle)
+      if UIAccessibility.isReduceTransparencyEnabled || still {
+        blur.effect = effect
+      } else {
+        let animator = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak self] in
+          self?.blur.effect = effect
+        }
+        animator.pausesOnCompletion = true
+        animator.fractionComplete = 0.45
+        blurAnimator = animator
       }
+    }
+
+    spring(theme.openDuration, damping: 0.82) {
       if self.theme.backdropKind == "scrim" {
         self.scrim.alpha = 1
+      } else if usesBlur {
+        self.scrim.alpha = 0.35
       }
       if self.offer.hasReactions {
         self.barMaterial.effect = self.surfaceEffect
@@ -752,6 +770,9 @@ final class HoldMenuOverlay: UIView {
     let back = (fade || usesCrossFadeFlight) ? nil : restingFrame?().map { convert($0, to: stage) }
     let copyEnd = back ?? target
     if back == nil { onFading?() }
+
+    blurAnimator?.stopAnimation(true)
+    blurAnimator = nil
 
     spring(theme.closeDuration, damping: 1) {
       self.follows.transform = .identity
@@ -797,6 +818,8 @@ final class HoldMenuOverlay: UIView {
   }
 
   func removeNow() {
+    blurAnimator?.stopAnimation(true)
+    blurAnimator = nil
     stopStretch()
     closing = true
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }

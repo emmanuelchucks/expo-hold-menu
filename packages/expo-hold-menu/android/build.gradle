@@ -29,6 +29,9 @@ def emojiPickerVersion = rootProject.ext.has('holdMenuEmojiPickerVersion')
 
 android {
   namespace "expo.modules.holdmenu"
+  defaultConfig {
+    consumerProguardFiles 'consumer-proguard-rules.pro'
+  }
   buildFeatures {
     compose true
   }

@@ -359,8 +359,12 @@ class HoldMenuOverlay(
       snapshotFlow { progress.value }.collect { setBlur(it.coerceIn(0f, 1f)) }
     }
 
-    val needsScrim = theme.backdropKind == "scrim" ||
-      (theme.backdropKind == "platform" && Build.VERSION.SDK_INT < 31)
+    val backdropColor = when {
+      theme.backdropKind == "none" -> Color.Transparent
+      theme.backdropKind == "scrim" || (theme.backdropKind == "platform" && Build.VERSION.SDK_INT < 31) ->
+        resolvedColors.scrim
+      else -> Color.Black.copy(alpha = if (resolvedColors.isDark) 0.22f else 0.12f)
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
       MaterialTheme(colorScheme = resolvedColors.colorScheme) {
@@ -378,7 +382,7 @@ class HoldMenuOverlay(
               .fillMaxSize()
               .testTag("holdmenu.backdrop")
               .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-              .background(if (needsScrim) resolvedColors.scrim else Color.Transparent)
+              .background(backdropColor)
               .semantics {
                 contentDescription = offer.labels.closeMenu
                 role = Role.Button
@@ -834,7 +838,7 @@ class HoldMenuOverlay(
     private const val BAR_PADDING = 8.0
     private const val CELL = 48.0
     private const val BAR_ELEVATION = 2f
-    private const val MENU_WIDTH = 140f
+    private const val MENU_WIDTH = 212f
     private const val SURFACE_FROM = 0.2f
     private const val CUT_FADE = 32f
   }

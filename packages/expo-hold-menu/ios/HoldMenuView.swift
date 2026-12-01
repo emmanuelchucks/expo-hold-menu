@@ -187,7 +187,7 @@ final class HoldMenuView: ExpoView {
       stage = .headlessActive(holdToken: token, finger: point)
       if trackFinger { onFingerMove(["x": point.x, "y": point.y]) }
     case (.changed, .open(_, let overlay)):
-      overlay.track(point)
+      overlay.track(recognizer.location(in: overlay))
     case (.ended, .waiting(let token, _, let payload, let atRestReady, let cap, let timeout)),
       (.cancelled, .waiting(let token, _, let payload, let atRestReady, let cap, let timeout)):
       stage = .waiting(
@@ -201,7 +201,7 @@ final class HoldMenuView: ExpoView {
       onFingerRelease(["x": NSNull(), "y": NSNull()])
       resetToResting(reason: "cancelled")
     case (.ended, .open(_, let overlay)):
-      overlay.letGo(at: point)
+      overlay.letGo(at: recognizer.location(in: overlay))
     case (.cancelled, .open(_, let overlay)), (.failed, .open(_, let overlay)):
       overlay.letGo(at: nil)
     default:
@@ -367,6 +367,20 @@ final class HoldMenuView: ExpoView {
     return true
   }
 
+  private func resolveHostView(in window: UIWindow) -> UIView {
+    var responder: UIResponder? = next
+    while let current = responder {
+      if let vc = current as? UIViewController,
+        vc.presentingViewController != nil,
+        let view = vc.view
+      {
+        return view
+      }
+      responder = current.next
+    }
+    return window
+  }
+
   private func presentIfReady(expectedToken: UInt64) {
     guard case .waiting(let token, let finger, let payload, _, let cap, let timeout) = stage,
       token == expectedToken,
@@ -379,6 +393,7 @@ final class HoldMenuView: ExpoView {
       resetToResting(reason: "cancelled")
       return
     }
+    let hostView = resolveHostView(in: window)
 
     let offer = HoldMenuOffer.from(payload: payload, alignRight: alignRight, rtl: rtl)
     if offer.isEmpty {
@@ -390,10 +405,11 @@ final class HoldMenuView: ExpoView {
     content.layer.removeAllAnimations()
     content.transform = CGAffineTransform(scaleX: shownScale, y: shownScale)
 
-    let frame = convert(bounds, to: window)
-    let boundedCapture = window.bounds.height > 0 && frame.height > window.bounds.height * 2.0
+    let frame = convert(bounds, to: hostView)
+    let fingerInHost = finger.map { window.convert($0, to: hostView) }
+    let boundedCapture = hostView.bounds.height > 0 && frame.height > hostView.bounds.height * 2.0
     let maxCaptureHeight: CGFloat? = boundedCapture
-      ? ceil(window.bounds.height / CGFloat(HoldMenuLayoutOptions.default.minScale))
+      ? ceil(hostView.bounds.height / CGFloat(HoldMenuLayoutOptions.default.minScale))
       : nil
 
     guard let picture = Self.capturePicture(
@@ -407,17 +423,18 @@ final class HoldMenuView: ExpoView {
     }
 
     let overlay = HoldMenuOverlay(
+      hostView: hostView,
       window: window,
       picture: picture,
       from: frame,
       shownScale: shownScale,
       boundedCapture: boundedCapture,
       offer: offer,
-      finger: finger
+      finger: fingerInHost
     )
-    overlay.restingFrame = { [weak self] in
-      guard let self, let win = self.window else { return nil }
-      return self.convert(self.bounds, to: win)
+    overlay.restingFrame = { [weak self, weak hostView] in
+      guard let self, let hostView else { return nil }
+      return self.convert(self.bounds, to: hostView)
     }
     overlay.onFading = { [weak self] in self?.content.isHidden = false }
     overlay.onLanded = { [weak self] in self?.content.isHidden = false }
@@ -427,7 +444,7 @@ final class HoldMenuView: ExpoView {
       self.onEmojiKeyboard(["itemKey": self.itemKey])
     }
 
-    window.addSubview(overlay)
+    hostView.addSubview(overlay)
     content.isHidden = true
     content.transform = .identity
     stage = .open(holdToken: token, overlay: overlay)

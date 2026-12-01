@@ -1,5 +1,14 @@
 import { useCallback, useState } from "react";
-import { Pressable, SafeAreaView, StyleSheet, Text, useColorScheme, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  SafeAreaView,
+  StatusBar as RNStatusBar,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { HoldMenuProvider } from "expo-hold-menu";
 import { ChatScreen } from "./ChatScreen";
@@ -84,7 +93,10 @@ export function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
+  safe: {
+    flex: 1,
+    paddingTop: Platform.OS === "android" ? (RNStatusBar.currentHeight ?? 28) : 0,
+  },
   header: {
     paddingHorizontal: 14,
     paddingTop: 10,
