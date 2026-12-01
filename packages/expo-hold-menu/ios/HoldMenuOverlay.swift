@@ -276,9 +276,9 @@ final class HoldMenuOverlay: UIView {
   private static let barHeight: CGFloat = 52
   private static let cell: CGFloat = 44
   private static let barPadding: CGFloat = 6
-  private static let focusScale: CGFloat = 1.24
-  private static let focusRise: CGFloat = 10
-  private static let neighborNudge: CGFloat = 3.5
+  private static let focusScale: CGFloat = 1.45
+  private static let focusRise: CGFloat = 16
+  private static let neighborNudge: CGFloat = 5
   private static let focusReach = ceil(focusRise + (cell * focusScale - barHeight) / 2)
   private static let rowHeight: CGFloat = 44
   private static let panelWidth: CGFloat = 250

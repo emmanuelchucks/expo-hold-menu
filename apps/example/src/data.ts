@@ -10,7 +10,20 @@ export interface ChatMessage {
   pinned?: boolean;
   edited?: boolean;
   canEdit?: boolean;
+  collapsible?: boolean;
 }
+
+const TALL_INCOMING_TEXT = Array.from(
+  { length: 20 },
+  (_, i) =>
+    `${i + 1}. Incoming tall paragraph — checking how a very tall message from someone else lifts, shrinks, and fades cleanly whether near the top, middle, or right above the keyboard.`,
+).join("\n\n");
+
+const TALL_OUTGOING_TEXT = Array.from(
+  { length: 20 },
+  (_, i) =>
+    `${i + 1}. Outgoing tall paragraph — checking trailing alignment on my own very tall message when collapsed vs expanded with Read more and with the keyboard up or down.`,
+).join("\n\n");
 
 export const INITIAL_MESSAGES: ChatMessage[] = [
   {
@@ -63,6 +76,33 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     time: "09:46",
     reactions: {},
     canEdit: true,
+  },
+  {
+    id: "msg-7",
+    mine: false,
+    sender: "Kofi",
+    text: TALL_INCOMING_TEXT,
+    time: "09:47",
+    reactions: { "👍": true },
+    collapsible: true,
+  },
+  {
+    id: "msg-8",
+    mine: true,
+    sender: "You",
+    text: TALL_OUTGOING_TEXT,
+    time: "09:48",
+    reactions: { "❤️": true },
+    canEdit: true,
+    collapsible: true,
+  },
+  {
+    id: "msg-9",
+    mine: false,
+    sender: "Kofi",
+    text: "Last message right above the composer — great for testing bottom-edge + keyboard-up holds.",
+    time: "09:49",
+    reactions: {},
   },
 ];
 

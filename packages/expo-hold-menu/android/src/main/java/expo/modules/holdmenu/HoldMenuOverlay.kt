@@ -609,80 +609,100 @@ class HoldMenuOverlay(
     val reactions = offer.reactions ?: return
     val barShape = theme.barRadiusDp?.let { RoundedCornerShape(it.dp) } ?: CircleShape
     val border = resolvedColors.surfaceBorder?.let { BorderStroke(1.dp, it) }
+    val items = barItems()
+    val focusedIndex = items.indexOfFirst { it.id == highlighted && it is OverlayItem.Emoji }
 
-    Surface(
-      shape = barShape,
-      shadowElevation = BAR_ELEVATION.dp,
-      color = resolvedColors.surface,
-      border = border,
-    ) {
-      Row(Modifier.padding(BAR_PADDING.toFloat().dp)) {
-        barItems().forEachIndexed { index, item ->
-          val isSelected = item is OverlayItem.Emoji && item.emoji in reactions.selected
-          val isFocused = highlighted == item.id
-          val lifts = isFocused && item is OverlayItem.Emoji && !reduceMotion
-          val scale by animateFloatAsState(
-            targetValue = if (lifts) 1.22f else 1f,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
-            label = "emojiScale",
-          )
-          val liftY by animateFloatAsState(
-            targetValue = if (lifts) -8f * density else 0f,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
-            label = "emojiLift",
-          )
-          val tag = when (item) {
-            is OverlayItem.Emoji -> "holdmenu.reaction.${item.emoji}"
-            is OverlayItem.AnyEmoji -> "holdmenu.more"
-            is OverlayItem.Action -> "holdmenu.action.${item.actionId}"
-          }
-          Box(
-            Modifier
-              .size(CELL.toFloat().dp)
-              .testTag(tag)
-              .onGloballyPositioned { registerItem(item, it) }
-              .let { if (index == 0) it.focusRequester(firstFocus) else it }
-              .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = liftY
-              }
-              .background(
-                when {
-                  isSelected -> resolvedColors.reactionSelected
-                  isFocused && !lifts -> resolvedColors.highlight
-                  else -> Color.Transparent
-                },
-                CircleShape,
-              )
-              .semantics {
-                contentDescription = if (item is OverlayItem.Emoji) {
-                  val origIdx = reactions.emojis.indexOf(item.emoji)
-                  offer.labels.reactLabel(item.emoji, origIdx)
-                } else {
-                  offer.labels.moreEmoji
+    // Reserve FOCUS_REACH headroom above the pill so the lifted emoji never clips against the
+    // pill shape or status bar, while keeping the pill's bottom gap uniform with the lifted item.
+    Box(Modifier.padding(top = FOCUS_REACH.dp)) {
+      Box {
+        Surface(
+          modifier = Modifier.matchParentSize(),
+          shape = barShape,
+          shadowElevation = BAR_ELEVATION.dp,
+          color = resolvedColors.surface,
+          border = border,
+        ) {}
+        Row(Modifier.padding(BAR_PADDING.toFloat().dp)) {
+          items.forEachIndexed { index, item ->
+            val isSelected = item is OverlayItem.Emoji && item.emoji in reactions.selected
+            val isFocused = highlighted == item.id
+            val lifts = isFocused && item is OverlayItem.Emoji && !reduceMotion
+            val scale by animateFloatAsState(
+              targetValue = if (lifts) FOCUS_SCALE else 1f,
+              animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
+              label = "emojiScale",
+            )
+            val liftY by animateFloatAsState(
+              targetValue = if (lifts) -FOCUS_RISE * density else 0f,
+              animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
+              label = "emojiLift",
+            )
+            val nudgeTarget = when {
+              reduceMotion || lifts || focusedIndex < 0 -> 0f
+              index == focusedIndex - 1 -> -NEIGHBOR_NUDGE * density
+              index == focusedIndex + 1 -> NEIGHBOR_NUDGE * density
+              else -> 0f
+            }
+            val nudgeX by animateFloatAsState(
+              targetValue = nudgeTarget,
+              animationSpec = spring(dampingRatio = 0.78f, stiffness = 900f),
+              label = "emojiNudge",
+            )
+            val tag = when (item) {
+              is OverlayItem.Emoji -> "holdmenu.reaction.${item.emoji}"
+              is OverlayItem.AnyEmoji -> "holdmenu.more"
+              is OverlayItem.Action -> "holdmenu.action.${item.actionId}"
+            }
+            Box(
+              Modifier
+                .size(CELL.toFloat().dp)
+                .testTag(tag)
+                .onGloballyPositioned { registerItem(item, it) }
+                .let { if (index == 0) it.focusRequester(firstFocus) else it }
+                .graphicsLayer {
+                  scaleX = scale
+                  scaleY = scale
+                  translationX = nudgeX
+                  translationY = liftY
                 }
-                role = Role.Button
-                if (isSelected) selected = true
+                .background(
+                  when {
+                    isSelected -> resolvedColors.reactionSelected
+                    isFocused && !lifts -> resolvedColors.highlight
+                    else -> Color.Transparent
+                  },
+                  CircleShape,
+                )
+                .semantics {
+                  contentDescription = if (item is OverlayItem.Emoji) {
+                    val origIdx = reactions.emojis.indexOf(item.emoji)
+                    offer.labels.reactLabel(item.emoji, origIdx)
+                  } else {
+                    offer.labels.moreEmoji
+                  }
+                  role = Role.Button
+                  if (isSelected) selected = true
+                }
+                .clickable { choose(item) },
+              contentAlignment = Alignment.Center,
+            ) {
+              when (item) {
+                is OverlayItem.Emoji -> Text(
+                  text = item.emoji,
+                  fontSize = with(localDensity) { theme.emojiSizeDp.dp.toSp() },
+                )
+                else -> HoldMenuActionIcon(
+                  context = context,
+                  kind = "builtin",
+                  name = "add",
+                  fontFamilyName = null,
+                  defaultIconFont = theme.defaultIconFont,
+                  tint = resolvedColors.secondaryText,
+                  rtl = offer.rtl,
+                  mirrorInRTL = false,
+                )
               }
-              .clickable { choose(item) },
-            contentAlignment = Alignment.Center,
-          ) {
-            when (item) {
-              is OverlayItem.Emoji -> Text(
-                text = item.emoji,
-                fontSize = with(localDensity) { theme.emojiSizeDp.dp.toSp() },
-              )
-              else -> HoldMenuActionIcon(
-                context = context,
-                kind = "builtin",
-                name = "add",
-                fontFamilyName = null,
-                defaultIconFont = theme.defaultIconFont,
-                tint = resolvedColors.secondaryText,
-                rtl = offer.rtl,
-                mirrorInRTL = false,
-              )
             }
           }
         }
@@ -846,6 +866,10 @@ class HoldMenuOverlay(
   companion object {
     private const val BAR_PADDING = 6.0
     private const val CELL = 44.0
+    private const val FOCUS_SCALE = 1.45f
+    private const val FOCUS_RISE = 16f
+    private const val NEIGHBOR_NUDGE = 5f
+    private const val FOCUS_REACH = 22f
     private const val BAR_ELEVATION = 2f
     private const val MENU_WIDTH = 212f
     private const val SURFACE_FROM = 0.2f

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { closeNextHoldMenuAfter, HoldMenu } from "expo-hold-menu";
+import { closeNextHoldMenuAfter, dismissAllHoldMenus, HoldMenu } from "expo-hold-menu";
 import { QUICK_EMOJIS } from "./data";
 
 interface StressLabScreenProps {
@@ -15,6 +15,21 @@ const INVERTED_ITEMS = [
 
 export function StressLabScreen({ dark, onLog }: StressLabScreenProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  const [armed50ms, setArmed50ms] = useState(false);
+  const armedRef = useRef(false);
+
+  const handleOpenForRace = useCallback(
+    (label: string) => {
+      if (!armedRef.current) return;
+      armedRef.current = false;
+      setArmed50ms(false);
+      setTimeout(() => {
+        void dismissAllHoldMenus();
+        onLog(`50 ms auto-close fired on ${label}`);
+      }, 50);
+    },
+    [onLog],
+  );
 
   const bg = dark ? "#0D0E12" : "#F2F4F7";
   const cardBg = dark ? "#181A20" : "#FFFFFF";
@@ -41,6 +56,7 @@ export function StressLabScreen({ dark, onLog }: StressLabScreenProps) {
                 actions={standardActions(item.id)}
                 alignment={index === 1 ? "trailing" : "leading"}
                 itemKey={item.id}
+                onOpen={() => handleOpenForRace(item.id)}
                 reactions={{
                   emojis: [...QUICK_EMOJIS],
                   onSelect: ({ emoji }) => onLog(`Inverted ${item.id} reacted ${emoji}`),
@@ -64,11 +80,15 @@ export function StressLabScreen({ dark, onLog }: StressLabScreenProps) {
       <Pressable
         onPress={() => {
           closeNextHoldMenuAfter(50);
-          onLog("Armed closeNextHoldMenuAfter(50ms) — hold any item now");
+          armedRef.current = true;
+          setArmed50ms(true);
+          onLog("Armed 50 ms auto-close — hold any item below now");
         }}
-        style={[styles.btn, { backgroundColor: "#D97706" }]}
+        style={[styles.btn, { backgroundColor: armed50ms ? "#B45309" : "#D97706" }]}
       >
-        <Text style={styles.btnText}>Arm 50 ms Auto-Close on Next Hold</Text>
+        <Text style={styles.btnText}>
+          {armed50ms ? "Armed! Now hold any item on this tab" : "Arm 50 ms Auto-Close on Next Hold"}
+        </Text>
       </Pressable>
 
       <Text style={[styles.heading, { color: text }]}>4. Null Opt-Out & Disabled</Text>
@@ -91,6 +111,7 @@ export function StressLabScreen({ dark, onLog }: StressLabScreenProps) {
       <HoldMenu
         actions={standardActions("tall")}
         itemKey="stress-tall"
+        onOpen={() => handleOpenForRace("tall")}
         reactions={{
           emojis: [...QUICK_EMOJIS],
           onSelect: ({ emoji }) => onLog(`Tall message reacted ${emoji}`),
@@ -118,12 +139,14 @@ export function StressLabScreen({ dark, onLog }: StressLabScreenProps) {
           <HoldMenu
             actions={standardActions("modal")}
             itemKey="stress-modal-item"
+            onOpen={() => handleOpenForRace("modal")}
             reactions={{
               emojis: [...QUICK_EMOJIS],
               onSelect: ({ emoji }) => onLog(`Modal reacted ${emoji}`),
             }}
+            style={styles.modalBubbleWrapper}
           >
-            <View style={[styles.bubble, { backgroundColor: "#007AFF", marginVertical: 20 }]}>
+            <View style={[styles.bubble, { backgroundColor: "#007AFF" }]}>
               <Text style={styles.bubbleText}>Long-press me inside Modal!</Text>
             </View>
           </HoldMenu>
@@ -159,4 +182,5 @@ const styles = StyleSheet.create({
   tallCard: { borderRadius: 16, padding: 16, gap: 10 },
   tallLine: { fontSize: 13, lineHeight: 20 },
   modalRoot: { flex: 1, paddingTop: 80, paddingHorizontal: 20, gap: 12 },
+  modalBubbleWrapper: { marginVertical: 20 },
 });

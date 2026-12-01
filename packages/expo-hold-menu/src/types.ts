@@ -54,13 +54,6 @@ export interface HoldMenuTheme {
         enabled?: boolean | undefined;
       }
     | undefined;
-  motion?:
-    | {
-        openMs?: number | undefined;
-        closeMs?: number | undefined;
-        touchMs?: number | undefined;
-      }
-    | undefined;
 }
 
 export type BuiltInAndroidIcon =

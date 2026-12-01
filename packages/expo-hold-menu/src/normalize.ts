@@ -134,7 +134,6 @@ export function mergeThemes(
     radii: { ...base?.radii, ...override?.radii },
     typography: { ...base?.typography, ...override?.typography },
     haptics: { ...base?.haptics, ...override?.haptics },
-    motion: { ...base?.motion, ...override?.motion },
   };
 }
 
@@ -159,9 +158,6 @@ function serializeTheme(
     emojiSize: theme?.typography?.emojiSize,
     maxFontSizeMultiplier: theme?.typography?.maxFontSizeMultiplier ?? 2.0,
     hapticsEnabled: theme?.haptics?.enabled ?? true,
-    openMs: theme?.motion?.openMs ?? 300,
-    closeMs: theme?.motion?.closeMs ?? 200,
-    touchMs: theme?.motion?.touchMs ?? 120,
     androidIconFont: androidIconFont ?? "",
   }) as NativeThemeRecord;
 }

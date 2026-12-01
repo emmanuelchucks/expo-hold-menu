@@ -31,9 +31,6 @@ export interface NativeThemeRecord {
   emojiSize?: number | undefined;
   maxFontSizeMultiplier?: number | undefined;
   hapticsEnabled?: boolean | undefined;
-  openMs?: number | undefined;
-  closeMs?: number | undefined;
-  touchMs?: number | undefined;
   androidIconFont?: string | undefined;
 }
 

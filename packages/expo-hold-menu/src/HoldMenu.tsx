@@ -89,6 +89,29 @@ function warnDevTreeConflicts(node: ReactNode, itemKey: string, depth = 0): void
         : (child.type as { displayName?: string; name?: string })?.displayName ??
           (child.type as { name?: string })?.name ??
           "";
+    if (depth === 0 && props.style !== undefined && typeof props.style !== "function") {
+      const childStyle = StyleSheet.flatten(props.style as never) as Record<string, unknown> | undefined;
+      if (childStyle) {
+        const marginKeys = [
+          "margin",
+          "marginTop",
+          "marginBottom",
+          "marginLeft",
+          "marginRight",
+          "marginHorizontal",
+          "marginVertical",
+          "marginStart",
+          "marginEnd",
+        ];
+        const found = marginKeys.find((k) => typeof childStyle[k] === "number" && (childStyle[k] as number) !== 0);
+        if (found) {
+          console.warn(
+            `[expo-hold-menu] Direct child of <HoldMenu itemKey="${itemKey}"> has outer ${found}. ` +
+              "Outer margins inside <HoldMenu> become invisible space inside the lifted frame and widen the gap to the reaction bar/menu; move them onto <HoldMenu style={...}> instead.",
+          );
+        }
+      }
+    }
     if (props.selectable === true && (typeName === "Text" || typeName === "RCTText")) {
       console.warn(
         `[expo-hold-menu] <Text selectable> inside <HoldMenu itemKey="${itemKey}"> conflicts with long-press selection. ` +

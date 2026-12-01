@@ -134,8 +134,7 @@ For static cards or detail screens where JSX composition reads cleaner. Only `<H
   - **Web:** Renders `+` when `onMorePress` is provided.
 - **Theming & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
   - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }`
-  - `typography`: defaults differ naturally by platform (iOS: `titleSize: 17`, `emojiSize: 28`; Android: `titleSize: 16`, `emojiSize: 24`).
-  - `motion`: `{ openMs, closeMs, touchMs }` applies on iOS (Android uses Material 3 spring physics).
+  - `typography`: defaults differ naturally by platform (iOS: `titleSize: 17`, `emojiSize: 28`; Android: `titleSize: 16`, `emojiSize: 26`).
   - `labels`: localize `closeMenu`, `moreEmoji`, `reactWith(emoji)`, and `moreAction` across all platforms.
   - `returnFocusRef`: ref or getter (`() => ref`) restoring screen-reader focus on close.
   - `dismissAllHoldMenus()`: imperative escape hatch closing whichever native menu is currently open.

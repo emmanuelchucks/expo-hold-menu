@@ -109,6 +109,7 @@ export function ThemeScreen({ dark, themeKey, onSelectThemeKey, onLog }: ThemeSc
                 onSelect: ({ emoji }) => onLog(`Theme playground reacted ${emoji}`),
               }
         }
+        style={styles.previewWrapper}
         theme={overrideTheme}
       >
         <View style={[styles.previewCard, { backgroundColor: cardBg }]}>
@@ -136,8 +137,8 @@ const styles = StyleSheet.create({
   pillActive: { backgroundColor: "#2563EB" },
   pillText: { color: "#1F2937", fontSize: 13, fontWeight: "600" },
   pillTextActive: { color: "#FFFFFF" },
+  previewWrapper: { marginTop: 12 },
   previewCard: {
-    marginTop: 12,
     borderRadius: 18,
     padding: 20,
     gap: 6,

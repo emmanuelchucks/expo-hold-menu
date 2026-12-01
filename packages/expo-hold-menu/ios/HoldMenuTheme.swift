@@ -29,9 +29,6 @@ struct HoldMenuThemeRecord: Record {
   @Field var emojiSize: Double?
   @Field var maxFontSizeMultiplier: Double = 2.0
   @Field var hapticsEnabled: Bool = true
-  @Field var openMs: Double = 300
-  @Field var closeMs: Double = 200
-  @Field var touchMs: Double = 120
 }
 
 struct HoldMenuActionItemRecord: Record {
@@ -144,9 +141,9 @@ struct HoldMenuResolvedTheme {
     emojiSize = CGFloat(record?.emojiSize ?? 28)
     maxFontSizeMultiplier = CGFloat(max(1.0, record?.maxFontSizeMultiplier ?? 2.0))
     hapticsEnabled = record?.hapticsEnabled ?? true
-    openDuration = max(0.05, (record?.openMs ?? 300) / 1000.0)
-    closeDuration = max(0.05, (record?.closeMs ?? 200) / 1000.0)
-    touchDuration = max(0.04, (record?.touchMs ?? 120) / 1000.0)
+    openDuration = 0.30
+    closeDuration = 0.20
+    touchDuration = 0.12
   }
 
   func scaledFont(baseSize: CGFloat, weight: UIFont.Weight) -> UIFont {

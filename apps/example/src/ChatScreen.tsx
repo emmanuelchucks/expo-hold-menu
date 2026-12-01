@@ -21,8 +21,20 @@ interface ChatScreenProps {
 
 export function ChatScreen({ dark, onLog }: ChatScreenProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [draft, setDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+
+  const toggleExpanded = useCallback(
+    (msgId: string) => {
+      setExpandedIds((prev) => {
+        const next = !prev[msgId];
+        onLog(`${next ? "Expanded" : "Collapsed"} ${msgId}`);
+        return { ...prev, [msgId]: next };
+      });
+    },
+    [onLog],
+  );
 
   const toggleReaction = useCallback(
     (msgId: string, emoji: string) => {
@@ -192,9 +204,28 @@ export function ChatScreen({ dark, onLog }: ChatScreenProps) {
                       {item.sender}
                     </Text>
                   )}
-                  <Text style={[styles.body, { color: item.mine ? "#FFFFFF" : incomingText }]}>
+                  <Text
+                    numberOfLines={item.collapsible && !expandedIds[item.id] ? 6 : undefined}
+                    style={[styles.body, { color: item.mine ? "#FFFFFF" : incomingText }]}
+                  >
                     {item.text}
                   </Text>
+                  {item.collapsible && (
+                    <HoldMenuPressable
+                      hitSlop={6}
+                      onPress={() => toggleExpanded(item.id)}
+                      style={styles.readMoreBtn}
+                    >
+                      <Text
+                        style={[
+                          styles.readMoreText,
+                          { color: item.mine ? "#DBEAFE" : dark ? "#93C5FD" : "#2563EB" },
+                        ]}
+                      >
+                        {expandedIds[item.id] ? "Show less" : "Read more"}
+                      </Text>
+                    </HoldMenuPressable>
+                  )}
                   <View style={styles.metaRow}>
                     {item.pinned && (
                       <Text style={[styles.meta, { color: item.mine ? "#DBEAFE" : metaColor }]}>
@@ -275,6 +306,8 @@ const styles = StyleSheet.create({
   },
   sender: { fontSize: 12, fontWeight: "600", marginBottom: 3 },
   body: { fontSize: 15, lineHeight: 21 },
+  readMoreBtn: { alignSelf: "flex-start", paddingVertical: 4 },
+  readMoreText: { fontSize: 13, fontWeight: "700" },
   metaRow: { flexDirection: "row", justifyContent: "flex-end", marginTop: 4 },
   meta: { fontSize: 11 },
   reactionRow: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 6 },

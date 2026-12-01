@@ -60,4 +60,3 @@ Provide defaults once via `<HoldMenuProvider theme={...}>` and override per-item
 - `radii`: `{ panel?, bar? }`
 - `typography`: `{ fontFamily?, titleSize?, subtitleSize?, emojiSize?, maxFontSizeMultiplier? }`
 - `haptics`: `{ enabled? }`
-- `motion`: `{ openMs?, closeMs?, touchMs? }`
