@@ -23,6 +23,7 @@ final class HoldMenuOverlay: UIView {
   var onClosed: ((HoldMenuPick?) -> Void)?
   var onFading: (() -> Void)?
   var restingFrame: (() -> CGRect?)?
+  var restingClip: (() -> CGRect?)?
   var onWantsEmojiKeyboard: (() -> Void)?
 
   private let offer: HoldMenuOffer
@@ -30,16 +31,12 @@ final class HoldMenuOverlay: UIView {
   private let colors: HoldMenuResolvedColors
   private let picture: UIView
   private let from: CGRect
-  private let shownScale: CGFloat
-  private let boundedCapture: Bool
+  private let sourceClip: CGRect
+  private let shownTransform: CGAffineTransform
   private let openedSize: CGSize
-  private weak var hostContainer: UIView?
   private weak var hostWindow: UIWindow?
 
-  private let rootShieldContainer = UIView()
-  private var rootSnapshotShield: UIView?
   private let blur = UIVisualEffectView(effect: nil)
-  private var blurAnimator: UIViewPropertyAnimator?
   private let scrim = UIView()
   private let dismiss = UIControl()
   private let clip = ClipView()
@@ -48,6 +45,8 @@ final class HoldMenuOverlay: UIView {
   private let panel = UIView()
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
+  private let copyClipHost = PassThroughView()
+  private let copyClipMask = UIView()
   private let copyLiftShadow = UIView()
   private var cutMask: CutMask?
   private let anyEmoji = EmojiField(frame: .zero)
@@ -79,24 +78,22 @@ final class HoldMenuOverlay: UIView {
 
   private var stage: UIView { clip }
   private var still: Bool { UIAccessibility.isReduceMotionEnabled }
-  private var usesCrossFadeFlight: Bool { still || boundedCapture }
 
   init(
     hostView: UIView,
     window: UIWindow,
     picture: UIView,
     from: CGRect,
-    shownScale: CGFloat,
-    boundedCapture: Bool,
+    sourceClip: CGRect,
+    shownTransform: CGAffineTransform,
     offer: HoldMenuOffer,
     finger: CGPoint?
   ) {
-    self.hostContainer = hostView
     self.hostWindow = window
     self.picture = picture
     self.from = from
-    self.shownScale = shownScale
-    self.boundedCapture = boundedCapture
+    self.sourceClip = sourceClip
+    self.shownTransform = shownTransform
     self.offer = offer
     self.theme = offer.theme
     self.colors = HoldMenuResolvedColors.resolve(
@@ -112,11 +109,6 @@ final class HoldMenuOverlay: UIView {
     overrideUserInterfaceStyle = theme.interfaceStyle
     semanticContentAttribute = offer.rtl ? .forceRightToLeft : .forceLeftToRight
     accessibilityViewIsModal = true
-
-    rootShieldContainer.frame = bounds
-    rootShieldContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    rootShieldContainer.isUserInteractionEnabled = false
-    addSubview(rootShieldContainer)
 
     blur.frame = bounds
     blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -202,6 +194,11 @@ final class HoldMenuOverlay: UIView {
 
     roundSurfaces()
 
+    copyClipHost.frame = clip.bounds
+    copyClipHost.bounds = copyClipHost.frame
+    follows.addSubview(copyClipHost)
+    copyClipMask.backgroundColor = .black
+
     // Soft tactile lift shadow behind the lifted copy.
     copyLiftShadow.isUserInteractionEnabled = false
     copyLiftShadow.bounds = CGRect(origin: .zero, size: from.size)
@@ -214,7 +211,7 @@ final class HoldMenuOverlay: UIView {
       roundedRect: copyLiftShadow.bounds,
       cornerRadius: min(18, min(from.width, from.height) / 4)
     ).cgPath
-    follows.addSubview(copyLiftShadow)
+    copyClipHost.addSubview(copyLiftShadow)
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
@@ -223,15 +220,24 @@ final class HoldMenuOverlay: UIView {
       to: stage
     )
     if placement.arrangement == .cut {
+      let fade = Self.cutFade / restScale
+      let initialClip = convert(sourceClip, to: stage)
+      let visibleBottom = max(fade, initialClip.maxY - fromInStage.minY)
+      // Start solid all the way to the scroll container's visible bottom so the bubble matches
+      // its resting frame pixel-for-pixel without painting past the composer, then animate down
+      // to target.height / restScale alongside the flight.
+      let initialShown = still
+        ? (target.height / restScale)
+        : min(picture.bounds.height + fade, visibleBottom + fade)
       let mask = CutMask(
         width: picture.bounds.width,
-        shown: target.height / restScale,
-        fade: Self.cutFade / restScale
+        shown: initialShown,
+        fade: fade
       )
       picture.mask = mask
       cutMask = mask
     }
-    follows.addSubview(picture)
+    copyClipHost.addSubview(picture)
 
     anyEmoji.tintColor = .clear
     anyEmoji.isAccessibilityElement = false
@@ -267,7 +273,6 @@ final class HoldMenuOverlay: UIView {
   required init?(coder: NSCoder) { nil }
 
   deinit {
-    blurAnimator?.stopAnimation(true)
     NotificationCenter.default.removeObserver(self)
   }
 
@@ -633,6 +638,15 @@ final class HoldMenuOverlay: UIView {
   }
   private var fromInStage: CGRect { convert(from, to: stage) }
 
+  private func maskRect(for stageRect: CGRect) -> CGRect {
+    stageRect.offsetBy(dx: -copyClipHost.bounds.origin.x, dy: -copyClipHost.bounds.origin.y)
+  }
+
+  private func visibleEdgeRect(of copy: CGRect, clip clipRect: CGRect) -> CGRect {
+    let clipped = copy.intersection(clipRect)
+    return clipped.isNull || clipped.isEmpty ? copy : clipped
+  }
+
   private func anchor(of panelFrame: CGRect, on copy: CGRect) -> CGPoint {
     let beside = placement.arrangement == .beside
     let x = offer.alignRight != beside ? copy.maxX : copy.minX
@@ -640,9 +654,9 @@ final class HoldMenuOverlay: UIView {
     return CGPoint(x: x, y: y)
   }
 
-  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect) -> CGAffineTransform {
+  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
     let corner = anchor(of: resting(view), on: target)
-    let moved = anchor(of: resting(view), on: copy)
+    let moved = anchor(of: resting(view), on: visibleEdgeRect(of: copy, clip: clipRect))
     let dx = corner.x - view.center.x
     let dy = corner.y - view.center.y
     let grow = CGAffineTransform(translationX: dx, y: dy)
@@ -670,23 +684,34 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
+  private func overflowsClip(_ frame: CGRect, clip clipRect: CGRect) -> Bool {
+    frame.minY < clipRect.minY - 0.5 || frame.maxY > clipRect.maxY + 0.5
+  }
+
   func open() {
     let start = fromInStage
-    picture.transform = CGAffineTransform(scaleX: shownScale, y: shownScale)
-    copyLiftShadow.transform = picture.transform
+    let initialClip = convert(sourceClip, to: stage)
+    let clipOnOpen = !still && overflowsClip(start, clip: initialClip)
+    picture.transform = shownTransform
+    copyLiftShadow.transform = shownTransform
 
-    if usesCrossFadeFlight {
+    if still {
+      bar.alpha = 0
+      panel.alpha = 0
       picture.center = restCenter
       picture.transform = restTransform
-      picture.alpha = 0
       copyLiftShadow.center = CGPoint(x: target.midX, y: target.midY)
       copyLiftShadow.transform = restTransform
     } else {
+      if clipOnOpen {
+        copyClipMask.frame = maskRect(for: initialClip)
+        copyClipHost.mask = copyClipMask
+      }
       if offer.hasReactions {
-        bar.transform = shrunk(bar, scale: 0.2, copy: start)
+        bar.transform = shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
       }
       if offer.hasActions {
-        panel.transform = shrunk(panel, scale: 0.2, copy: start)
+        panel.transform = shrunk(panel, scale: 0.2, copy: start, clip: initialClip)
       }
     }
 
@@ -714,34 +739,29 @@ final class HoldMenuOverlay: UIView {
     spring(theme.openDuration, damping: 1) {
       self.picture.transform = self.restTransform
       self.picture.center = self.restCenter
-      self.picture.alpha = 1
       self.copyLiftShadow.transform = self.restTransform
       self.copyLiftShadow.center = CGPoint(x: self.target.midX, y: self.target.midY)
-      self.copyLiftShadow.layer.shadowOpacity =
-        (self.boundedCapture || self.placement.arrangement == .cut) ? 0 : 0.16
+      self.copyLiftShadow.layer.shadowOpacity = self.placement.arrangement == .cut ? 0 : 0.16
+      if clipOnOpen {
+        self.copyClipMask.frame = self.maskRect(for: self.stage.bounds)
+      }
+      if self.placement.arrangement == .cut, !self.still {
+        self.cutMask?.cover(self.target.height / self.restScale)
+      }
+    } completion: { _ in
+      guard !self.closing else { return }
+      self.copyClipHost.mask = nil
     }
 
     let usesBlur = theme.backdropKind == "platform" || theme.backdropKind == "blur"
-    if usesBlur {
-      blurAnimator?.stopAnimation(true)
-      let effect = UIBlurEffect(style: theme.blurStyle)
-      if UIAccessibility.isReduceTransparencyEnabled || still {
-        blur.effect = effect
-      } else {
-        let animator = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak self] in
-          self?.blur.effect = effect
-        }
-        animator.pausesOnCompletion = true
-        animator.fractionComplete = 0.45
-        blurAnimator = animator
-      }
-    }
-
     spring(theme.openDuration, damping: 0.82) {
+      if usesBlur {
+        self.blur.effect = UIBlurEffect(style: self.theme.blurStyle)
+      }
       if self.theme.backdropKind == "scrim" {
         self.scrim.alpha = 1
       } else if usesBlur {
-        self.scrim.alpha = 0.35
+        self.scrim.alpha = 0.12
       }
       if self.offer.hasReactions {
         self.barMaterial.effect = self.surfaceEffect
@@ -768,29 +788,38 @@ final class HoldMenuOverlay: UIView {
     closing = true
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
 
-    stopStretch()
-    stretchReleaseAt = nil
-    stretchAim = (.zero, 1)
-    stretchX = HoldMenuSpring(value: 0)
-    stretchY = HoldMenuSpring(value: 0)
-    stretchScale = HoldMenuSpring(value: 1)
+    resetStretchState()
 
-    let back = (fade || usesCrossFadeFlight) ? nil : restingFrame?().map { convert($0, to: stage) }
+    let back = (fade || still) ? nil : restingFrame?().map { convert($0, to: stage) }
+    let closeClip = restingClip?().map { convert($0, to: stage) } ?? convert(sourceClip, to: stage)
     let copyEnd = back ?? target
+    let clipOnClose = back.map { !still && overflowsClip($0, clip: closeClip) } ?? false
     if back == nil { onFading?() }
 
-    blurAnimator?.stopAnimation(true)
-    blurAnimator = nil
+    if clipOnClose {
+      if copyClipHost.mask == nil {
+        let currentVisible = closeClip.union(
+          CGRect(x: stage.bounds.minX, y: target.minY, width: stage.bounds.width, height: target.height)
+        )
+        copyClipMask.frame = maskRect(for: currentVisible)
+        copyClipHost.mask = copyClipMask
+      }
+      // Tuck back behind header/tabs and composer right as the blur clears so the returning
+      // tall bubble never paints over unblurred chrome.
+      spring(theme.closeDuration * 0.45, damping: 1) {
+        self.copyClipMask.frame = self.maskRect(for: closeClip)
+      }
+    }
 
     spring(theme.closeDuration, damping: 1) {
       self.follows.transform = .identity
       self.stays.transform = .identity
       if !self.still {
         if self.offer.hasActions {
-          self.panel.transform = self.shrunk(self.panel, scale: 0.2, copy: copyEnd)
+          self.panel.transform = self.shrunk(self.panel, scale: 0.2, copy: copyEnd, clip: closeClip)
         }
         if self.offer.hasReactions {
-          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd)
+          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
         }
       }
       self.panelMaterial.effect = nil
@@ -801,18 +830,20 @@ final class HoldMenuOverlay: UIView {
       self.scrim.alpha = 0
       self.copyLiftShadow.layer.shadowOpacity = 0
 
-      if let back, !self.usesCrossFadeFlight {
+      if let back, !self.still {
         self.picture.transform = .identity
         self.picture.center = CGPoint(x: back.midX, y: back.minY + self.picture.bounds.height / 2)
         self.copyLiftShadow.transform = .identity
         self.copyLiftShadow.center = CGPoint(x: back.midX, y: back.midY)
-        self.cutMask?.uncover(self.picture.bounds.height)
+        let fadeHeight = Self.cutFade / self.restScale
+        let visibleBottom = max(fadeHeight, closeClip.maxY - back.minY)
+        let closeShown = min(self.picture.bounds.height + fadeHeight, visibleBottom + fadeHeight)
+        self.cutMask?.cover(closeShown)
       } else {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
       }
     } completion: { _ in
-      self.removeRootSnapshotShield()
       self.removeFromSuperview()
       self.onLanded?()
       self.closedWith = .some(picked)
@@ -827,12 +858,9 @@ final class HoldMenuOverlay: UIView {
   }
 
   func removeNow() {
-    blurAnimator?.stopAnimation(true)
-    blurAnimator = nil
     stopStretch()
     closing = true
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
-    removeRootSnapshotShield()
     layer.removeAllAnimations()
     removeFromSuperview()
   }
@@ -993,6 +1021,15 @@ final class HoldMenuOverlay: UIView {
     stretchSteppedTo = nil
   }
 
+  private func resetStretchState() {
+    stopStretch()
+    stretchReleaseAt = nil
+    stretchAim = (.zero, 1)
+    stretchX = HoldMenuSpring(value: 0)
+    stretchY = HoldMenuSpring(value: 0)
+    stretchScale = HoldMenuSpring(value: 1)
+  }
+
   private func springBack() {
     guard stretchLink != nil || stretchAim.move != .zero || stretchAim.scale != 1 else { return }
     stretchReleaseAt = CACurrentMediaTime() + 0.04
@@ -1001,16 +1038,21 @@ final class HoldMenuOverlay: UIView {
 
   func letGo(at: CGPoint?) {
     guard !closing, var slide else { return }
-    springBack()
     let ending = at.map { slide.end(at: menuPoint($0)) { itemAt($0) } } ?? slide.cancel()
     self.slide = nil
     highlight(nil)
-    guard case .pick(let id) = ending else { return }
-    if let picked = cells.first(where: { $0.item.id == id })?.item {
-      choose(picked)
-    } else if let picked = rows.first(where: { !$0.disabled && $0.item.id == id })?.item {
-      choose(picked)
+    if case .pick(let id) = ending {
+      if let picked = cells.first(where: { $0.item.id == id })?.item {
+        choose(picked)
+        return
+      } else if let picked = rows.first(where: { !$0.disabled && $0.item.id == id })?.item {
+        choose(picked)
+        return
+      }
     }
+    // Only spring stretch back via CADisplayLink when staying open without a pick; picked
+    // transitions (close or "+" emoji keyboard) own settling follows/stays on their own spring.
+    springBack()
   }
 
   @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
@@ -1066,30 +1108,18 @@ final class HoldMenuOverlay: UIView {
     return true
   }
 
-  // MARK: - Native "+" Emoji Keyboard & Root-Snapshot Shield
-
-  private func installRootSnapshotShield() {
-    guard rootSnapshotShield == nil, let host = hostContainer ?? hostWindow else { return }
-    isHidden = true
-    let snapshot = host.snapshotView(afterScreenUpdates: true)
-    isHidden = false
-    guard let snapshot else { return }
-    snapshot.frame = rootShieldContainer.bounds
-    snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    rootShieldContainer.addSubview(snapshot)
-    rootSnapshotShield = snapshot
-  }
-
-  private func removeRootSnapshotShield() {
-    rootSnapshotShield?.removeFromSuperview()
-    rootSnapshotShield = nil
-  }
+  // MARK: - Native "+" Emoji Keyboard
 
   private func startTypingEmoji() {
     guard !closing, !typingEmoji else { return }
     typingEmoji = true
-    installRootSnapshotShield()
-    spring(0.15, damping: 1) { self.panel.alpha = 0 }
+    // Hand follows/stays over to one UIKit spring so CADisplayLink stretch never fights keyboardMoves.
+    resetStretchState()
+    spring(0.18, damping: 1) {
+      self.follows.transform = .identity
+      self.stays.transform = .identity
+      self.panel.alpha = 0
+    }
     panel.isUserInteractionEnabled = false
     guard let onWantsEmojiKeyboard else { return typeEmoji() }
     onWantsEmojiKeyboard()
@@ -1139,7 +1169,7 @@ final class HoldMenuOverlay: UIView {
     UIView.animate(
       withDuration: duration,
       delay: 0,
-      options: UIView.AnimationOptions(rawValue: curve << 16)
+      options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]
     ) {
       self.bar.transform = CGAffineTransform(translationX: 0, y: lift)
       self.picture.transform = CGAffineTransform(translationX: 0, y: lift)
@@ -1215,7 +1245,7 @@ private final class CutMask: UIView {
   private let fade: CGFloat
 
   init(width: CGFloat, shown: CGFloat, fade: CGFloat) {
-    self.fade = min(fade, shown)
+    self.fade = max(0, fade)
     super.init(frame: CGRect(x: 0, y: 0, width: width, height: shown))
     solid.backgroundColor = .black
     gradient.gradient?.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
@@ -1226,14 +1256,15 @@ private final class CutMask: UIView {
 
   required init?(coder: NSCoder) { nil }
 
-  func uncover(_ height: CGFloat) {
-    frame.size.height = height + fade
-    place(height + fade)
+  func cover(_ shown: CGFloat) {
+    frame.size.height = shown
+    place(shown)
   }
 
   private func place(_ shown: CGFloat) {
-    solid.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, shown - fade))
-    gradient.frame = CGRect(x: 0, y: max(0, shown - fade), width: bounds.width, height: fade)
+    let activeFade = min(fade, max(0, shown))
+    solid.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, shown - activeFade))
+    gradient.frame = CGRect(x: 0, y: max(0, shown - activeFade), width: bounds.width, height: activeFade)
   }
 }
 

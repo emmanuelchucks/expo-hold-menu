@@ -143,12 +143,13 @@ class HoldMenuOverlay(
   private val fallbackLifecycleOwner: androidx.lifecycle.LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
   private val from: Rect,
+  private val sourceClip: Rect,
   private val picture: List<Bitmap>,
   private val shownScale: Float,
-  private val boundedCapture: Boolean,
   private val offer: HoldMenuOffer,
   finger: Pair<Float, Float>?,
   private val restingFrame: () -> Rect?,
+  private val restingClip: () -> Rect?,
   private val fading: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
@@ -162,6 +163,7 @@ class HoldMenuOverlay(
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
   private var highlighted by mutableStateOf<String?>(null)
   private var back by mutableStateOf<Rect?>(null)
+  private var backClip by mutableStateOf<Rect?>(null)
   private var picked: HoldMenuPick? = null
   private var slide = finger?.let { (x, y) ->
     HoldMenuSlide(HoldMenuPoint(x / density.toDouble(), y / density.toDouble()))
@@ -179,7 +181,6 @@ class HoldMenuOverlay(
     )
     scale == 0f
   }
-  private val usesCrossFadeFlight: Boolean get() = reduceMotion || boundedCapture
 
   private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
   private val windowSize = HoldMenuSize(
@@ -233,8 +234,9 @@ class HoldMenuOverlay(
   fun close(pick: HoldMenuPick?, fade: Boolean = false) {
     if (closing) return
     picked = pick
-    val rest = if (fade || usesCrossFadeFlight) null else restingFrame()
+    val rest = if (fade || reduceMotion) null else restingFrame()
     back = rest
+    backClip = if (rest != null) restingClip() else null
     if (rest == null) fading()
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
@@ -496,7 +498,7 @@ class HoldMenuOverlay(
         fun copyNow(): Pair<Offset, Float> {
           val p = progress.value
           val end = back
-          if (usesCrossFadeFlight || (closing && end == null)) return targetCenter to rest
+          if (reduceMotion || (closing && end == null)) return targetCenter to rest
           val start = if (closing && end != null) end else from
           val startCenter = Offset(
             start.exactCenterX() - origin[0].toFloat(),
@@ -516,7 +518,7 @@ class HoldMenuOverlay(
           scaleX = scale
           scaleY = scale
           transformOrigin = TransformOrigin(0.5f, 0.5f)
-          alpha = if (usesCrossFadeFlight || (closing && back == null)) progress.value.coerceIn(0f, 1f) else 1f
+          alpha = if (reduceMotion || (closing && back == null)) progress.value.coerceIn(0f, 1f) else 1f
           compositingStrategy = CompositingStrategy.ModulateAlpha
         }
 
@@ -529,24 +531,43 @@ class HoldMenuOverlay(
           val x = px(rect.x)
           val y = px(rect.y)
           val side = if (offer.alignRight) 1f else -1f
-          val vertical = if (rect.y < target.y) -1f else 1f
-          fun corner(center: Offset, scale: Float) =
-            Offset(center.x + side * w * scale / 2f, center.y + vertical * h * scale / 2f)
-          val resting = corner(targetCenter, rest)
+          val aboveCopy = rect.y < target.y
+          val restingX = targetCenter.x + side * w * rest / 2f
+          val restingY = if (aboveCopy) {
+            (target.y * density).toFloat()
+          } else {
+            ((target.y + target.height) * density).toFloat()
+          }
+          val activeClip = if (closing && back != null) (backClip ?: sourceClip) else sourceClip
+          val clipTop0 = (activeClip.top - origin[1]).toFloat()
+          val clipBottom0 = (activeClip.bottom - origin[1]).toFloat()
           placeable.placeWithLayer(x, y) {
-            val p = progress.value
+            val p = progress.value.coerceIn(0f, 1f)
             val (center, scale) = copyNow()
-            val now = corner(center, scale)
-            translationX = if (reduceMotion) 0f else (now.x - resting.x)
-            translationY = if (reduceMotion) 0f else (now.y - resting.y)
+            val end = back
+            val start = if (closing && end != null) end else from
+            val rawStartY = (if (aboveCopy) start.top else start.bottom) - origin[1].toFloat()
+            val clampedStartY = if (clipBottom0 > clipTop0) {
+              rawStartY.coerceIn(clipTop0, clipBottom0)
+            } else {
+              rawStartY
+            }
+            val nowX = center.x + side * w * scale / 2f
+            val nowY = if (reduceMotion || (closing && end == null)) {
+              restingY
+            } else {
+              clampedStartY + (restingY - clampedStartY) * p
+            }
+            translationX = if (reduceMotion) 0f else (nowX - restingX)
+            translationY = if (reduceMotion) 0f else (nowY - restingY)
             val grown = if (reduceMotion) 1f else (SURFACE_FROM + (1f - SURFACE_FROM) * p)
             scaleX = grown
             scaleY = grown
             transformOrigin = TransformOrigin(
-              (resting.x - x) / placeable.width.coerceAtLeast(1),
-              (resting.y - y) / placeable.height.coerceAtLeast(1),
+              (restingX - x) / placeable.width.coerceAtLeast(1),
+              (restingY - y) / placeable.height.coerceAtLeast(1),
             )
-            alpha = if (hide) 0f else p.coerceIn(0f, 1f)
+            alpha = if (hide) 0f else p
           }
         }
 
@@ -571,33 +592,63 @@ class HoldMenuOverlay(
             }
           }
           val shown = placement
-          if (shown == null || shown.arrangement != HoldMenuArrangement.CUT) {
-            drawStrips()
-            return@drawBehind
-          }
-          val rest = shown.scale.toFloat()
-          val fade = CUT_FADE * density / rest
-          val cut = (shown.copy.height * density).toFloat() / rest
-          val end = if (closing && back != null && !usesCrossFadeFlight) {
-            cut + (size.height + fade - cut) * (1f - progress.value)
-          } else {
-            cut
-          }
-          val solidBottom = max(0f, end - fade)
-          clipRect(bottom = solidBottom) { drawStrips() }
-          val band = androidx.compose.ui.geometry.Rect(0f, solidBottom, size.width, end)
-          if (band.height > 0.5f) {
-            drawIntoCanvas { canvas ->
-              canvas.saveLayer(band, Paint())
-              clipRect(top = band.top, bottom = band.bottom) { drawStrips() }
-              drawRect(
-                Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = band.top, endY = band.bottom),
-                topLeft = band.topLeft,
-                size = band.size,
-                blendMode = BlendMode.DstIn,
-              )
-              canvas.restore()
+          val p = progress.value.coerceIn(0f, 1f)
+          val activeClip = if (closing && back != null) (backClip ?: sourceClip) else sourceClip
+          val startFrame = if (closing && back != null) (back ?: from) else from
+
+          fun DrawScope.drawWithOptionalCut() {
+            if (shown == null || shown.arrangement != HoldMenuArrangement.CUT) {
+              drawStrips()
+              return
             }
+            val rest = shown.scale.toFloat()
+            val fade = CUT_FADE * density / rest
+            val cut = (shown.copy.height * density).toFloat() / rest
+            val visibleBottom = max(fade, (activeClip.bottom - startFrame.top).toFloat())
+            val startEnd = min(size.height + fade, visibleBottom + fade)
+            val end = if (!reduceMotion && !(closing && back == null)) {
+              cut + (startEnd - cut) * (1f - p)
+            } else {
+              cut
+            }
+            val solidBottom = max(0f, end - fade)
+            clipRect(bottom = solidBottom) { drawStrips() }
+            val band = androidx.compose.ui.geometry.Rect(0f, solidBottom, size.width, end)
+            if (band.height > 0.5f) {
+              drawIntoCanvas { canvas ->
+                canvas.saveLayer(band, Paint())
+                clipRect(top = band.top, bottom = band.bottom) { drawStrips() }
+                drawRect(
+                  Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = band.top, endY = band.bottom),
+                  topLeft = band.topLeft,
+                  size = band.size,
+                  blendMode = BlendMode.DstIn,
+                )
+                canvas.restore()
+              }
+            }
+          }
+
+          val overflowsClip = startFrame.top < activeClip.top || startFrame.bottom > activeClip.bottom
+          if (shown != null && overflowsClip && !reduceMotion && !(closing && back == null) && p < 0.999f) {
+            val rest = shown.scale.toFloat()
+            val h = size.height
+            val targetCenterY = (shown.copy.y * density + h * rest / 2.0).toFloat()
+            val startCenterY = startFrame.top - origin[1].toFloat() + h / 2f
+            val startScale = if (closing) 1f else shownScale
+            val centerY = startCenterY + (targetCenterY - startCenterY) * p
+            val scale = (startScale + (rest - startScale) * p).coerceAtLeast(0.01f)
+            val clipTop0 = (activeClip.top - origin[1]).toFloat()
+            val clipBottom0 = (activeClip.bottom - origin[1]).toFloat()
+            val hostHeight = hostContainer.height.toFloat().coerceAtLeast(1f)
+            val clipProgress = if (closing) ((p - 0.35f) / 0.65f).coerceIn(0f, 1f) else p
+            val clipTopNow = clipTop0 * (1f - clipProgress)
+            val clipBottomNow = clipBottom0 + (hostHeight - clipBottom0) * clipProgress
+            val localTop = h / 2f + (clipTopNow - centerY) / scale
+            val localBottom = h / 2f + (clipBottomNow - centerY) / scale
+            clipRect(top = localTop, bottom = localBottom) { drawWithOptionalCut() }
+          } else {
+            drawWithOptionalCut()
           }
         },
     )

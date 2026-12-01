@@ -162,6 +162,33 @@ final class HoldMenuView: ExpoView {
     }
   }
 
+  private func computeSourceClipRect(in hostView: UIView) -> CGRect {
+    var clip = hostView.bounds
+    var cursor = superview
+    while let view = cursor, view !== hostView {
+      if view.clipsToBounds {
+        let rect = view.convert(view.bounds, to: hostView)
+        clip = clip.intersection(rect)
+      }
+      cursor = view.superview
+    }
+    return clip.isNull || clip.isEmpty ? hostView.bounds : clip
+  }
+
+  private func squeezeTransform(scale: CGFloat) -> CGAffineTransform {
+    guard bounds.height > 0, let window else {
+      return CGAffineTransform(scaleX: scale, y: scale)
+    }
+    let hostView = resolveHostView(in: window)
+    let clipInSelf = convert(computeSourceClipRect(in: hostView), from: hostView)
+    let visible = bounds.intersection(clipInSelf)
+    let pivotY = visible.isNull || visible.isEmpty ? bounds.midY : visible.midY
+    let dy = pivotY - bounds.midY
+    return CGAffineTransform(translationX: 0, y: dy)
+      .scaledBy(x: scale, y: scale)
+      .translatedBy(x: 0, y: -dy)
+  }
+
   private func animatePress(_ down: Bool) {
     guard case .resting = stage, !disabled else { return }
     UIView.animate(
@@ -171,8 +198,7 @@ final class HoldMenuView: ExpoView {
       initialSpringVelocity: 0,
       options: [.allowUserInteraction, .beginFromCurrentState]
     ) {
-      self.content.transform =
-        down ? CGAffineTransform(scaleX: Self.pressedScale, y: Self.pressedScale) : .identity
+      self.content.transform = down ? self.squeezeTransform(scale: Self.pressedScale) : .identity
     }
   }
 
@@ -405,16 +431,22 @@ final class HoldMenuView: ExpoView {
       return
     }
 
-    let shownScale = content.layer.presentation()?.affineTransform().a ?? 1
+    let shownTransform = content.layer.presentation()?.affineTransform() ?? .identity
     content.layer.removeAllAnimations()
-    content.transform = CGAffineTransform(scaleX: shownScale, y: shownScale)
+    content.transform = shownTransform
 
     let frame = convert(bounds, to: hostView)
+    let sourceClip = computeSourceClipRect(in: hostView)
     let fingerInHost = finger.map { window.convert($0, to: hostView) }
-    let boundedCapture = hostView.bounds.height > 0 && frame.height > hostView.bounds.height * 2.0
-    let maxCaptureHeight: CGFloat? = boundedCapture
-      ? ceil(hostView.bounds.height / CGFloat(HoldMenuLayoutOptions.default.minScale))
-      : nil
+    let stripLimit = floor(4096 / max(1, window.screen.scale))
+    // Cap capture only at truly extreme heights (> 4 strips, ~8,192 pt at 2x) while always covering
+    // at least everything currently visible on screen plus the top slice needed by `cut`.
+    let neededHeight = max(
+      ceil(hostView.bounds.height / CGFloat(HoldMenuLayoutOptions.default.minScale)),
+      max(0, -frame.minY) + hostView.bounds.height
+    )
+    let hardCap = stripLimit * 4
+    let maxCaptureHeight: CGFloat? = frame.height > hardCap ? min(hardCap, max(neededHeight, stripLimit)) : nil
 
     guard let picture = Self.capturePicture(
       of: inner,
@@ -431,14 +463,18 @@ final class HoldMenuView: ExpoView {
       window: window,
       picture: picture,
       from: frame,
-      shownScale: shownScale,
-      boundedCapture: boundedCapture,
+      sourceClip: sourceClip,
+      shownTransform: shownTransform,
       offer: offer,
       finger: fingerInHost
     )
     overlay.restingFrame = { [weak self, weak hostView] in
       guard let self, let hostView else { return nil }
       return self.convert(self.bounds, to: hostView)
+    }
+    overlay.restingClip = { [weak self, weak hostView] in
+      guard let self, let hostView else { return nil }
+      return self.computeSourceClipRect(in: hostView)
     }
     overlay.onFading = { [weak self] in self?.content.isHidden = false }
     overlay.onLanded = { [weak self] in self?.content.isHidden = false }

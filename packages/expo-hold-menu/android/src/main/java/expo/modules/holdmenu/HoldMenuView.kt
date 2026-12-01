@@ -222,8 +222,44 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     animatePress(false)
   }
 
+  private fun computeSourceClipRect(hostContainer: ViewGroup): Rect {
+    val loc = IntArray(2)
+    hostContainer.getLocationInWindow(loc)
+    val clip = Rect(loc[0], loc[1], loc[0] + hostContainer.width, loc[1] + hostContainer.height)
+    var cursor = parent
+    while (cursor is ViewGroup && cursor !== hostContainer) {
+      if (cursor.clipChildren) {
+        cursor.getLocationInWindow(loc)
+        val rect = Rect(loc[0], loc[1], loc[0] + cursor.width, loc[1] + cursor.height)
+        if (!clip.intersect(rect)) {
+          hostContainer.getLocationInWindow(loc)
+          return Rect(loc[0], loc[1], loc[0] + hostContainer.width, loc[1] + hostContainer.height)
+        }
+      }
+      cursor = cursor.parent
+    }
+    return clip
+  }
+
   private fun animatePress(down: Boolean) {
     if (stage !is Stage.Pressing && stage !is Stage.Resting) return
+    if (down && height > 0) {
+      pivotX = width / 2f
+      val host = resolveHost()
+      if (host != null) {
+        val frame = computeWindowFrame()
+        val clip = computeSourceClipRect(host.container)
+        val visibleTop = maxOf(frame.top, clip.top)
+        val visibleBottom = minOf(frame.bottom, clip.bottom)
+        pivotY = if (visibleBottom > visibleTop) {
+          ((visibleTop + visibleBottom) / 2f - frame.top).coerceIn(0f, height.toFloat())
+        } else {
+          height / 2f
+        }
+      } else {
+        pivotY = height / 2f
+      }
+    }
     val scale = if (down) PRESSED_SCALE else 1f
     animate().scaleX(scale).scaleY(scale).setDuration(200).start()
   }
@@ -455,10 +491,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     scaleY = 1f
 
     val frame = computeWindowFrame()
+    val sourceClip = computeSourceClipRect(host.container)
     val windowHeightPx = host.container.height.coerceAtLeast(1)
-    val boundedCapture = frame.height() > windowHeightPx * 2
-    val maxCaptureHeightPx = if (boundedCapture) {
-      ceil(windowHeightPx / HoldMenuLayoutOptions.DEFAULT.minScale).toInt()
+    // Cap capture only at truly extreme heights (> 4 strips, 16,384 px) while always covering at
+    // least everything currently visible on screen plus the top slice needed by `cut`.
+    val neededHeightPx = maxOf(
+      ceil(windowHeightPx / HoldMenuLayoutOptions.DEFAULT.minScale).toInt(),
+      maxOf(0, -frame.top) + windowHeightPx,
+    )
+    val hardCapPx = STRIP_PX * 4
+    val maxCaptureHeightPx: Int? = if (frame.height() > hardCapPx) {
+      min(hardCapPx, maxOf(neededHeightPx, STRIP_PX))
     } else {
       null
     }
@@ -476,12 +519,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         fallbackLifecycleOwner = host.activity as? LifecycleOwner,
         fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
         from = frame,
+        sourceClip = sourceClip,
         picture = bitmaps,
         shownScale = shownScale,
-        boundedCapture = boundedCapture,
         offer = offer,
         finger = waiting.finger,
         restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
+        restingClip = { if (isAttachedToWindow) computeSourceClipRect(host.container) else null },
         fading = { restoreSource() },
         closed = { picked -> overlayClosed(picked) },
       )
