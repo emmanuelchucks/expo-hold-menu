@@ -10,8 +10,7 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.emmanuelchucks.holdmenuexample",
-      "edgeToEdgeEnabled": true
+      "package": "com.emmanuelchucks.holdmenuexample"
     },
     "web": {
       "bundler": "metro"
