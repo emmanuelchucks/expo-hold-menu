@@ -33,15 +33,15 @@ public class HoldMenuModule: Module {
       }
 
       AsyncFunction("open") { (view: HoldMenuView) -> Bool in
-        view.openProgrammatically()
+        MainActor.assumeIsolated { view.openProgrammatically() }
       }.runOnQueue(.main)
 
       AsyncFunction("close") { (view: HoldMenuView) -> Bool in
-        view.closeProgrammatically()
+        MainActor.assumeIsolated { view.closeProgrammatically() }
       }.runOnQueue(.main)
 
       AsyncFunction("cancelHold") { (view: HoldMenuView) in
-        view.cancelHold()
+        MainActor.assumeIsolated { view.cancelHold() }
       }.runOnQueue(.main)
     }
   }

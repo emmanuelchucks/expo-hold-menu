@@ -3,7 +3,6 @@ import UIKit
 
 /// M0 native view skeleton for expo-hold-menu on iOS.
 /// M2 fills in gesture recognition, coordinator locking, strip snapshots, and HoldMenuOverlay.
-@MainActor
 final class HoldMenuView: ExpoView {
   let onHoldStart = EventDispatcher()
   let onOpen = EventDispatcher()
