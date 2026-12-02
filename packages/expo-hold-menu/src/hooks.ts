@@ -6,7 +6,6 @@ import type { RowHoldState } from "./context";
 const FALLBACK_ROW_STATE: RowHoldState = {
   isHolding: false,
   isOpen: false,
-  ownsPressFeedback: false,
   open: async () => false,
 };
 

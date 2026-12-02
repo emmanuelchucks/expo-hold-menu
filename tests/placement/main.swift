@@ -111,7 +111,7 @@ func runStretch(_ parts: [Substring]) -> String {
       actions: CGRect(x: nums[6], y: nums[7], width: nums[8], height: nums[9]),
       bar: CGRect(x: nums[10], y: nums[11], width: nums[12], height: nums[13])
     )
-    let sc = s.scale(at: CGPoint(x: nums[14], y: nums[15]), enteredActions: nums[16] != 0)
+    let sc = s.scale(at: CGPoint(x: nums[14], y: nums[15]), enteredSurface: nums[16] != 0)
     return fmt(Double(sc))
   case "kept":
     let s = HoldMenuStretch(

@@ -113,6 +113,15 @@ export const CUSTOM_THEMES: Record<string, { label: string; theme: HoldMenuTheme
     label: "System",
     theme: {
       colorScheme: "system",
+      androidDynamicColor: false,
+      backdrop: { kind: "platform" },
+    },
+  },
+  dynamic: {
+    label: "Material You",
+    theme: {
+      colorScheme: "system",
+      androidDynamicColor: true,
       backdrop: { kind: "platform" },
     },
   },

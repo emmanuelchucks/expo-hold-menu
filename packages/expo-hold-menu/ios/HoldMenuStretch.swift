@@ -95,10 +95,10 @@ public struct HoldMenuStretch: Equatable, Sendable {
   }
 
   /// Action panel scale factor based on finger distance from the scrub corridor.
-  public func scale(at finger: CGPoint, enteredActions: Bool) -> CGFloat {
+  public func scale(at finger: CGPoint, enteredSurface: Bool) -> CGFloat {
     guard actions != nil else { return 1 }
     if let bar, bar.contains(finger) { return 1 }
-    let distance = region(enteredActions: enteredActions)
+    let distance = region(enteredSurface: enteredSurface)
       .map { Self.distance(from: finger, to: $0) }
       .min() ?? 0
     return 1 - Self.shrink * min(distance / Self.shrinkSpan, 1)
@@ -116,9 +116,9 @@ public struct HoldMenuStretch: Equatable, Sendable {
     }
   }
 
-  /// Scrub corridor polygons: funnel from drag origin toward the action panel before entry,
-  /// then the action panel plus a copy-width corridor after entry.
-  public func region(enteredActions: Bool) -> [[CGPoint]] {
+  /// Scrub corridor polygons: funnel from drag origin toward the action panel before entering any
+  /// menu surface, then the action panel plus a copy-width corridor once a surface has been entered.
+  public func region(enteredSurface: Bool) -> [[CGPoint]] {
     guard let actions else { return [Self.corners(copy)] }
     guard side == .below else { return [Self.corners(copy), Self.corners(actions)] }
     let near = actions.minY
@@ -129,7 +129,7 @@ public struct HoldMenuStretch: Equatable, Sendable {
       CGPoint(x: actions.maxX, y: far),
       CGPoint(x: actions.minX, y: far),
     ]
-    if enteredActions {
+    if enteredSurface {
       let top = copy.minY
       let band = [
         CGPoint(x: copy.minX, y: top),

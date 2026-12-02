@@ -71,17 +71,25 @@ export function App() {
       <SafeAreaView style={[styles.safe, { backgroundColor: headerBg }]}>
         <StatusBar style={dark ? "light" : "dark"} />
         <View style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}>
-          <Text style={[styles.title, { color: text }]}>
-            {tab === "chat" ? "Kofi" : "expo-hold-menu"}
-          </Text>
           {tab === "chat" ? (
-            <Text numberOfLines={1} style={[styles.status, { color: subtext }]}>
-              Online
-            </Text>
+            <View style={styles.chatTitleRow}>
+              <View style={styles.avatar}>
+                <Text style={styles.avatarText}>K</Text>
+              </View>
+              <View>
+                <Text style={[styles.title, { color: text }]}>Kofi</Text>
+                <Text numberOfLines={1} style={[styles.status, { color: subtext }]}>
+                  Online
+                </Text>
+              </View>
+            </View>
           ) : (
-            <Text numberOfLines={1} style={[styles.status, { color: subtext }]} testID="status-log">
-              {lastEvent}
-            </Text>
+            <>
+              <Text style={[styles.title, { color: text }]}>expo-hold-menu</Text>
+              <Text numberOfLines={1} style={[styles.status, { color: subtext }]} testID="status-log">
+                {lastEvent}
+              </Text>
+            </>
           )}
           <View style={styles.tabBar}>
             {TABS.map((t) => {
@@ -136,6 +144,16 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 18, fontWeight: "700" },
   status: { fontSize: 12 },
+  chatTitleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  avatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "#2563EB",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
   tabBar: { flexDirection: "row", gap: 6, marginTop: 4 },
   tab: {
     flex: 1,

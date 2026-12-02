@@ -376,12 +376,7 @@ function HoldMenuCore({
         }
       };
       // If KeyboardProvider was paused for the iOS "+" emoji keyboard, re-enable it BEFORE
-      // running a picked action (e.g. Reply/Edit focusing the composer). Emoji picks commit while
-      // the close animation is still in flight, so handleClose resumes the keyboard once hidden.
-      if (nativeEvent.kind === "emoji") {
-        run();
-        return;
-      }
+      // running the picked callback (e.g. Reply/Edit focusing the composer).
       const resumed = resumeEmojiKeyboardIfPaused();
       if (resumed && typeof (resumed as Promise<void>).then === "function") {
         void (resumed as Promise<void>).then(run);
@@ -456,10 +451,9 @@ function HoldMenuCore({
     () => ({
       isHolding: stage === "waiting",
       isOpen: stage === "open",
-      ownsPressFeedback: NativeHoldMenuView !== null && !effectiveDisabled,
       open: openMenu,
     }),
-    [stage, effectiveDisabled, openMenu],
+    [stage, openMenu],
   );
 
   if (NativeHoldMenuView === null) {

@@ -155,7 +155,6 @@ class HoldMenuOverlay(
   private val restingFrame: () -> Rect?,
   private val restingClip: () -> Rect?,
   private val ready: () -> Unit,
-  private val commitEmoji: (String) -> Unit,
   private val fading: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
@@ -290,8 +289,6 @@ class HoldMenuOverlay(
     back = visibleBack
     backClip = if (visibleBack != null) clip else null
     if (visibleBack == null) fading()
-    // Commit emoji picks at close-start so the new chip is already rendered on the bubble on landing.
-    if (pick is HoldMenuPick.Emoji) commitEmoji(pick.emoji)
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
   }
@@ -391,7 +388,7 @@ class HoldMenuOverlay(
   @OptIn(ExperimentalComposeUiApi::class)
   @Composable
   private fun OverlayContent() {
-    val openMotion = remember { spring<Float>(dampingRatio = 0.80f, stiffness = 260f) }
+    val openMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 320f) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 520f) }
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -450,7 +447,8 @@ class HoldMenuOverlay(
               contentScale = ContentScale.FillBounds,
               modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) },
+                // Reach full opaque blur early along the same clock so sharp chat text never shows through panels.
+                .graphicsLayer { alpha = (progress.value * 2.2f).coerceIn(0f, 1f) },
             )
           }
           Box(
@@ -569,7 +567,7 @@ class HoldMenuOverlay(
 
       layout(constraints.maxWidth, constraints.maxHeight) {
         fun copyNow(): Pair<Offset, Float> {
-          val p = progress.value
+          val p = progress.value.coerceIn(0f, 1f)
           val end = back
           if (reduceMotion || (closing && end == null)) return targetCenter to rest
           val start = if (closing && end != null) end else from

@@ -489,10 +489,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
     val shownScale = scaleX
     animate().cancel()
-    scaleX = 1f
-    scaleY = 1f
 
-    val frame = computeWindowFrame()
+    val frame = computeUnscaledWindowFrame()
     val sourceClip = computeSourceClipRect(host.container)
     val windowHeightPx = host.container.height.coerceAtLeast(1)
     // Cap capture only at truly extreme heights (> 4 strips, 16,384 px) while always covering at
@@ -544,17 +542,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
             onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
           }
         },
-        commitEmoji = { emoji ->
-          if ((stage as? Stage.Open)?.holdToken == expectedToken) {
-            val key = activeItemKey.ifEmpty { itemKey }
-            onPick(mapOf("itemKey" to key, "kind" to "emoji", "emoji" to emoji))
-          }
-        },
         fading = { restoreSource() },
         closed = { picked -> overlayClosed(picked) },
       )
-      scaleX = shownScale
-      scaleY = shownScale
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
       overlay.attach()
 
@@ -575,7 +565,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     activeItemKey = ""
     when (picked) {
       is HoldMenuPick.Emoji -> {
-        // `onPick` for emoji already fired at close-start via `commitEmoji`.
+        onPick(mapOf("itemKey" to closingKey, "kind" to "emoji", "emoji" to picked.emoji))
         onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
       }
       is HoldMenuPick.Action -> {
@@ -621,10 +611,23 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * Maps all four corners through ancestor matrices so inverted lists (scaleY = -1) and
    * transformed containers report accurate positive-width/height window bounds.
    */
-  private fun computeWindowFrame(): Rect {
+  private fun computeWindowFrame(): Rect = mapBoundsToWindow(includeSelfMatrix = true)
+
+  /**
+   * Maps the unscaled local bounds directly through ancestor matrices without mutating `scaleX`/`scaleY`,
+   * avoiding a 0.96 -> 1.0 -> 0.96 visual pop on async capture paths.
+   */
+  private fun computeUnscaledWindowFrame(): Rect = mapBoundsToWindow(includeSelfMatrix = false)
+
+  private fun mapBoundsToWindow(includeSelfMatrix: Boolean): Rect {
     val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
-    var current: View? = this
     val matrix = Matrix()
+    if (includeSelfMatrix) {
+      matrix.set(this.matrix)
+    }
+    matrix.postTranslate(left.toFloat() - scrollX.toFloat(), top.toFloat() - scrollY.toFloat())
+    matrix.mapRect(rect)
+    var current: View? = parent as? View
     while (current != null && current !== rootView) {
       matrix.set(current.matrix)
       matrix.postTranslate(current.left.toFloat() - current.scrollX.toFloat(), current.top.toFloat() - current.scrollY.toFloat())
@@ -774,7 +777,14 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val canvas = node.beginRecording(dstW, dstH)
     canvas.scale(scale, scale)
     rootView?.background?.draw(canvas)
-    target.draw(canvas)
+    // Exclude the lifted source item from the blurred backdrop without mutating any displayed frame.
+    val prevVisibility = visibility
+    visibility = View.INVISIBLE
+    try {
+      target.draw(canvas)
+    } finally {
+      visibility = prevVisibility
+    }
     node.endRecording()
 
     val reader = ImageReader.newInstance(

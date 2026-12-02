@@ -20,7 +20,6 @@ private enum HoldMenuItem: Equatable {
 /// interactive stretch, and dismiss on a single main-thread UIKit clock.
 final class HoldMenuOverlay: UIView {
   var onLanded: (() -> Void)?
-  var onCommitEmoji: ((String) -> Void)?
   var onClosed: ((HoldMenuPick?) -> Void)?
   var onFading: (() -> Void)?
   var restingFrame: (() -> CGRect?)?
@@ -820,10 +819,6 @@ final class HoldMenuOverlay: UIView {
     let canFlyBack = back != nil && backWindow != nil && !still
     let copyEnd = canFlyBack ? (back ?? target) : target
     if !canFlyBack { onFading?() }
-    // Commit emoji picks during the return flight so the chip is already rendered on landing.
-    if case .emoji(let emoji) = picked {
-      onCommitEmoji?(emoji)
-    }
 
     spring(theme.closeDuration, damping: 1) {
       self.follows.transform = .identity
@@ -982,7 +977,7 @@ final class HoldMenuOverlay: UIView {
           shape.pull(CGVector(dx: point.x - origin.x, dy: point.y - origin.y)),
           clipTop: clip.frame.minY
         )
-    aimStretch(move: move, scale: shape.scale(at: point, enteredActions: enteredSurface))
+    aimStretch(move: move, scale: shape.scale(at: point, enteredSurface: enteredSurface))
   }
 
   private func aimStretch(move: CGVector, scale: CGFloat) {

@@ -122,7 +122,6 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
               {
                 id: "copy",
                 title: "Copy",
-                subtitle: `${msg.text.length} chars`,
                 icon: { ios: "doc.on.doc", android: "copy", web: "⧉" },
                 onPress: () => onLog(`Copied ${msg.id}`),
               },
@@ -133,14 +132,16 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
                 icon: { ios: msg.pinned ? "pin.slash" : "pin", android: msg.pinned ? "unpin" : "pin", web: "📌" },
                 onPress: () => togglePin(msg.id),
               },
-              {
-                id: "edit",
-                title: "Edit",
-                disabled: !msg.canEdit,
-                subtitle: msg.canEdit ? undefined : "Only your messages",
-                icon: { ios: "pencil", android: "edit", web: "✎" },
-                onPress: () => onLog(`Edit ${msg.id}`),
-              },
+              ...(msg.canEdit
+                ? [
+                    {
+                      id: "edit",
+                      title: "Edit",
+                      icon: { ios: "pencil", android: "edit" as const, web: "✎" },
+                      onPress: () => onLog(`Edit ${msg.id}`),
+                    },
+                  ]
+                : []),
             ],
           },
           {
@@ -180,6 +181,7 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
         contentContainerStyle={styles.listContent}
         data={messages}
         keyExtractor={(item) => item.id}
+        showsVerticalScrollIndicator={false}
         renderItem={({ item }) => {
           const reactionKeys = Object.keys(item.reactions);
           return (

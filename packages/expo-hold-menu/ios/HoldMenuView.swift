@@ -479,11 +479,6 @@ final class HoldMenuView: ExpoView {
     }
     overlay.onFading = { [weak self] in self?.content.isHidden = false }
     overlay.onLanded = { [weak self] in self?.content.isHidden = false }
-    overlay.onCommitEmoji = { [weak self] emoji in
-      guard let self else { return }
-      let key = self.activeItemKey.isEmpty ? self.itemKey : self.activeItemKey
-      self.onPick(["itemKey": key, "kind": "emoji", "emoji": emoji])
-    }
     overlay.onClosed = { [weak self] picked in self?.overlayClosed(picked) }
     if canPauseKeyboard {
       overlay.onWantsEmojiKeyboard = { [weak self] in
@@ -514,8 +509,8 @@ final class HoldMenuView: ExpoView {
     let closingKey = activeItemKey.isEmpty ? itemKey : activeItemKey
     activeItemKey = ""
     switch picked {
-    case .emoji:
-      // `onPick` for emoji already fired at close-start via `onCommitEmoji`.
+    case .emoji(let emoji):
+      onPick(["itemKey": closingKey, "kind": "emoji", "emoji": emoji])
       onClose(["itemKey": closingKey, "reason": "picked"])
     case .action(let id):
       onPick(["itemKey": closingKey, "kind": "action", "id": id])

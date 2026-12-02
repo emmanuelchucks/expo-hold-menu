@@ -465,9 +465,7 @@ describe("expo-hold-menu native React layer", () => {
     );
 
     const btn = container.querySelector('[data-rn="Pressable"]') as HTMLButtonElement;
-    // Inside an enabled native <HoldMenu>, the native squeeze owns press visual feedback so the
-    // trigger never dims and snaps back mid-hold.
-    expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":1}');
+    expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":0.5}');
     btn.click();
     expect(onPress).toHaveBeenCalledTimes(1);
 

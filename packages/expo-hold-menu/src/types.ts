@@ -92,7 +92,6 @@ export interface HoldMenuAction {
   role?: "default" | "destructive" | undefined;
   disabled?: boolean | undefined;
   checked?: boolean | undefined;
-  /** Invoked once the overlay finishes closing so destructive edits, navigation, or keyboard focus never fight the close flight. */
   onPress: () => void;
 }
 
@@ -113,7 +112,6 @@ export interface HoldMenuReactionsConfig {
   emojis: readonly string[];
   selected?: readonly string[] | undefined;
   moreButton?: "native" | "callback" | "none" | undefined;
-  /** Invoked as the overlay starts closing so reaction chips update on the bubble before the lifted copy finishes landing. */
   onSelect: (selection: HoldMenuReactionSelection) => void;
   onMorePress?: (() => void) | undefined;
 }
