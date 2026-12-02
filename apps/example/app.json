@@ -2,7 +2,7 @@
   "expo": {
     "name": "HoldMenu Example",
     "slug": "expo-hold-menu-example",
-    "version": "0.0.1",
+    "version": "0.1.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "ios": {

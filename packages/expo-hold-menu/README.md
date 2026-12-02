@@ -161,7 +161,7 @@ ext {
 
 ## Coding Agent Skill
 
-This repository ships an agent skill at [`skills/expo-hold-menu/SKILL.md`](./skills/expo-hold-menu/SKILL.md) and a compact index at [`llms.txt`](./llms.txt).
+This repository ships an agent skill at [`skills/expo-hold-menu/SKILL.md`](https://github.com/emmanuelchucks/expo-hold-menu/blob/main/skills/expo-hold-menu/SKILL.md) and a compact index at [`llms.txt`](https://github.com/emmanuelchucks/expo-hold-menu/blob/main/llms.txt).
 
 ## License
 

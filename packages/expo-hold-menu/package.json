@@ -1,9 +1,32 @@
 {
   "name": "expo-hold-menu",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo — zero private OS APIs.",
   "license": "MIT",
   "author": "Emmanuel Chucks",
+  "homepage": "https://github.com/emmanuelchucks/expo-hold-menu#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/emmanuelchucks/expo-hold-menu.git",
+    "directory": "packages/expo-hold-menu"
+  },
+  "bugs": {
+    "url": "https://github.com/emmanuelchucks/expo-hold-menu/issues"
+  },
+  "keywords": [
+    "expo",
+    "react-native",
+    "hold-menu",
+    "context-menu",
+    "long-press",
+    "reactions",
+    "chat",
+    "liquid-glass",
+    "material-3",
+    "jetpack-compose",
+    "uikit",
+    "react-aria"
+  ],
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
