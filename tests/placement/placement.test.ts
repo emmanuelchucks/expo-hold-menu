@@ -463,6 +463,7 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
       `T pull ${base} 0 -150`, // away from actions -> pulled up
       `T pull ${base} 0 150`, // toward actions -> suppressed to 0
       `T scale ${base} 300 120 0`, // over reaction bar -> stays 1.0
+      `T scale ${base} 73 180 1`, // crossing upper half of copy between bar and actions -> stays 1.0
       `T scale ${base} 330 400 1`, // 60pt outside actions -> 0.8
       `T kept ${base} 3 -12 90`, // bar top 94, clipTop 90 -> clamped to -4
       "T spring 12 0 0.016667 45", // 0.75s at 60Hz -> settled at 0
@@ -475,8 +476,9 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
     expect(out[3]).toBe("0.0000 -10.0000");
     expect(out[4]).toBe("0.0000 0.0000");
     expect(out[5]).toBe("1.0000");
-    expect(out[6]).toBe("0.8000");
-    expect(out[7]).toBe("3.0000 -4.0000");
-    expect(out[8]?.endsWith(" 1")).toBe(true);
+    expect(out[6]).toBe("1.0000");
+    expect(out[7]).toBe("0.8000");
+    expect(out[8]).toBe("3.0000 -4.0000");
+    expect(out[9]?.endsWith(" 1")).toBe(true);
   });
 });

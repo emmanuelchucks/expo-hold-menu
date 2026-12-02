@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -153,6 +154,7 @@ class HoldMenuOverlay(
   finger: Pair<Float, Float>?,
   private val restingFrame: () -> Rect?,
   private val restingClip: () -> Rect?,
+  private val ready: () -> Unit,
   private val fading: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
@@ -369,12 +371,14 @@ class HoldMenuOverlay(
     LaunchedEffect(closing) {
       if (!closing) {
         if (reduceMotion) {
+          ready()
           progress.snapTo(1f)
           setBlur(1f)
         } else {
-          // Let first Compose layout/measure commit at p = 0 before starting the spring clock so
-          // cold composition never eats the opening frames.
+          // Let first Compose layout/measure commit at p = 0 before hiding the source, firing
+          // onOpen, and starting the spring clock so cold composition never eats opening frames.
           withFrameNanos {}
+          ready()
           progress.animateTo(1f, openMotion) { setBlur(value) }
           setBlur(1f)
         }
@@ -439,6 +443,11 @@ class HoldMenuOverlay(
   private fun Stack(firstFocus: FocusRequester) {
     val hasReactions = offer.hasReactions
     val hasActions = offer.hasActions
+    val actionsVisibility by animateFloatAsState(
+      targetValue = if (emojiSheet == EmojiSheetState.NONE) 1f else 0f,
+      animationSpec = tween(durationMillis = if (reduceMotion) 0 else 160),
+      label = "actionsVisibility",
+    )
     Layout(
       content = {
         Copy()
@@ -553,7 +562,7 @@ class HoldMenuOverlay(
         fun placePanel(
           placeable: androidx.compose.ui.layout.Placeable,
           rect: HoldMenuRect?,
-          hide: Boolean,
+          visibility: Float,
         ) {
           if (rect == null || placeable.width == 0 || placeable.height == 0) return
           val x = px(rect.x)
@@ -595,12 +604,12 @@ class HoldMenuOverlay(
               (restingX - x) / placeable.width.coerceAtLeast(1),
               (restingY - y) / placeable.height.coerceAtLeast(1),
             )
-            alpha = if (hide) 0f else p
+            alpha = p * visibility
           }
         }
 
-        placePanel(barPlaceable, shown.bar, hide = false)
-        placePanel(actionsPlaceable, shown.actions, hide = emojiSheet != EmojiSheetState.NONE)
+        placePanel(barPlaceable, shown.bar, visibility = 1f)
+        placePanel(actionsPlaceable, shown.actions, visibility = actionsVisibility)
       }
     }
   }
@@ -753,10 +762,10 @@ class HoldMenuOverlay(
                   val entryScale = 0.7f + 0.3f * e
                   val entryDrop = (1f - e) * 10f * density
                   alpha = e.coerceIn(0f, 1f)
-                  scaleX = scale * entryScale
-                  scaleY = scale * entryScale
+                  scaleX = entryScale
+                  scaleY = entryScale
                   translationX = nudgeX
-                  translationY = liftY + entryDrop
+                  translationY = entryDrop
                 }
                 .background(
                   when {
@@ -783,6 +792,12 @@ class HoldMenuOverlay(
                 is OverlayItem.Emoji -> Text(
                   text = item.emoji,
                   fontSize = with(localDensity) { theme.emojiSizeDp.dp.toSp() },
+                  // Lift and scale only the glyph so a selected reaction's pill stays seated in the bar.
+                  modifier = Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = liftY
+                  },
                 )
                 else -> HoldMenuActionIcon(
                   context = context,
@@ -934,6 +949,8 @@ class HoldMenuOverlay(
       sheetState = sheetState,
       sheetGesturesEnabled = emojiSheet == EmojiSheetState.UP,
       containerColor = resolvedColors.surface,
+      // HoldMenuOverlay owns the dimmed + blurred backdrop so the lifted bubble stays bright above the sheet.
+      scrimColor = Color.Transparent,
       contentWindowInsets = { WindowInsets.safeDrawing },
     ) {
       val nestedInterop = rememberNestedScrollInteropConnection()

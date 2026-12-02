@@ -526,13 +526,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         finger = waiting.finger,
         restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
         restingClip = { if (isAttachedToWindow) computeSourceClipRect(host.container) else null },
+        ready = {
+          if ((stage as? Stage.Open)?.holdToken == expectedToken) {
+            hideSource()
+            onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
+          }
+        },
         fading = { restoreSource() },
         closed = { picked -> overlayClosed(picked) },
       )
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
       overlay.attach()
-      hideSource()
-      onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
 
       HoldMenuDebugHooks.closeNextAfterMs?.let { after ->
         HoldMenuDebugHooks.closeNextAfterMs = null

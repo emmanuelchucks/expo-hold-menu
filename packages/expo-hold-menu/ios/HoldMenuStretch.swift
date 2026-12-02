@@ -130,7 +130,7 @@ public struct HoldMenuStretch: Equatable, Sendable {
       CGPoint(x: actions.minX, y: far),
     ]
     if enteredActions {
-      let top = copy.minY + 0.35 * copy.height
+      let top = copy.minY
       let band = [
         CGPoint(x: copy.minX, y: top),
         CGPoint(x: copy.maxX, y: top),

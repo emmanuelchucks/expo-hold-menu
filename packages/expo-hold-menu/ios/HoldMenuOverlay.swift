@@ -50,7 +50,7 @@ final class HoldMenuOverlay: UIView {
   private var windowMask: WindowMask?
   private let anyEmoji = EmojiField(frame: .zero)
 
-  private var cells: [(item: HoldMenuItem, view: UIControl)] = []
+  private var cells: [(item: HoldMenuItem, view: UIControl, glyph: UIView)] = []
   private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = []
   private var placement = HoldMenuPlacement.unplaced
   private var slide: HoldMenuSlide?
@@ -60,7 +60,7 @@ final class HoldMenuOverlay: UIView {
   private let stays = PassThroughView()
   private let fingerStart: CGPoint?
   private var stretchOrigin: CGPoint?
-  private var enteredActions = false
+  private var enteredSurface = false
   private var stretchX = HoldMenuSpring(value: 0)
   private var stretchY = HoldMenuSpring(value: 0)
   private var stretchScale = HoldMenuSpring(value: 1)
@@ -403,6 +403,7 @@ final class HoldMenuOverlay: UIView {
       control.isAccessibilityElement = true
       control.accessibilityTraits = .button
 
+      let glyph: UIView
       switch item {
       case .emoji(let emoji):
         let label = UILabel(frame: control.bounds)
@@ -410,6 +411,7 @@ final class HoldMenuOverlay: UIView {
         label.font = .systemFont(ofSize: theme.emojiSize)
         label.textAlignment = .center
         control.addSubview(label)
+        glyph = label
         let origIdx = reactions.emojis.firstIndex(of: emoji) ?? -1
         control.accessibilityLabel = offer.labels.reactLabel(for: emoji, at: origIdx)
         control.accessibilityIdentifier = "holdmenu.reaction.\(emoji)"
@@ -424,15 +426,16 @@ final class HoldMenuOverlay: UIView {
         plus.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
         plus.frame = control.bounds
         control.addSubview(plus)
+        glyph = plus
         control.accessibilityLabel = offer.labels.moreEmoji
         control.accessibilityIdentifier = "holdmenu.more"
       case .action:
-        break
+        continue
       }
 
       control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
       bar.addSubview(control)
-      cells.append((item, control))
+      cells.append((item, control, glyph))
     }
 
     return CGSize(
@@ -966,7 +969,7 @@ final class HoldMenuOverlay: UIView {
       actions: actionsRect,
       bar: reach
     )
-    if let actionsRect, actionsRect.contains(point) { enteredActions = true }
+    if shape.holds(point) { enteredSurface = true }
     // Relax stretch back to rest while scrubbing over surfaces so no stale offset survives into "+".
     let move: CGVector = shape.holds(point)
       ? .zero
@@ -974,7 +977,7 @@ final class HoldMenuOverlay: UIView {
           shape.pull(CGVector(dx: point.x - origin.x, dy: point.y - origin.y)),
           clipTop: clip.frame.minY
         )
-    aimStretch(move: move, scale: shape.scale(at: point, enteredActions: enteredActions))
+    aimStretch(move: move, scale: shape.scale(at: point, enteredActions: enteredSurface))
   }
 
   private func aimStretch(move: CGVector, scale: CGFloat) {
@@ -1081,21 +1084,24 @@ final class HoldMenuOverlay: UIView {
     for (index, entry) in cells.enumerated() {
       let focused = entry.item.id == id
       let lifts = focused && entry.item != .anyEmoji && !still
-      var targetTransform: CGAffineTransform = .identity
+      var slotTransform: CGAffineTransform = .identity
+      var glyphTransform: CGAffineTransform = .identity
       if lifts {
-        targetTransform = CGAffineTransform(translationX: 0, y: -Self.focusRise)
+        // Lift and scale only the glyph so a selected reaction's pill stays seated in the bar.
+        glyphTransform = CGAffineTransform(translationX: 0, y: -Self.focusRise)
           .scaledBy(x: Self.focusScale, y: Self.focusScale)
       } else if !still, let focusedIndex {
         let delta = index - focusedIndex
         if delta == -1 {
-          targetTransform = CGAffineTransform(translationX: -Self.neighborNudge, y: 0)
+          slotTransform = CGAffineTransform(translationX: -Self.neighborNudge, y: 0)
         } else if delta == 1 {
-          targetTransform = CGAffineTransform(translationX: Self.neighborNudge, y: 0)
+          slotTransform = CGAffineTransform(translationX: Self.neighborNudge, y: 0)
         }
       }
 
       spring(theme.touchDuration, damping: lifts ? 0.72 : 0.92) {
-        entry.view.transform = targetTransform
+        entry.view.transform = slotTransform
+        entry.glyph.transform = glyphTransform
       }
       let marked: Bool
       if case .emoji(let emoji) = entry.item {
