@@ -10,4 +10,3 @@
 - [packages/expo-hold-menu/src/primitives.ts](./packages/expo-hold-menu/src/primitives.ts): Tier 2 headless & controller primitives.
 - [packages/expo-hold-menu/src/keyboard-controller.ts](./packages/expo-hold-menu/src/keyboard-controller.ts): Optional `react-native-keyboard-controller` adapter subpath.
 - [packages/expo-hold-menu/src/layout.ts](./packages/expo-hold-menu/src/layout.ts): Pure placement and slide-scrubber engine (`unstable_` exports).
-- [docs/CHARTER.md](./docs/CHARTER.md): Architecture invariants, privacy/API boundaries, and platform contracts.
