@@ -371,6 +371,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    resolveHost()?.activity?.let(HoldMenuOverlay::warmUp)
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     when (val now = stage) {
@@ -534,6 +539,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
             onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
           }
         },
+        commitEmoji = { emoji ->
+          if ((stage as? Stage.Open)?.holdToken == expectedToken) {
+            val key = activeItemKey.ifEmpty { itemKey }
+            onPick(mapOf("itemKey" to key, "kind" to "emoji", "emoji" to emoji))
+          }
+        },
         fading = { restoreSource() },
         closed = { picked -> overlayClosed(picked) },
       )
@@ -559,7 +570,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     activeItemKey = ""
     when (picked) {
       is HoldMenuPick.Emoji -> {
-        onPick(mapOf("itemKey" to closingKey, "kind" to "emoji", "emoji" to picked.emoji))
+        // `onPick` for emoji already fired at close-start via `commitEmoji`.
         onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
       }
       is HoldMenuPick.Action -> {

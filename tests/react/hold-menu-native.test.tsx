@@ -465,7 +465,11 @@ describe("expo-hold-menu native React layer", () => {
     );
 
     const btn = container.querySelector('[data-rn="Pressable"]') as HTMLButtonElement;
-    expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":0.5}');
+    // Inside an enabled native <HoldMenu>, the native squeeze owns press visual feedback so the
+    // trigger never dims and snaps back mid-hold.
+    expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":1}');
+    btn.click();
+    expect(onPress).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       expect(await controller.open("m-ctrl")).toBe(true);
@@ -481,7 +485,7 @@ describe("expo-hold-menu native React layer", () => {
     expect(controller.getState()).toEqual({ activeKey: "m-ctrl", stage: "waiting" });
     expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":1}');
     btn.click();
-    expect(onPress).not.toHaveBeenCalled();
+    expect(onPress).toHaveBeenCalledTimes(1);
 
     act(() => {
       recordedViews.get("surf-1")?.props.onHoldStart?.({

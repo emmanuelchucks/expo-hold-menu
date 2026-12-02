@@ -71,10 +71,18 @@ export function App() {
       <SafeAreaView style={[styles.safe, { backgroundColor: headerBg }]}>
         <StatusBar style={dark ? "light" : "dark"} />
         <View style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}>
-          <Text style={[styles.title, { color: text }]}>expo-hold-menu</Text>
-          <Text numberOfLines={1} style={[styles.status, { color: subtext }]} testID="status-log">
-            {lastEvent}
+          <Text style={[styles.title, { color: text }]}>
+            {tab === "chat" ? "Kofi" : "expo-hold-menu"}
           </Text>
+          {tab === "chat" ? (
+            <Text numberOfLines={1} style={[styles.status, { color: subtext }]}>
+              Online
+            </Text>
+          ) : (
+            <Text numberOfLines={1} style={[styles.status, { color: subtext }]} testID="status-log">
+              {lastEvent}
+            </Text>
+          )}
           <View style={styles.tabBar}>
             {TABS.map((t) => {
               const active = tab === t.id;

@@ -70,7 +70,7 @@ test("opens via right-click, picks reaction & action, passes axe-core, and works
   // Pick a reaction emoji.
   await page.locator('[data-hold-menu-reaction="😂"]').click();
   await expect(page.locator("[data-hold-menu-actions]")).toBeHidden();
-  await expect(page.getByTestId("status-log")).toContainText("Reacted 😂 on msg-2");
+  await expect(msg2).toContainText("😂");
 
   // Re-open with right-click, pick Reply action.
   await msg2.click({ button: "right" });

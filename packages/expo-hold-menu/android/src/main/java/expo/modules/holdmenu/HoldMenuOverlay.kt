@@ -1,5 +1,6 @@
 package expo.modules.holdmenu
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -7,12 +8,14 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import java.util.WeakHashMap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -56,7 +59,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -156,6 +158,7 @@ class HoldMenuOverlay(
   private val restingFrame: () -> Rect?,
   private val restingClip: () -> Rect?,
   private val ready: () -> Unit,
+  private val commitEmoji: (String) -> Unit,
   private val fading: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
@@ -180,6 +183,7 @@ class HoldMenuOverlay(
   private var openedSize: IntSize? = null
   private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+  private var preDrawFallback: Runnable? = null
 
   private val reduceMotion: Boolean = run {
     val scale = Settings.Global.getFloat(
@@ -244,11 +248,22 @@ class HoldMenuOverlay(
     }
     preDrawListener = listener
     view.viewTreeObserver.addOnPreDrawListener(listener)
+    val fallback = Runnable {
+      if (!handedOff && !closing) {
+        close(null, fade = true)
+      }
+    }
+    preDrawFallback = fallback
+    hostContainer.postDelayed(fallback, PRE_DRAW_TIMEOUT_MS)
     previousRootAccessibility = blurTarget.importantForAccessibility
     blurTarget.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   }
 
   private fun clearPreDrawListener() {
+    preDrawFallback?.let {
+      hostContainer.removeCallbacks(it)
+      preDrawFallback = null
+    }
     val listener = preDrawListener ?: return
     preDrawListener = null
     if (view.viewTreeObserver.isAlive) {
@@ -277,6 +292,8 @@ class HoldMenuOverlay(
     back = visibleBack
     backClip = if (visibleBack != null) clip else null
     if (visibleBack == null) fading()
+    // Commit emoji picks at close-start so the new chip is already rendered on the bubble on landing.
+    if (pick is HoldMenuPick.Emoji) commitEmoji(pick.emoji)
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
   }
@@ -361,12 +378,12 @@ class HoldMenuOverlay(
     if (Build.VERSION.SDK_INT < 31) return
     if (theme.backdropKind != "platform" && theme.backdropKind != "blur") return
     val rawRadius = theme.blurRadiusDp * density * fraction.coerceIn(0f, 1f)
-    // Quantize to 2 px steps so RenderThread doesn't rebuild blur passes on sub-pixel spring tails.
-    val quantized = if (rawRadius < 1f) 0f else (rawRadius / 2f).roundToInt() * 2f
-    if (abs(quantized - lastBlurPx) < 0.5f) return
+    // Quantize to 0.5 px steps so blur glides smoothly without rebuilding RenderEffect on spring tails.
+    val quantized = if (rawRadius < 0.5f) 0f else (rawRadius * 2f).roundToInt() / 2f
+    if (abs(quantized - lastBlurPx) < 0.25f) return
     lastBlurPx = quantized
     blurTarget.setRenderEffect(
-      if (quantized < 1f) null else RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP),
+      if (quantized < 0.5f) null else RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP),
     )
   }
 
@@ -636,7 +653,9 @@ class HoldMenuOverlay(
               (restingX - x) / placeable.width.coerceAtLeast(1),
               (restingY - y) / placeable.height.coerceAtLeast(1),
             )
-            alpha = p * visibility
+            // Fade bar and panel out ahead of the scale tail on close so no tiny ghost lingers.
+            val openCloseAlpha = if (closing) ((p - 0.25f) / 0.75f).coerceIn(0f, 1f) else p
+            alpha = openCloseAlpha * visibility
           }
         }
 
@@ -749,14 +768,6 @@ class HoldMenuOverlay(
             val isSelected = item is OverlayItem.Emoji && item.emoji in reactions.selected
             val isFocused = highlighted == item.id
             val lifts = isFocused && item is OverlayItem.Emoji && !reduceMotion
-            val entered = remember(index) { Animatable(if (reduceMotion) 1f else 0f) }
-            LaunchedEffect(index, handedOff) {
-              if (!reduceMotion && handedOff) {
-                withFrameNanos {}
-                delay(index * 18L)
-                entered.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
-              }
-            }
             val scale by animateFloatAsState(
               targetValue = if (lifts) FOCUS_SCALE else 1f,
               animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
@@ -790,10 +801,13 @@ class HoldMenuOverlay(
                 .onGloballyPositioned { registerItem(item, it) }
                 .let { if (index == 0) it.focusRequester(firstFocus) else it }
                 .graphicsLayer {
-                  val e = entered.value
-                  val entryScale = 0.7f + 0.3f * e
-                  val entryDrop = (1f - e) * 10f * density
-                  alpha = e.coerceIn(0f, 1f)
+                  val p = progress.value.coerceIn(0f, 1f)
+                  // Single-clock emoji entrance wave derived directly from `progress`.
+                  val stagger = if (reduceMotion || closing) 0f else (index * 0.045f).coerceAtMost(0.32f)
+                  val e = if (reduceMotion) 1f else ((p - stagger) / (1f - stagger)).coerceIn(0f, 1f)
+                  val entryScale = 0.72f + 0.28f * e
+                  val entryDrop = (1f - e) * 8f * density
+                  alpha = e
                   scaleX = entryScale
                   scaleY = entryScale
                   translationX = nudgeX
@@ -984,23 +998,40 @@ class HoldMenuOverlay(
       // HoldMenuOverlay owns the dimmed + blurred backdrop so the lifted bubble stays bright above the sheet.
       scrimColor = Color.Transparent,
       contentWindowInsets = { WindowInsets.safeDrawing },
+      // Render our own handle inside content so Material 3's built-in drag-handle wrapper doesn't pop a tooltip.
+      dragHandle = null,
     ) {
       val nestedInterop = rememberNestedScrollInteropConnection()
-      AndroidView(
-        factory = { ctx ->
-          val themeRes = if (resolvedColors.isDark) {
-            android.R.style.Theme_DeviceDefault
-          } else {
-            android.R.style.Theme_DeviceDefault_Light
-          }
-          EmojiPickerView(ContextThemeWrapper(ctx, themeRes)).apply {
-            setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
-          }
-        },
-        modifier = Modifier
-          .fillMaxSize()
-          .nestedScroll(nestedInterop),
-      )
+      Column(Modifier.fillMaxSize()) {
+        Box(
+          Modifier
+            .fillMaxWidth()
+            .padding(vertical = 14.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            Modifier
+              .size(width = 32.dp, height = 4.dp)
+              .background(resolvedColors.secondaryText.copy(alpha = 0.4f), CircleShape),
+          )
+        }
+        AndroidView(
+          factory = { ctx ->
+            val themeRes = if (resolvedColors.isDark) {
+              android.R.style.Theme_DeviceDefault
+            } else {
+              android.R.style.Theme_DeviceDefault_Light
+            }
+            EmojiPickerView(ContextThemeWrapper(ctx, themeRes)).apply {
+              setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
+            }
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .nestedScroll(nestedInterop),
+        )
+      }
     }
   }
 
@@ -1015,5 +1046,38 @@ class HoldMenuOverlay(
     private const val MENU_WIDTH = 212f
     private const val SURFACE_FROM = 0.2f
     private const val CUT_FADE = 32f
+    private const val PRE_DRAW_TIMEOUT_MS = 350L
+
+    private val warmedActivities = WeakHashMap<Activity, Boolean>()
+
+    /**
+     * Pre-warms Compose and Material 3 once per Activity on an idle main-loop turn so the user's
+     * very first long-press never stalls on cold Recomposer / MaterialTheme initialization.
+     */
+    fun warmUp(activity: Activity) {
+      if (warmedActivities.put(activity, true) != null) return
+      Looper.myQueue().addIdleHandler {
+        if (activity.isFinishing || activity.isDestroyed) return@addIdleHandler false
+        val decor = activity.window?.decorView as? ViewGroup ?: return@addIdleHandler false
+        val probe = ComposeView(activity).apply {
+          alpha = 0f
+          importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+          setContent {
+            MaterialTheme {
+              Surface(shadowElevation = BAR_ELEVATION.dp) {
+                Box(Modifier.size(1.dp))
+              }
+            }
+          }
+        }
+        decor.addView(probe, ViewGroup.LayoutParams(1, 1))
+        probe.post {
+          probe.post {
+            decor.removeView(probe)
+          }
+        }
+        false
+      }
+    }
   }
 }

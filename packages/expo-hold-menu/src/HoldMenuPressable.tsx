@@ -31,8 +31,11 @@ export function HoldMenuPressable({
   holdMenuActionLabel,
   ...rest
 }: HoldMenuPressableProps): ReactNode {
-  const { isHolding, isOpen } = useHoldMenuState();
-  const suppressed = isHolding || isOpen;
+  const { isHolding, isOpen, ownsPressFeedback } = useHoldMenuState();
+  const blockPress = isHolding || isOpen;
+  // When inside an active native <HoldMenu>, the native squeeze owns press visual feedback so the
+  // trigger never dims and snaps back mid-hold before lifting.
+  const suppressPressedVisual = blockPress || ownsPressFeedback;
   const holdAction = useHoldMenuAccessibilityAction(holdMenuActionLabel);
 
   const mergedAccessibilityActions = useMemo(() => {
@@ -57,22 +60,22 @@ export function HoldMenuPressable({
 
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
-      if (suppressed) return;
+      if (blockPress) return;
       onPress?.(event);
     },
-    [suppressed, onPress],
+    [blockPress, onPress],
   );
 
   const resolvedStyle: PressableProps["style"] =
     typeof style === "function"
       ? (state: PressableStateCallbackType): StyleProp<ViewStyle> =>
-          style(suppressed ? { ...state, pressed: false } : state)
+          style(suppressPressedVisual ? { ...state, pressed: false } : state)
       : style;
 
   const resolvedChildren: PressableProps["children"] =
     typeof children === "function"
       ? (state: PressableStateCallbackType) =>
-          children(suppressed ? { ...state, pressed: false } : state)
+          children(suppressPressedVisual ? { ...state, pressed: false } : state)
       : children;
 
   return (

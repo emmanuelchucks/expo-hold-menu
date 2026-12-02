@@ -338,6 +338,7 @@ function HoldMenuWebCore({
     () => ({
       isHolding: stage === "waiting",
       isOpen: stage === "open",
+      ownsPressFeedback: false,
       open: openAsync,
     }),
     [stage, openAsync],

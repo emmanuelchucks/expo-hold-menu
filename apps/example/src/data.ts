@@ -16,13 +16,13 @@ export interface ChatMessage {
 const TALL_INCOMING_TEXT = Array.from(
   { length: 20 },
   (_, i) =>
-    `${i + 1}. Incoming tall paragraph — checking how a very tall message from someone else lifts, shrinks, and fades cleanly whether near the top, middle, or right above the keyboard.`,
+    `${i + 1}. Stop ${i + 1} along the coast road — quick detour for fresh coconut water, a photo break by the cliffs, and catching up before we roll on to the next town.`,
 ).join("\n\n");
 
 const TALL_OUTGOING_TEXT = Array.from(
   { length: 20 },
   (_, i) =>
-    `${i + 1}. Outgoing tall paragraph — checking trailing alignment on my own very tall message when collapsed vs expanded with Read more and with the keyboard up or down.`,
+    `${i + 1}. Packing note ${i + 1} — spare charger, sunscreen, extra film roll, light jacket for the evening breeze, and a dry bag for the beach stop.`,
 ).join("\n\n");
 
 export const INITIAL_MESSAGES: ChatMessage[] = [
@@ -30,7 +30,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-1",
     mine: false,
     sender: "Kofi",
-    text: "Did you test the hold menu on a long multi-line message near the top of the screen?",
+    text: "Are we still on for dinner in Osu tonight? Thinking we meet around 7 before it gets packed.",
     time: "09:41",
     reactions: { "👍": true },
   },
@@ -38,7 +38,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-2",
     mine: true,
     sender: "You",
-    text: "Yeah! Long-press any bubble here — or slide straight from the bubble onto a reaction or action without lifting your thumb.",
+    text: "100%! Just wrapping up a quick deploy, then I'll head over. Should we grab the terrace table?",
     time: "09:42",
     reactions: { "❤️": true },
     canEdit: true,
@@ -47,7 +47,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-3",
     mine: false,
     sender: "Kofi",
-    text: "Nice. Let's also check what happens with a tall message that takes up a bunch of vertical space:\n\n1. Lifted preview keeps crisp corners and shadow\n2. Reaction bar sits cleanly above\n3. Action list fits below or beside without clipping\n4. Keyboard dismisses cleanly before lifting when the composer is focused.",
+    text: "Yes, terrace is way better once the breeze kicks in. Rough plan for Saturday too:\n\n1. Coffee at Jamestown around 9:30\n2. Pick up Ama and head down to Labadi\n3. Lunch by the water before the afternoon sun\n4. Back in town before 6 for the game",
     time: "09:43",
     reactions: {},
   },
@@ -55,7 +55,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-4",
     mine: true,
     sender: "You",
-    text: "Short one 👌",
+    text: "Sounds solid 👌",
     time: "09:44",
     reactions: { "🔥": true },
     canEdit: true,
@@ -64,7 +64,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-5",
     mine: false,
     sender: "Kofi",
-    text: "Try tapping the + button in the reaction bar to pick any emoji from the system picker, or tap an already-selected reaction to toggle it off.",
+    text: "Also let me know if Kwame is joining so I can add one more seat to the booking.",
     time: "09:45",
     reactions: {},
   },
@@ -72,7 +72,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-6",
     mine: true,
     sender: "You",
-    text: "And right-click or Shift+F10 works on web via React Aria with full keyboard navigation.",
+    text: "He just texted — he's in, bringing his camera too.",
     time: "09:46",
     reactions: {},
     canEdit: true,
@@ -100,7 +100,7 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
     id: "msg-9",
     mine: false,
     sender: "Kofi",
-    text: "Last message right above the composer — great for testing bottom-edge + keyboard-up holds.",
+    text: "Awesome, see you at 7!",
     time: "09:49",
     reactions: {},
   },

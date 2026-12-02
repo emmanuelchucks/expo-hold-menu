@@ -193,11 +193,10 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
               >
                 <HoldMenuPressable
                   onPress={() => onLog(`Tapped ${item.id}`)}
-                  style={({ pressed }) => [
+                  style={[
                     styles.bubble,
                     {
                       backgroundColor: item.mine ? outgoingBg : incomingBg,
-                      opacity: pressed ? 0.85 : 1,
                     },
                   ]}
                 >
@@ -275,7 +274,7 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
         <TextInput
           onChangeText={setDraft}
           onSubmitEditing={sendDraft}
-          placeholder="Focus to test keyboard dismiss on hold..."
+          placeholder="Message"
           placeholderTextColor={metaColor}
           returnKeyType="send"
           style={[styles.input, { color: incomingText, borderColor }]}

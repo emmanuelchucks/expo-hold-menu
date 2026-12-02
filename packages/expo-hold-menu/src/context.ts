@@ -23,6 +23,7 @@ export const DEFAULT_LABELS: HoldMenuLabels = {
 export interface RowHoldState {
   isHolding: boolean;
   isOpen: boolean;
+  ownsPressFeedback: boolean;
   open: () => Promise<boolean>;
 }
 
