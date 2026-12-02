@@ -132,12 +132,14 @@ For static cards or detail screens where JSX composition reads cleaner. Only `<H
   - **iOS:** Raises the system emoji keyboard directly; if no emoji keyboard is enabled or a hardware keyboard is connected, falls back to `onMorePress` (or hides `+` when `onMorePress` is omitted).
   - **Android:** Opens a Material 3 `ModalBottomSheet` hosting Jetpack `EmojiPickerView`.
   - **Web:** Renders `+` when `onMorePress` is provided.
-- **Theming & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
+- **Theming, Lifecycle & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
   - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }`
   - `typography`: defaults differ naturally by platform (iOS: `titleSize: 17`, `emojiSize: 28`; Android: `titleSize: 16`, `emojiSize: 26`).
   - `labels`: localize `closeMenu`, `moreEmoji`, `reactWith(emoji)`, and `moreAction` across all platforms.
   - `returnFocusRef`: ref or getter (`() => ref`) restoring screen-reader focus on close.
   - `dismissAllHoldMenus()`: imperative escape hatch closing whichever native menu is currently open.
+  - **Callback contract:** `reactions.onSelect`, `action.onPress`, and `reactions.onMorePress` fire after the overlay finishes closing and immediately before `onClose("picked")` across iOS, Android, and Web.
+  - **Press feedback:** Keep non-tappable chat bubbles free of `pressed` opacity dims so `<HoldMenu>`'s native `0.96×` squeeze owns the hold feel; use `<HoldMenuPressable>` for genuinely tappable inner controls.
 
 ## Primitives & Hooks
 

@@ -18,9 +18,10 @@ describe("expo-hold-menu Web (React Aria)", () => {
   });
 
   it("opens on right-click, selects reaction and action, and supports Shift+F10", () => {
-    const onReact = vi.fn();
-    const onReply = vi.fn();
-    const onClose = vi.fn();
+    const order: string[] = [];
+    const onReact = vi.fn(() => order.push("react"));
+    const onReply = vi.fn(() => order.push("reply"));
+    const onClose = vi.fn((reason: string) => order.push(`close:${reason}`));
 
     const { container } = render(
       <HoldMenu
@@ -68,6 +69,7 @@ describe("expo-hold-menu Web (React Aria)", () => {
     fireEvent.click(replyItem);
     expect(onReply).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenLastCalledWith("picked");
+    expect(order).toEqual(["react", "close:picked", "reply", "close:picked"]);
   });
 
   it("enforces single-menu coordination across multiple web <HoldMenu.Root> items", () => {

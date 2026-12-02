@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Animated,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -20,8 +21,37 @@ interface ChatScreenProps {
   onLog: (event: string) => void;
 }
 
+function ReactionChip({
+  emoji,
+  animateIn,
+  backgroundColor,
+}: {
+  emoji: string;
+  animateIn: boolean;
+  backgroundColor: string;
+}) {
+  const scale = useRef(new Animated.Value(animateIn ? 0.3 : 1)).current;
+
+  useEffect(() => {
+    if (!animateIn) return;
+    Animated.spring(scale, {
+      toValue: 1,
+      friction: 6,
+      tension: 260,
+      useNativeDriver: true,
+    }).start();
+  }, [animateIn, scale]);
+
+  return (
+    <Animated.View style={[styles.reactionChip, { backgroundColor, transform: [{ scale }] }]}>
+      <Text style={styles.reactionEmoji}>{emoji}</Text>
+    </Animated.View>
+  );
+}
+
 export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenProps) {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+  const [animatedReactions, setAnimatedReactions] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [draft, setDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
@@ -43,10 +73,14 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
         prev.map((m) => {
           if (m.id !== msgId) return m;
           const next = { ...m.reactions };
+          const adding = !next[emoji];
           if (next[emoji]) {
             delete next[emoji];
           } else {
             next[emoji] = true;
+          }
+          if (adding) {
+            setAnimatedReactions((ar) => ({ ...ar, [`${msgId}:${emoji}`]: true }));
           }
           return { ...m, reactions: next };
         }),
@@ -242,15 +276,12 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
                   {reactionKeys.length > 0 && (
                     <View style={styles.reactionRow}>
                       {reactionKeys.map((emoji) => (
-                        <View
+                        <ReactionChip
+                          animateIn={Boolean(animatedReactions[`${item.id}:${emoji}`])}
+                          backgroundColor={dark ? "#2C2F3A" : "#EEF2FF"}
+                          emoji={emoji}
                           key={emoji}
-                          style={[
-                            styles.reactionChip,
-                            { backgroundColor: dark ? "#2C2F3A" : "#EEF2FF" },
-                          ]}
-                        >
-                          <Text style={styles.reactionEmoji}>{emoji}</Text>
-                        </View>
+                        />
                       ))}
                     </View>
                   )}
@@ -292,7 +323,7 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  listContent: { padding: 14, gap: 12, paddingBottom: 24 },
+  listContent: { padding: 16, gap: 18, paddingBottom: 28 },
   row: { flexDirection: "row" },
   rowMine: { justifyContent: "flex-end" },
   rowTheirs: { justifyContent: "flex-start" },

@@ -92,6 +92,7 @@ export interface HoldMenuAction {
   role?: "default" | "destructive" | undefined;
   disabled?: boolean | undefined;
   checked?: boolean | undefined;
+  /** Invoked after the overlay closes and immediately before `onClose("picked")`. */
   onPress: () => void;
 }
 
@@ -112,7 +113,9 @@ export interface HoldMenuReactionsConfig {
   emojis: readonly string[];
   selected?: readonly string[] | undefined;
   moreButton?: "native" | "callback" | "none" | undefined;
+  /** Invoked after the overlay closes and immediately before `onClose("picked")`. */
   onSelect: (selection: HoldMenuReactionSelection) => void;
+  /** Invoked after the overlay closes and immediately before `onClose("picked")` when `moreButton="callback"`. */
   onMorePress?: (() => void) | undefined;
 }
 

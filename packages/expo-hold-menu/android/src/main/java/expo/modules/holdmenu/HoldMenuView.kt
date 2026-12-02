@@ -488,6 +488,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
 
     val shownScale = scaleX
+    val shownPivotYFraction = if (height > 0) (pivotY / height.toFloat()).coerceIn(0f, 1f) else 0.5f
     animate().cancel()
 
     val frame = computeUnscaledWindowFrame()
@@ -530,6 +531,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         picture = bitmaps,
         blurredBackdrop = blurredBackdrop,
         shownScale = shownScale,
+        shownPivotYFraction = shownPivotYFraction,
         offer = offer,
         finger = waiting.finger,
         restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
@@ -777,13 +779,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val canvas = node.beginRecording(dstW, dstH)
     canvas.scale(scale, scale)
     rootView?.background?.draw(canvas)
-    // Exclude the lifted source item from the blurred backdrop without mutating any displayed frame.
-    val prevVisibility = visibility
-    visibility = View.INVISIBLE
+    // Exclude the lifted source item from the blurred backdrop via alpha (no visibility/focus side effects).
+    val prevAlpha = alpha
+    alpha = 0f
     try {
       target.draw(canvas)
     } finally {
-      visibility = prevVisibility
+      alpha = prevAlpha
     }
     node.endRecording()
 

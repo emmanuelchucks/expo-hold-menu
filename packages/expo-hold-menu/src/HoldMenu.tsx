@@ -166,6 +166,7 @@ function HoldMenuCore({
   const activeTokenRef = useRef<number>(0);
   const frozenCallbacksRef = useRef<{ token: number; callbacks: FrozenHoldCallbacks } | null>(null);
   const emojiResumeRef = useRef<(() => void | Promise<void>) | null>(null);
+  const pendingPickRef = useRef<Promise<void> | null>(null);
   const warnedConflictsRef = useRef<string | null>(null);
 
   const isLazy = lazyGetMenu !== undefined;
@@ -379,7 +380,11 @@ function HoldMenuCore({
       // running the picked callback (e.g. Reply/Edit focusing the composer).
       const resumed = resumeEmojiKeyboardIfPaused();
       if (resumed && typeof (resumed as Promise<void>).then === "function") {
-        void (resumed as Promise<void>).then(run);
+        const pending = (resumed as Promise<void>).then(run);
+        pendingPickRef.current = pending;
+        void pending.finally(() => {
+          if (pendingPickRef.current === pending) pendingPickRef.current = null;
+        });
       } else {
         run();
       }
@@ -439,7 +444,12 @@ function HoldMenuCore({
         }
       }
 
-      onClose?.(reason);
+      const pendingPick = pendingPickRef.current;
+      if (pendingPick) {
+        void pendingPick.finally(() => onClose?.(reason));
+      } else {
+        onClose?.(reason);
+      }
     },
     [onClose, resumeEmojiKeyboardIfPaused, returnFocusRef, updateStage],
   );

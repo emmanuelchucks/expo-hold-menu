@@ -191,7 +191,7 @@ function HoldMenuWebCore({
   }, []);
 
   const closeInternal = useCallback(
-    (reason: HoldMenuCloseReason): boolean => {
+    (reason: HoldMenuCloseReason, onPicked?: () => void): boolean => {
       cancelTouchTimer();
       if (stage === "resting" && activeMenu === null) return false;
       closingReasonRef.current = reason;
@@ -206,6 +206,7 @@ function HoldMenuWebCore({
         typeof returnFocusRef === "function" ? returnFocusRef() : returnFocusRef?.current;
       const focusable = target as unknown as { focus?: () => void } | null | undefined;
       focusable?.focus?.();
+      onPicked?.();
       onClose?.(reason);
       return true;
     },
@@ -441,8 +442,7 @@ function HoldMenuWebCore({
                   key={emoji}
                   onClick={() => {
                     const cb = activeMenu.callbacks.onSelectEmoji;
-                    closeInternal("picked");
-                    cb?.(emoji);
+                    closeInternal("picked", () => cb?.(emoji));
                   }}
                   onMouseEnter={() => setHoveredId(`emoji:${emoji}`)}
                   onMouseLeave={() => setHoveredId(null)}
@@ -478,8 +478,7 @@ function HoldMenuWebCore({
                   data-hold-menu-more=""
                   onClick={() => {
                     const cb = activeMenu.callbacks.onMorePress;
-                    closeInternal("picked");
-                    cb?.();
+                    closeInternal("picked", () => cb?.());
                   }}
                   onMouseEnter={() => setHoveredId("more")}
                   onMouseLeave={() => setHoveredId(null)}
@@ -512,8 +511,7 @@ function HoldMenuWebCore({
             onAction={(key) => {
               const id = String(key);
               const fn = activeMenu.callbacks.actions.get(id);
-              closeInternal("picked");
-              fn?.();
+              closeInternal("picked", () => fn?.());
             }}
             style={{
               minWidth: 220,

@@ -630,4 +630,63 @@ describe("expo-hold-menu native React layer", () => {
     expect(reactionsOnly?.declarativePayload?.reactions?.emojis).toEqual(["👍", "❤️"]);
     assertNoNullishKeys(reactionsOnly?.declarativePayload);
   });
+
+  it("delivers pick callbacks before onClose('picked') even when emoji keyboard resume is async", async () => {
+    const order: string[] = [];
+    let resolveResume!: () => void;
+    const adapter: HoldMenuKeyboardAdapter = {
+      isVisible: () => false,
+      dismiss: async () => {},
+      pauseForEmojiKeyboard: async () => () =>
+        new Promise<void>((resolve) => {
+          resolveResume = resolve;
+        }),
+    };
+
+    render(
+      <HoldMenuProvider keyboardAdapter={adapter}>
+        <HoldMenu
+          actions={[{ id: "reply", title: "Reply", onPress: () => order.push("pick:reply") }]}
+          itemKey="m-order"
+          onClose={(reason) => order.push(`close:${reason}`)}
+          reactions={{
+            emojis: ["😂"],
+            moreButton: "native",
+            onSelect: ({ emoji }) => order.push(`pick:${emoji}`),
+          }}
+        >
+          <div>Msg</div>
+        </HoldMenu>
+      </HoldMenuProvider>,
+    );
+
+    act(() => {
+      recordedViews.get("m-order")?.props.onHoldStart?.({
+        nativeEvent: { itemKey: "m-order", token: 1, frame: { x: 0, y: 0, width: 100, height: 40 } },
+      });
+      recordedViews.get("m-order")?.props.onOpen?.({ nativeEvent: { itemKey: "m-order" } });
+    });
+
+    await act(async () => {
+      recordedViews.get("m-order")?.props.onEmojiKeyboard?.({ nativeEvent: { itemKey: "m-order" } });
+      await Promise.resolve();
+    });
+
+    act(() => {
+      recordedViews.get("m-order")?.props.onPick?.({
+        nativeEvent: { itemKey: "m-order", kind: "emoji", emoji: "😂" },
+      });
+      recordedViews.get("m-order")?.props.onClose?.({
+        nativeEvent: { itemKey: "m-order", reason: "picked" },
+      });
+    });
+
+    expect(order).toEqual([]);
+    await act(async () => {
+      resolveResume();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(order).toEqual(["pick:😂", "close:picked"]);
+  });
 });

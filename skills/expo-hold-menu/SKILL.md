@@ -37,6 +37,8 @@ Use `expo-hold-menu` for native long-press hold menus (lifted preview, reaction 
    - iOS: SF Symbol name (`icon: { ios: "arrowshape.turn.up.left" }`).
    - Android: built-in vector name (`"reply" | "forward" | "copy" | "edit" | "delete" | "pin" | "unpin" | "share" | "info" | "report" | "save" | "select" | "more" | "add" | "check"`), custom font ligature (`{ symbol: "reply", fontFamily?: "..." }` with optional `androidIconFont` on `<HoldMenuProvider>`), or Android drawable (`{ drawable: "ic_reply" }`).
    - Web: any `ReactNode` (`icon: { web: <ReplyIcon /> }`).
+8. **Callback order:** `reactions.onSelect`, `action.onPress`, and `reactions.onMorePress` always fire once the overlay closes and immediately before `onClose("picked")` across iOS, Android, and Web (animate newly added reaction chips in with a short spring rather than expecting layout mutation mid-flight).
+9. **Press feedback:** Do not dim non-tappable chat bubbles with `opacity: pressed ? ... : 1` — let `<HoldMenu>`'s native `0.96×` hold-shrink own press feedback so bubbles never dim-then-snap before lifting. Reserve `pressed` styles on `<HoldMenuPressable>` for genuinely tappable controls inside a row.
 
 ## Deterministic Test IDs
 

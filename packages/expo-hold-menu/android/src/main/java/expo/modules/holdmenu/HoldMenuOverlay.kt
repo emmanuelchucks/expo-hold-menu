@@ -150,6 +150,7 @@ class HoldMenuOverlay(
   private val picture: List<Bitmap>,
   private val blurredBackdrop: Bitmap?,
   private val shownScale: Float,
+  private val shownPivotYFraction: Float = 0.5f,
   private val offer: HoldMenuOffer,
   finger: Pair<Float, Float>?,
   private val restingFrame: () -> Rect?,
@@ -583,13 +584,15 @@ class HoldMenuOverlay(
         }
 
         copyPlaceable.placeWithLayer(0, 0) {
+          val p = progress.value.coerceIn(0f, 1f)
           val (center, scale) = copyNow()
           translationX = center.x - w / 2f
           translationY = center.y - h / 2f
           scaleX = scale
           scaleY = scale
-          transformOrigin = TransformOrigin(0.5f, 0.5f)
-          alpha = if (reduceMotion || (closing && back == null)) progress.value.coerceIn(0f, 1f) else 1f
+          val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
+          transformOrigin = TransformOrigin(0.5f, pivotYFrac)
+          alpha = if (reduceMotion || (closing && back == null)) p else 1f
           compositingStrategy = CompositingStrategy.ModulateAlpha
         }
 
