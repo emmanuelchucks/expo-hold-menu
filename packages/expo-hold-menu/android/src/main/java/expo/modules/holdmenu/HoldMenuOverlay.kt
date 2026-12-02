@@ -1,26 +1,22 @@
 package expo.modules.holdmenu
 
-import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
-import android.os.Looper
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import java.util.WeakHashMap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,7 +55,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -80,6 +75,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -152,6 +148,7 @@ class HoldMenuOverlay(
   private val from: Rect,
   private val sourceClip: Rect,
   private val picture: List<Bitmap>,
+  private val blurredBackdrop: Bitmap?,
   private val shownScale: Float,
   private val offer: HoldMenuOffer,
   finger: Pair<Float, Float>?,
@@ -183,7 +180,7 @@ class HoldMenuOverlay(
   private var openedSize: IntSize? = null
   private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
-  private var preDrawFallback: Runnable? = null
+  private var detachListener: View.OnAttachStateChangeListener? = null
 
   private val reduceMotion: Boolean = run {
     val scale = Settings.Global.getFloat(
@@ -248,21 +245,22 @@ class HoldMenuOverlay(
     }
     preDrawListener = listener
     view.viewTreeObserver.addOnPreDrawListener(listener)
-    val fallback = Runnable {
-      if (!handedOff && !closing) {
-        close(null, fade = true)
+    val onDetach = object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) = Unit
+      override fun onViewDetachedFromWindow(v: View) {
+        clearPreDrawListener()
       }
     }
-    preDrawFallback = fallback
-    hostContainer.postDelayed(fallback, PRE_DRAW_TIMEOUT_MS)
+    detachListener = onDetach
+    view.addOnAttachStateChangeListener(onDetach)
     previousRootAccessibility = blurTarget.importantForAccessibility
     blurTarget.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   }
 
   private fun clearPreDrawListener() {
-    preDrawFallback?.let {
-      hostContainer.removeCallbacks(it)
-      preDrawFallback = null
+    detachListener?.let {
+      view.removeOnAttachStateChangeListener(it)
+      detachListener = null
     }
     val listener = preDrawListener ?: return
     preDrawListener = null
@@ -305,7 +303,6 @@ class HoldMenuOverlay(
   fun removeNow() {
     clearPreDrawListener()
     blurTarget.importantForAccessibility = previousRootAccessibility
-    if (Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null)
     view.visibility = View.GONE
     hostContainer.post { hostContainer.removeView(view) }
   }
@@ -372,21 +369,6 @@ class HoldMenuOverlay(
     }
   }
 
-  private var lastBlurPx = -1f
-
-  private fun setBlur(fraction: Float) {
-    if (Build.VERSION.SDK_INT < 31) return
-    if (theme.backdropKind != "platform" && theme.backdropKind != "blur") return
-    val rawRadius = theme.blurRadiusDp * density * fraction.coerceIn(0f, 1f)
-    // Quantize to 0.5 px steps so blur glides smoothly without rebuilding RenderEffect on spring tails.
-    val quantized = if (rawRadius < 0.5f) 0f else (rawRadius * 2f).roundToInt() / 2f
-    if (abs(quantized - lastBlurPx) < 0.25f) return
-    lastBlurPx = quantized
-    blurTarget.setRenderEffect(
-      if (quantized < 0.5f) null else RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP),
-    )
-  }
-
   private fun barItems(): List<OverlayItem> {
     val reactions = offer.reactions ?: return emptyList()
     val hasMore = reactions.moreButton != "none"
@@ -409,8 +391,8 @@ class HoldMenuOverlay(
   @OptIn(ExperimentalComposeUiApi::class)
   @Composable
   private fun OverlayContent() {
-    val openMotion = remember { spring<Float>(dampingRatio = 0.85f, stiffness = 420f) }
-    val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 620f) }
+    val openMotion = remember { spring<Float>(dampingRatio = 0.80f, stiffness = 260f) }
+    val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 520f) }
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -419,12 +401,10 @@ class HoldMenuOverlay(
         if (!handedOff) return@LaunchedEffect
         if (reduceMotion) {
           progress.snapTo(1f)
-          setBlur(1f)
         } else {
           // Wait one frame after the atomic p = 0 handoff draw so the open spring gets every frame.
           withFrameNanos {}
-          progress.animateTo(1f, openMotion) { setBlur(value) }
-          setBlur(1f)
+          progress.animateTo(1f, openMotion)
         }
         runCatching { firstFocus.requestFocus() }
       } else {
@@ -435,10 +415,8 @@ class HoldMenuOverlay(
         }
         if (reduceMotion) {
           progress.snapTo(0f)
-          setBlur(0f)
         } else {
-          progress.animateTo(0f, closeMotion) { setBlur(value) }
-          setBlur(0f)
+          progress.animateTo(0f, closeMotion)
         }
         snapshotFlow { emojiSheet }.first { it == EmojiSheetState.NONE }
         finish()
@@ -447,9 +425,8 @@ class HoldMenuOverlay(
 
     val backdropColor = when {
       theme.backdropKind == "none" -> Color.Transparent
-      theme.backdropKind == "scrim" || (theme.backdropKind == "platform" && Build.VERSION.SDK_INT < 31) ->
-        resolvedColors.scrim
-      else -> Color.Black.copy(alpha = if (resolvedColors.isDark) 0.22f else 0.12f)
+      blurredBackdrop != null -> Color.Black.copy(alpha = if (resolvedColors.isDark) 0.22f else 0.12f)
+      else -> resolvedColors.scrim
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
@@ -466,6 +443,16 @@ class HoldMenuOverlay(
               if (first == null) openedSize = size else if (first != size) close(null, fade = true)
             },
         ) {
+          if (blurredBackdrop != null) {
+            Image(
+              bitmap = remember(blurredBackdrop) { blurredBackdrop.asImageBitmap() },
+              contentDescription = null,
+              contentScale = ContentScale.FillBounds,
+              modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) },
+            )
+          }
           Box(
             Modifier
               .fillMaxSize()
@@ -1046,38 +1033,5 @@ class HoldMenuOverlay(
     private const val MENU_WIDTH = 212f
     private const val SURFACE_FROM = 0.2f
     private const val CUT_FADE = 32f
-    private const val PRE_DRAW_TIMEOUT_MS = 350L
-
-    private val warmedActivities = WeakHashMap<Activity, Boolean>()
-
-    /**
-     * Pre-warms Compose and Material 3 once per Activity on an idle main-loop turn so the user's
-     * very first long-press never stalls on cold Recomposer / MaterialTheme initialization.
-     */
-    fun warmUp(activity: Activity) {
-      if (warmedActivities.put(activity, true) != null) return
-      Looper.myQueue().addIdleHandler {
-        if (activity.isFinishing || activity.isDestroyed) return@addIdleHandler false
-        val decor = activity.window?.decorView as? ViewGroup ?: return@addIdleHandler false
-        val probe = ComposeView(activity).apply {
-          alpha = 0f
-          importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-          setContent {
-            MaterialTheme {
-              Surface(shadowElevation = BAR_ELEVATION.dp) {
-                Box(Modifier.size(1.dp))
-              }
-            }
-          }
-        }
-        decor.addView(probe, ViewGroup.LayoutParams(1, 1))
-        probe.post {
-          probe.post {
-            decor.removeView(probe)
-          }
-        }
-        false
-      }
-    }
   }
 }

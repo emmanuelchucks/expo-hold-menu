@@ -11,7 +11,9 @@ import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderEffect
 import android.graphics.RenderNode
+import android.graphics.Shader
 import android.hardware.HardwareBuffer
 import android.media.ImageReader
 import android.os.Build
@@ -371,11 +373,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
-  override fun onAttachedToWindow() {
-    super.onAttachedToWindow()
-    resolveHost()?.activity?.let(HoldMenuOverlay::warmUp)
-  }
-
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     when (val now = stage) {
@@ -517,6 +514,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         resetToResting("cancelled")
         return@capturePicture
       }
+      val wantsBlur = offer.theme.backdropKind == "platform" || offer.theme.backdropKind == "blur"
+      val blurredBackdrop = if (Build.VERSION.SDK_INT >= 31 && wantsBlur) {
+        val radiusPx = offer.theme.blurRadiusDp * resources.displayMetrics.density
+        runCatching { renderBlurredBackdropApi31(host.blurTarget, radiusPx) }.getOrNull()
+      } else {
+        null
+      }
       val overlay = HoldMenuOverlay(
         context = context,
         hostContainer = host.container,
@@ -526,6 +530,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         from = frame,
         sourceClip = sourceClip,
         picture = bitmaps,
+        blurredBackdrop = blurredBackdrop,
         shownScale = shownScale,
         offer = offer,
         finger = waiting.finger,
@@ -747,6 +752,55 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     } finally {
       renderer.destroy()
       reader.close()
+    }
+  }
+
+  @androidx.annotation.RequiresApi(31)
+  private fun renderBlurredBackdropApi31(target: View, radiusPx: Float): Bitmap? {
+    val srcW = target.width
+    val srcH = target.height
+    if (srcW <= 0 || srcH <= 0 || radiusPx < 0.5f) return null
+    val scale = 0.5f
+    val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+    val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+    val scaledRadius = (radiusPx * scale).coerceAtLeast(0.5f)
+
+    val node = RenderNode("hold-menu-backdrop").apply {
+      setPosition(0, 0, dstW, dstH)
+      setRenderEffect(
+        RenderEffect.createBlurEffect(scaledRadius, scaledRadius, Shader.TileMode.CLAMP),
+      )
+    }
+    val canvas = node.beginRecording(dstW, dstH)
+    canvas.scale(scale, scale)
+    rootView?.background?.draw(canvas)
+    target.draw(canvas)
+    node.endRecording()
+
+    val reader = ImageReader.newInstance(
+      dstW,
+      dstH,
+      PixelFormat.RGBA_8888,
+      1,
+      HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
+    )
+    val renderer = HardwareRenderer()
+    return try {
+      val surface = reader.surface
+      if (!surface.isValid) return null
+      renderer.setContentRoot(node)
+      renderer.setSurface(surface)
+      renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+      reader.acquireNextImage()?.use { image ->
+        image.hardwareBuffer?.use { buffer ->
+          Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))
+            ?.copy(Bitmap.Config.ARGB_8888, false)
+        }
+      }
+    } finally {
+      renderer.destroy()
+      reader.close()
+      node.discardDisplayList()
     }
   }
 
