@@ -53,6 +53,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -321,12 +324,18 @@ class HoldMenuOverlay(
     }
   }
 
+  private var lastBlurPx = -1f
+
   private fun setBlur(fraction: Float) {
     if (Build.VERSION.SDK_INT < 31) return
     if (theme.backdropKind != "platform" && theme.backdropKind != "blur") return
-    val radius = theme.blurRadiusDp * density * fraction
+    val rawRadius = theme.blurRadiusDp * density * fraction.coerceIn(0f, 1f)
+    // Quantize to 2 px steps so RenderThread doesn't rebuild blur passes on sub-pixel spring tails.
+    val quantized = if (rawRadius < 1f) 0f else (rawRadius / 2f).roundToInt() * 2f
+    if (abs(quantized - lastBlurPx) < 0.5f) return
+    lastBlurPx = quantized
     blurTarget.setRenderEffect(
-      if (radius < 0.5f) null else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP),
+      if (quantized < 1f) null else RenderEffect.createBlurEffect(quantized, quantized, Shader.TileMode.CLAMP),
     )
   }
 
@@ -352,22 +361,35 @@ class HoldMenuOverlay(
   @OptIn(ExperimentalComposeUiApi::class)
   @Composable
   private fun OverlayContent() {
-    val motion = spring<Float>(dampingRatio = 0.9f, stiffness = 1400f)
+    val openMotion = remember { spring<Float>(dampingRatio = 0.85f, stiffness = 420f) }
+    val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 620f) }
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     LaunchedEffect(closing) {
       if (!closing) {
-        if (reduceMotion) progress.snapTo(1f) else progress.animateTo(1f, motion)
+        if (reduceMotion) {
+          progress.snapTo(1f)
+          setBlur(1f)
+        } else {
+          // Let first Compose layout/measure commit at p = 0 before starting the spring clock so
+          // cold composition never eats the opening frames.
+          withFrameNanos {}
+          progress.animateTo(1f, openMotion) { setBlur(value) }
+          setBlur(1f)
+        }
         runCatching { firstFocus.requestFocus() }
       } else {
-        if (reduceMotion) progress.snapTo(0f) else progress.animateTo(0f, motion)
+        if (reduceMotion) {
+          progress.snapTo(0f)
+          setBlur(0f)
+        } else {
+          progress.animateTo(0f, closeMotion) { setBlur(value) }
+          setBlur(0f)
+        }
         snapshotFlow { emojiSheet }.first { it == EmojiSheetState.NONE }
         finish()
       }
-    }
-    LaunchedEffect(Unit) {
-      snapshotFlow { progress.value }.collect { setBlur(it.coerceIn(0f, 1f)) }
     }
 
     val backdropColor = when {
@@ -686,6 +708,14 @@ class HoldMenuOverlay(
             val isSelected = item is OverlayItem.Emoji && item.emoji in reactions.selected
             val isFocused = highlighted == item.id
             val lifts = isFocused && item is OverlayItem.Emoji && !reduceMotion
+            val entered = remember(index) { Animatable(if (reduceMotion) 1f else 0f) }
+            LaunchedEffect(index) {
+              if (!reduceMotion) {
+                withFrameNanos {}
+                delay(index * 18L)
+                entered.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
+              }
+            }
             val scale by animateFloatAsState(
               targetValue = if (lifts) FOCUS_SCALE else 1f,
               animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
@@ -719,10 +749,14 @@ class HoldMenuOverlay(
                 .onGloballyPositioned { registerItem(item, it) }
                 .let { if (index == 0) it.focusRequester(firstFocus) else it }
                 .graphicsLayer {
-                  scaleX = scale
-                  scaleY = scale
+                  val e = entered.value
+                  val entryScale = 0.7f + 0.3f * e
+                  val entryDrop = (1f - e) * 10f * density
+                  alpha = e.coerceIn(0f, 1f)
+                  scaleX = scale * entryScale
+                  scaleY = scale * entryScale
                   translationX = nudgeX
-                  translationY = liftY
+                  translationY = liftY + entryDrop
                 }
                 .background(
                   when {
