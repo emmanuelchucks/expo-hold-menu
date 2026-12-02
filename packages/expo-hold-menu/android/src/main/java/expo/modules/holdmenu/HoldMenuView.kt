@@ -529,12 +529,16 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         ready = {
           if ((stage as? Stage.Open)?.holdToken == expectedToken) {
             hideSource()
+            scaleX = 1f
+            scaleY = 1f
             onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
           }
         },
         fading = { restoreSource() },
         closed = { picked -> overlayClosed(picked) },
       )
+      scaleX = shownScale
+      scaleY = shownScale
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
       overlay.attach()
 
@@ -546,6 +550,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun overlayClosed(picked: HoldMenuPick?) {
+    scaleX = 1f
+    scaleY = 1f
     restoreSource()
     stage = Stage.Resting
     releaseCoordinator()

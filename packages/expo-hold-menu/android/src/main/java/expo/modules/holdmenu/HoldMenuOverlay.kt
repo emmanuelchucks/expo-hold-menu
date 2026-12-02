@@ -12,6 +12,7 @@ import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -165,6 +166,7 @@ class HoldMenuOverlay(
   private val progress = Animatable(0f)
 
   private var closing by mutableStateOf(false)
+  private var handedOff by mutableStateOf(false)
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
   private var highlighted by mutableStateOf<String?>(null)
   private var back by mutableStateOf<Rect?>(null)
@@ -177,6 +179,7 @@ class HoldMenuOverlay(
   private var placement by mutableStateOf<HoldMenuPlacement?>(null)
   private var openedSize: IntSize? = null
   private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+  private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
 
   private val reduceMotion: Boolean = run {
     val scale = Settings.Global.getFloat(
@@ -219,13 +222,38 @@ class HoldMenuOverlay(
       hostContainer.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
     }
 
+    // Keep the overlay transparent until placement is measured, then reveal it and hide the source
+    // inside the same onPreDraw pass so the bubble never flickers out between frames.
+    view.alpha = 0f
     view.setContent { OverlayContent() }
     hostContainer.addView(
       view,
       ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
     )
+    val listener = object : ViewTreeObserver.OnPreDrawListener {
+      override fun onPreDraw(): Boolean {
+        if (placement == null) return true
+        clearPreDrawListener()
+        if (!closing) {
+          view.alpha = 1f
+          ready()
+          handedOff = true
+        }
+        return true
+      }
+    }
+    preDrawListener = listener
+    view.viewTreeObserver.addOnPreDrawListener(listener)
     previousRootAccessibility = blurTarget.importantForAccessibility
     blurTarget.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+  }
+
+  private fun clearPreDrawListener() {
+    val listener = preDrawListener ?: return
+    preDrawListener = null
+    if (view.viewTreeObserver.isAlive) {
+      view.viewTreeObserver.removeOnPreDrawListener(listener)
+    }
   }
 
   fun back() {
@@ -258,6 +286,7 @@ class HoldMenuOverlay(
    * react-native-screens' drawAndRelease never mutates children mid-draw.
    */
   fun removeNow() {
+    clearPreDrawListener()
     blurTarget.importantForAccessibility = previousRootAccessibility
     if (Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null)
     view.visibility = View.GONE
@@ -368,22 +397,25 @@ class HoldMenuOverlay(
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    LaunchedEffect(closing) {
+    LaunchedEffect(handedOff, closing) {
       if (!closing) {
+        if (!handedOff) return@LaunchedEffect
         if (reduceMotion) {
-          ready()
           progress.snapTo(1f)
           setBlur(1f)
         } else {
-          // Let first Compose layout/measure commit at p = 0 before hiding the source, firing
-          // onOpen, and starting the spring clock so cold composition never eats opening frames.
+          // Wait one frame after the atomic p = 0 handoff draw so the open spring gets every frame.
           withFrameNanos {}
-          ready()
           progress.animateTo(1f, openMotion) { setBlur(value) }
           setBlur(1f)
         }
         runCatching { firstFocus.requestFocus() }
       } else {
+        clearPreDrawListener()
+        if (!handedOff) {
+          finish()
+          return@LaunchedEffect
+        }
         if (reduceMotion) {
           progress.snapTo(0f)
           setBlur(0f)
@@ -718,8 +750,8 @@ class HoldMenuOverlay(
             val isFocused = highlighted == item.id
             val lifts = isFocused && item is OverlayItem.Emoji && !reduceMotion
             val entered = remember(index) { Animatable(if (reduceMotion) 1f else 0f) }
-            LaunchedEffect(index) {
-              if (!reduceMotion) {
+            LaunchedEffect(index, handedOff) {
+              if (!reduceMotion && handedOff) {
                 withFrameNanos {}
                 delay(index * 18L)
                 entered.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
