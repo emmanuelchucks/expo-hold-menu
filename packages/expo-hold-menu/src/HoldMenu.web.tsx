@@ -51,8 +51,31 @@ import type {
 
 const TOUCH_LONG_PRESS_MS = 400;
 const TOUCH_MOVE_SLOP_PX = 10;
+const MIN_POPOVER_ROOM_PX = 280;
+const WEB_STYLE_TAG_ID = "expo-hold-menu-web-styles";
 
 let activeWebCloser: (() => void) | null = null;
+
+function ensureWebStyles(): void {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(WEB_STYLE_TAG_ID)) return;
+  const styleEl = document.createElement("style");
+  styleEl.id = WEB_STYLE_TAG_ID;
+  styleEl.textContent = [
+    "@keyframes expoHoldMenuPop {",
+    "  from { opacity: 0; transform: scale(0.96); }",
+    "  to { opacity: 1; transform: scale(1); }",
+    "}",
+    "[data-hold-menu-popover] {",
+    "  animation: expoHoldMenuPop 140ms cubic-bezier(0.2, 0.9, 0.3, 1);",
+    "}",
+    "@media (prefers-reduced-motion: reduce) {",
+    "  [data-hold-menu-popover] { animation: none !important; }",
+    "  [data-hold-menu-item] { transition: none !important; transform: none !important; }",
+    "}",
+  ].join("\n");
+  document.head.appendChild(styleEl);
+}
 
 function useResolvedDark(scheme: HoldMenuTheme["colorScheme"]): boolean {
   const [systemDark, setSystemDark] = useState<boolean>(() => {
@@ -159,9 +182,22 @@ function HoldMenuWebCore({
   const colors = useMemo(() => resolveWebColors(mergedTheme, dark), [mergedTheme, dark]);
 
   const triggerRef = useRef<HTMLDivElement | null>(null);
+  const virtualAnchorRef = useRef<HTMLDivElement | null>(null);
   const [stage, setStage] = useState<HoldMenuStage>("resting");
   const [activeMenu, setActiveMenu] = useState<NormalizedMenu | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [useVirtualAnchor, setUseVirtualAnchor] = useState(false);
+
+  const clearVirtualAnchor = useCallback(() => {
+    if (virtualAnchorRef.current) {
+      virtualAnchorRef.current.remove();
+      virtualAnchorRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    ensureWebStyles();
+  }, []);
 
   const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -200,6 +236,8 @@ function HoldMenuWebCore({
       }
       setActiveMenu(null);
       setHoveredId(null);
+      clearVirtualAnchor();
+      setUseVirtualAnchor(false);
       setStage("resting");
       controller?._setStage(itemKey, "resting");
       const target =
@@ -210,41 +248,116 @@ function HoldMenuWebCore({
       onClose?.(reason);
       return true;
     },
-    [activeMenu, cancelTouchTimer, closeFromOutside, controller, itemKey, onClose, returnFocusRef, stage],
+    [
+      activeMenu,
+      cancelTouchTimer,
+      clearVirtualAnchor,
+      closeFromOutside,
+      controller,
+      itemKey,
+      onClose,
+      returnFocusRef,
+      stage,
+    ],
   );
 
   closeRef.current = () => {
     closeInternal("dismissed");
   };
 
-  const openInternal = useCallback((): boolean => {
-    if (disabled) return false;
-    const config: HoldMenuConfig | null =
-      lazyGetMenuRef.current !== undefined
-        ? lazyGetMenuRef.current()
-        : { actions: actionsRef.current, reactions: reactionsRef.current };
-    if (config === null) return false;
-    const normalized = normalizeMenu({
-      config,
-      token: 1,
-      theme: mergedTheme,
+  const openInternal = useCallback(
+    (pointer?: { x: number; y: number }): boolean => {
+      if (disabled) return false;
+      const config: HoldMenuConfig | null =
+        lazyGetMenuRef.current !== undefined
+          ? lazyGetMenuRef.current()
+          : { actions: actionsRef.current, reactions: reactionsRef.current };
+      if (config === null) return false;
+      const normalized = normalizeMenu({
+        config,
+        token: 1,
+        theme: mergedTheme,
+        labels,
+        androidIconFont: provider?.androidIconFont,
+      });
+      if (normalized.isEmpty) return false;
+
+      if (activeWebCloser && activeWebCloser !== closeFromOutside) {
+        activeWebCloser();
+      }
+      activeWebCloser = closeFromOutside;
+
+      // When a tall trigger fills the viewport and leaves no room above or below,
+      // attach a temporary body-level anchor at the pointer (or visible trigger midpoint)
+      // so React Aria escapes transformed ancestors (e.g. inverted FlatLists) and never
+      // collapses the popover height into the remaining sliver.
+      let anchoredToPoint = false;
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (
+        typeof window !== "undefined" &&
+        typeof document !== "undefined" &&
+        rect &&
+        (rect.width > 0 || rect.height > 0) &&
+        window.innerHeight > 0
+      ) {
+        const vh = window.innerHeight;
+        const vw = window.innerWidth;
+        const spaceBelow = vh - rect.bottom;
+        const spaceAbove = rect.top;
+        if (spaceBelow < MIN_POPOVER_ROOM_PX && spaceAbove < MIN_POPOVER_ROOM_PX) {
+          const isRtl = document.documentElement.dir === "rtl";
+          const alignRight = alignment === "trailing" ? !isRtl : isRtl;
+          const rawX = alignRight ? rect.right : rect.left;
+          const x = Math.min(Math.max(rawX, 16), Math.max(16, vw - 16));
+          let y: number;
+          if (pointer) {
+            y = Math.min(Math.max(pointer.y, 16), Math.max(16, vh - 16));
+          } else {
+            const visTop = Math.max(rect.top, 16);
+            const visBottom = Math.min(rect.bottom, vh - 16);
+            y = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
+          }
+          clearVirtualAnchor();
+          const anchorEl = document.createElement("div");
+          anchorEl.setAttribute("aria-hidden", "true");
+          anchorEl.style.position = "fixed";
+          anchorEl.style.left = `${x}px`;
+          anchorEl.style.top = `${y}px`;
+          anchorEl.style.width = "1px";
+          anchorEl.style.height = "1px";
+          anchorEl.style.pointerEvents = "none";
+          anchorEl.style.opacity = "0";
+          document.body.appendChild(anchorEl);
+          virtualAnchorRef.current = anchorEl;
+          anchoredToPoint = true;
+        }
+      }
+      if (!anchoredToPoint) {
+        clearVirtualAnchor();
+      }
+      setUseVirtualAnchor(anchoredToPoint);
+
+      onHoldStart?.();
+      setActiveMenu(normalized);
+      setStage("open");
+      controller?._setStage(itemKey, "open");
+      onOpen?.();
+      return true;
+    },
+    [
+      alignment,
+      clearVirtualAnchor,
+      closeFromOutside,
+      controller,
+      disabled,
+      itemKey,
       labels,
-      androidIconFont: provider?.androidIconFont,
-    });
-    if (normalized.isEmpty) return false;
-
-    if (activeWebCloser && activeWebCloser !== closeFromOutside) {
-      activeWebCloser();
-    }
-    activeWebCloser = closeFromOutside;
-
-    onHoldStart?.();
-    setActiveMenu(normalized);
-    setStage("open");
-    controller?._setStage(itemKey, "open");
-    onOpen?.();
-    return true;
-  }, [closeFromOutside, controller, disabled, itemKey, labels, mergedTheme, onHoldStart, onOpen, provider?.androidIconFont]);
+      mergedTheme,
+      onHoldStart,
+      onOpen,
+      provider?.androidIconFont,
+    ],
+  );
 
   const openAsync = useCallback(async () => openInternal(), [openInternal]);
   const closeAsync = useCallback(async () => closeInternal("dismissed"), [closeInternal]);
@@ -264,12 +377,13 @@ function HoldMenuWebCore({
   useEffect(() => {
     return () => {
       cancelTouchTimer();
+      clearVirtualAnchor();
       if (activeWebCloser === closeFromOutside) {
         activeWebCloser = null;
       }
       controller?._setStage(itemKey, "resting");
     };
-  }, [cancelTouchTimer, closeFromOutside, controller, itemKey]);
+  }, [cancelTouchTimer, clearVirtualAnchor, closeFromOutside, controller, itemKey]);
 
   const handleContextMenu = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -277,7 +391,7 @@ function HoldMenuWebCore({
       event.preventDefault();
       // Suppress Android Chrome's delayed contextmenu event right after touch long-press already opened.
       if (stage === "open" || Date.now() - lastTouchOpenAtRef.current < 600) return;
-      openInternal();
+      openInternal({ x: event.clientX, y: event.clientY });
     },
     [disabled, openInternal, stage],
   );
@@ -297,12 +411,16 @@ function HoldMenuWebCore({
     (event: PointerEvent<HTMLDivElement>) => {
       if (disabled || event.pointerType !== "touch") return;
       cancelTouchTimer();
-      touchStartRef.current = { x: event.clientX, y: event.clientY };
+      const startPoint = { x: event.clientX, y: event.clientY };
+      touchStartRef.current = startPoint;
       setStage("waiting");
       controller?._setStage(itemKey, "waiting");
       touchTimerRef.current = setTimeout(() => {
         touchTimerRef.current = null;
-        if (openInternal()) {
+        if (typeof window !== "undefined") {
+          window.getSelection?.()?.removeAllRanges?.();
+        }
+        if (openInternal(startPoint)) {
           lastTouchOpenAtRef.current = Date.now();
         } else {
           setStage("resting");
@@ -385,7 +503,22 @@ function HoldMenuWebCore({
           flexDirection: "column",
           ...wrapperFlatStyle,
           WebkitTouchCallout: "none",
-          userSelect: stage === "waiting" ? "none" : wrapperFlatStyle?.userSelect,
+          WebkitUserSelect:
+            stage !== "resting"
+              ? "none"
+              : (wrapperFlatStyle?.WebkitUserSelect as CSSProperties["WebkitUserSelect"]),
+          userSelect: stage !== "resting" ? "none" : wrapperFlatStyle?.userSelect,
+          transition: "transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1), filter 160ms ease",
+          transform: isOpen
+            ? "scale(1.015)"
+            : stage === "waiting"
+              ? "scale(0.985)"
+              : wrapperFlatStyle?.transform,
+          filter: isOpen
+            ? dark
+              ? "drop-shadow(0 8px 22px rgba(0, 0, 0, 0.45))"
+              : "drop-shadow(0 6px 18px rgba(0, 0, 0, 0.16))"
+            : wrapperFlatStyle?.filter,
         }}
         tabIndex={disabled ? undefined : 0}
       >
@@ -394,6 +527,7 @@ function HoldMenuWebCore({
 
       <Popover
         containerPadding={12}
+        data-hold-menu-popover=""
         isOpen={isOpen}
         offset={8}
         onOpenChange={(nextOpen) => {
@@ -411,7 +545,7 @@ function HoldMenuWebCore({
           gap: 8,
           fontFamily,
         }}
-        triggerRef={triggerRef}
+        triggerRef={useVirtualAnchor ? virtualAnchorRef : triggerRef}
       >
         {showReactions && activeMenu?.reactions && (
           <Toolbar
@@ -420,6 +554,7 @@ function HoldMenuWebCore({
             style={{
               display: "inline-flex",
               alignItems: "center",
+              flexShrink: 0,
               gap: 4,
               padding: "6px 8px",
               borderRadius: barRadius,
@@ -524,7 +659,9 @@ function HoldMenuWebCore({
               backdropFilter: "blur(20px)",
               WebkitBackdropFilter: "blur(20px)",
               outline: "none",
-              overflow: "hidden",
+              overflowX: "hidden",
+              overflowY: "auto",
+              maxHeight: "min(60vh, 420px)",
             }}
           >
             {activeMenu.sections.map((section, sectionIdx) => (

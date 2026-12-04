@@ -95,6 +95,29 @@ test("opens via right-click, picks reaction & action, passes axe-core, and works
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(430);
+  await page.keyboard.press("Escape");
+
+  // Restore LTR and verify an expanded tall message (> viewport height) opens a full-height menu.
+  await page.evaluate(() => {
+    document.documentElement.dir = "ltr";
+  });
+  const readMore = page.getByText("Read more").first();
+  await readMore.scrollIntoViewIfNeeded();
+  await readMore.click();
+  const tallItem = page.locator("[data-hold-menu-item]", { hasText: "Stop 15" }).first();
+  await tallItem.scrollIntoViewIfNeeded();
+  const tallBox = await tallItem.boundingBox();
+  expect(tallBox).not.toBeNull();
+  await page.mouse.click(
+    tallBox!.x + 100,
+    Math.min(Math.max(tallBox!.y + 120, 160), 500),
+    { button: "right" },
+  );
+  const tallActionsBox = await page.locator("[data-hold-menu-actions]").boundingBox();
+  expect(tallActionsBox).not.toBeNull();
+  expect(tallActionsBox!.height).toBeGreaterThanOrEqual(120);
+  await expect(page.locator('[data-hold-menu-action="reply"]')).toBeVisible();
+  await page.keyboard.press("Escape");
 
   expect(consoleErrors).toEqual([]);
 });

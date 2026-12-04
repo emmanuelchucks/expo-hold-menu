@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,6 +17,45 @@ import { HoldMenu, HoldMenuPressable } from "expo-hold-menu";
 import type { HoldMenuConfig } from "expo-hold-menu";
 import { INITIAL_MESSAGES, QUICK_EMOJIS } from "./data";
 import type { ChatMessage } from "./data";
+
+const EXTRA_WEB_EMOJIS = [
+  "🔥", "🎉", "🙌", "👏", "💯", "🚀", "🥳", "😎",
+  "🤔", "🤯", "😴", "🫶", "✨", "⚡", "🎯", "💡",
+  "🌍", "☕", "🍛", "⚽", "🎵", "📸", "🛠️", "🧠",
+] as const;
+
+type WebIconName = "reply" | "copy" | "pin" | "unpin" | "edit" | "delete";
+
+const WEB_ICON_PATHS: Record<WebIconName, string[]> = {
+  reply: ["M9 17l-5-5 5-5", "M20 18v-2a4 4 0 0 0-4-4H4"],
+  copy: [
+    "M8 8m0 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z",
+    "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
+  ],
+  pin: ["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1h.5a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-9a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5H8a1 1 0 0 1 1 1z"],
+  unpin: ["M12 17v5", "M2 2l20 20", "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h11", "M15 9.34V7a1 1 0 0 1 1-1h.5a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-8.17"],
+  edit: ["M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"],
+  delete: ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"],
+};
+
+function webActionIcon(name: WebIconName) {
+  if (Platform.OS !== "web") return undefined;
+  return createElement(
+    "svg",
+    {
+      width: 16,
+      height: 16,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 1.85,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": true,
+    },
+    ...WEB_ICON_PATHS[name].map((d, i) => createElement("path", { key: i, d })),
+  );
+}
 
 interface ChatScreenProps {
   dark: boolean;
@@ -65,6 +105,7 @@ export function ChatScreen({
   const [draft, setDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [webEmojiTargetId, setWebEmojiTargetId] = useState<string | null>(null);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -159,7 +200,12 @@ export function ChatScreen({
           selected,
           moreButton: "native",
           onSelect: ({ emoji }) => toggleReaction(msg.id, emoji),
-          onMorePress: () => onLog(`More emoji pressed on ${msg.id}`),
+          onMorePress: () => {
+            if (Platform.OS === "web") {
+              setWebEmojiTargetId(msg.id);
+            }
+            onLog(`More emoji pressed on ${msg.id}`);
+          },
         },
         actions: [
           {
@@ -168,7 +214,7 @@ export function ChatScreen({
               {
                 id: "reply",
                 title: "Reply",
-                icon: { ios: "arrowshape.turn.up.left", android: "reply", web: "↩" },
+                icon: { ios: "arrowshape.turn.up.left", android: "reply", web: webActionIcon("reply") },
                 onPress: () => {
                   setReplyingTo(msg);
                   onLog(`Reply to ${msg.id}`);
@@ -177,14 +223,24 @@ export function ChatScreen({
               {
                 id: "copy",
                 title: "Copy",
-                icon: { ios: "doc.on.doc", android: "copy", web: "⧉" },
-                onPress: () => onLog(`Copied ${msg.id}`),
+                icon: { ios: "doc.on.doc", android: "copy", web: webActionIcon("copy") },
+                onPress: () => {
+                  if (Platform.OS === "web") {
+                    const nav = globalThis.navigator as { clipboard?: { writeText?: (t: string) => Promise<void> } } | undefined;
+                    void nav?.clipboard?.writeText?.(msg.text).catch(() => {});
+                  }
+                  onLog(`Copied ${msg.id}`);
+                },
               },
               {
                 id: "pin",
                 title: msg.pinned ? "Unpin" : "Pin",
                 checked: msg.pinned,
-                icon: { ios: msg.pinned ? "pin.slash" : "pin", android: msg.pinned ? "unpin" : "pin", web: "📌" },
+                icon: {
+                  ios: msg.pinned ? "pin.slash" : "pin",
+                  android: msg.pinned ? "unpin" : "pin",
+                  web: webActionIcon(msg.pinned ? "unpin" : "pin"),
+                },
                 onPress: () => togglePin(msg.id),
               },
               ...(msg.canEdit
@@ -192,7 +248,7 @@ export function ChatScreen({
                     {
                       id: "edit",
                       title: "Edit",
-                      icon: { ios: "pencil", android: "edit" as const, web: "✎" },
+                      icon: { ios: "pencil", android: "edit" as const, web: webActionIcon("edit") },
                       onPress: () => onLog(`Edit ${msg.id}`),
                     },
                   ]
@@ -206,7 +262,7 @@ export function ChatScreen({
                 id: "delete",
                 title: "Delete",
                 role: "destructive",
-                icon: { ios: "trash", android: "delete", web: "🗑" },
+                icon: { ios: "trash", android: "delete", web: webActionIcon("delete") },
                 onPress: () => deleteMessage(msg.id),
               },
             ],
@@ -347,6 +403,53 @@ export function ChatScreen({
           <Text style={styles.sendText}>Send</Text>
         </Pressable>
       </View>
+
+      {Platform.OS === "web" && (
+        <Modal
+          animationType="fade"
+          onRequestClose={() => setWebEmojiTargetId(null)}
+          transparent
+          visible={webEmojiTargetId !== null}
+        >
+          <Pressable
+            onPress={() => setWebEmojiTargetId(null)}
+            style={styles.webEmojiBackdrop}
+          >
+            <Pressable
+              onPress={(e) => e.stopPropagation()}
+              style={[
+                styles.webEmojiCard,
+                { backgroundColor: incomingBg, borderColor },
+              ]}
+            >
+              <View style={styles.webEmojiHeader}>
+                <Text style={[styles.webEmojiTitle, { color: incomingText }]}>
+                  Pick a reaction
+                </Text>
+                <Pressable onPress={() => setWebEmojiTargetId(null)}>
+                  <Text style={styles.replyCancel}>✕</Text>
+                </Pressable>
+              </View>
+              <View style={styles.webEmojiGrid}>
+                {EXTRA_WEB_EMOJIS.map((emoji) => (
+                  <Pressable
+                    key={emoji}
+                    onPress={() => {
+                      if (webEmojiTargetId) {
+                        toggleReaction(webEmojiTargetId, emoji);
+                      }
+                      setWebEmojiTargetId(null);
+                    }}
+                    style={styles.webEmojiCell}
+                  >
+                    <Text style={styles.webEmojiGlyph}>{emoji}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -410,4 +513,43 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   sendText: { color: "#FFFFFF", fontWeight: "600", fontSize: 14 },
+  webEmojiBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.36)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+  webEmojiCard: {
+    width: "100%",
+    maxWidth: 320,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  webEmojiHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  webEmojiTitle: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  webEmojiGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  webEmojiCell: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  webEmojiGlyph: {
+    fontSize: 22,
+  },
 });

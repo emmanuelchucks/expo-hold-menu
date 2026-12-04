@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -75,12 +76,19 @@ function AppShell() {
 
   const [headerHeight, setHeaderHeight] = useState(0);
 
+  const outerBg = dark ? "#08090C" : "#E5E7EB";
+
   return (
     <HoldMenuProvider keyboardAdapter={keyboardAdapter} theme={selectedTheme}>
-      <SafeAreaView
-        edges={["top", "left", "right"]}
-        style={[styles.safe, { backgroundColor: headerBg }]}
-      >
+      <View style={[styles.webBackdrop, Platform.OS === "web" && { backgroundColor: outerBg }]}>
+        <SafeAreaView
+          edges={["top", "left", "right"]}
+          style={[
+            styles.safe,
+            { backgroundColor: headerBg },
+            Platform.OS === "web" && [styles.webShell, { borderColor }],
+          ]}
+        >
         <StatusBar style={dark ? "light" : "dark"} />
         <View
           onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
@@ -145,12 +153,23 @@ function AppShell() {
           )}
           {tab === "stress" && <StressLabScreen dark={dark} onLog={handleLog} />}
         </View>
-      </SafeAreaView>
+        </SafeAreaView>
+      </View>
     </HoldMenuProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  webBackdrop: {
+    flex: 1,
+  },
+  webShell: {
+    width: "100%",
+    maxWidth: 680,
+    alignSelf: "center",
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
   safe: {
     flex: 1,
   },
