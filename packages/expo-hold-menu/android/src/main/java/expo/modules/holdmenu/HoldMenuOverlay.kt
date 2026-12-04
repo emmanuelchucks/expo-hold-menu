@@ -49,6 +49,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +83,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -169,6 +171,8 @@ class HoldMenuOverlay(
   private var closing by mutableStateOf(false)
   private var handedOff by mutableStateOf(false)
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
+  private var sheetTopPx by mutableStateOf<Float?>(null)
+  private var frozenClosingLift = 0f
   private var highlighted by mutableStateOf<String?>(null)
   private var back by mutableStateOf<Rect?>(null)
   private var backClip by mutableStateOf<Rect?>(null)
@@ -193,6 +197,7 @@ class HoldMenuOverlay(
   }
 
   private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
+  private val hostScreenOrigin = IntArray(2).also { hostContainer.getLocationOnScreen(it) }
   private val windowSize = HoldMenuSize(
     hostContainer.width / density.toDouble(),
     hostContainer.height / density.toDouble(),
@@ -280,6 +285,7 @@ class HoldMenuOverlay(
   fun close(pick: HoldMenuPick?, fade: Boolean = false) {
     if (closing) return
     picked = pick
+    frozenClosingLift = placement?.let { computeSheetLift(it, sheetTopPx) } ?: 0f
     val candidate = if (fade || reduceMotion) null else restingFrame()
     val clip = if (candidate != null) (restingClip() ?: sourceClip) else null
     val visibleBack = if (candidate != null && clip != null && candidate.bottom > clip.top && candidate.top < clip.bottom) {
@@ -396,6 +402,24 @@ class HoldMenuOverlay(
 
   private fun registerItem(item: OverlayItem, coords: LayoutCoordinates) {
     items[item.id] = item to coords
+  }
+
+  /**
+   * Computes upward translation (<= 0 px) to keep the lifted bubble and reaction bar visible
+   * above the "+" emoji sheet, clamped so the reaction bar never crosses the top safe viewport.
+   */
+  private fun computeSheetLift(shown: HoldMenuPlacement, sheetTop: Float?): Float {
+    if (sheetTop == null) return 0f
+    val copyBottom = ((shown.copy.y + shown.copy.height) * density).toFloat()
+    val topBound = if (offer.hasReactions && shown.bar != null) {
+      (shown.bar.y * density).toFloat()
+    } else {
+      (shown.copy.y * density).toFloat()
+    }
+    val viewportTop = (shown.viewport.y * density).toFloat()
+    val gapPx = (HoldMenuLayoutOptions.DEFAULT.gap * density).toFloat()
+    val wanted = min(0f, sheetTop - gapPx - copyBottom)
+    return max(wanted, viewportTop - topBound)
   }
 
   @OptIn(ExperimentalComposeUiApi::class)
@@ -581,6 +605,11 @@ class HoldMenuOverlay(
       )
 
       layout(constraints.maxWidth, constraints.maxHeight) {
+        fun currentLiftY(p: Float): Float {
+          if (reduceMotion) return 0f
+          return if (closing) frozenClosingLift * p else computeSheetLift(shown, sheetTopPx)
+        }
+
         fun copyNow(): Pair<Offset, Float> {
           val p = progress.value.coerceIn(0f, 1f)
           val end = back
@@ -600,8 +629,9 @@ class HoldMenuOverlay(
         copyPlaceable.placeWithLayer(0, 0) {
           val p = progress.value.coerceIn(0f, 1f)
           val (center, scale) = copyNow()
+          val liftY = currentLiftY(p)
           translationX = center.x - w / 2f
-          translationY = center.y - h / 2f
+          translationY = center.y - h / 2f + liftY
           scaleX = scale
           scaleY = scale
           val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
@@ -614,6 +644,7 @@ class HoldMenuOverlay(
           placeable: androidx.compose.ui.layout.Placeable,
           rect: HoldMenuRect?,
           visibility: Float,
+          followsSheetLift: Boolean,
         ) {
           if (rect == null || placeable.width == 0 || placeable.height == 0) return
           val x = px(rect.x)
@@ -646,8 +677,9 @@ class HoldMenuOverlay(
             } else {
               clampedStartY + (restingY - clampedStartY) * p
             }
+            val liftY = if (followsSheetLift) currentLiftY(p) else 0f
             translationX = if (reduceMotion) 0f else (nowX - restingX)
-            translationY = if (reduceMotion) 0f else (nowY - restingY)
+            translationY = (if (reduceMotion) 0f else (nowY - restingY)) + liftY
             val grown = if (reduceMotion) 1f else (SURFACE_FROM + (1f - SURFACE_FROM) * p)
             scaleX = grown
             scaleY = grown
@@ -661,8 +693,8 @@ class HoldMenuOverlay(
           }
         }
 
-        placePanel(barPlaceable, shown.bar, visibility = 1f)
-        placePanel(actionsPlaceable, shown.actions, visibility = actionsVisibility)
+        placePanel(barPlaceable, shown.bar, visibility = 1f, followsSheetLift = true)
+        placePanel(actionsPlaceable, shown.actions, visibility = actionsVisibility, followsSheetLift = false)
       }
     }
   }
@@ -992,6 +1024,9 @@ class HoldMenuOverlay(
       skipPartiallyExpanded = false,
       confirmValueChange = { emojiSheet != EmojiSheetState.GOING || it == SheetValue.Hidden },
     )
+    DisposableEffect(Unit) {
+      onDispose { sheetTopPx = null }
+    }
     LaunchedEffect(emojiSheet) {
       if (emojiSheet == EmojiSheetState.GOING) {
         sheetState.hide()
@@ -1013,7 +1048,20 @@ class HoldMenuOverlay(
       dragHandle = null,
     ) {
       val nestedInterop = rememberNestedScrollInteropConnection()
-      Column(Modifier.fillMaxSize()) {
+      Column(
+        Modifier
+          .fillMaxSize()
+          .onGloballyPositioned { coords ->
+            if (
+              coords.isAttached &&
+              coords.size.height > 0 &&
+              emojiSheet == EmojiSheetState.UP &&
+              runCatching { sheetState.requireOffset() }.isSuccess
+            ) {
+              sheetTopPx = coords.positionOnScreen().y - hostScreenOrigin[1].toFloat()
+            }
+          },
+      ) {
         Box(
           Modifier
             .fillMaxWidth()
