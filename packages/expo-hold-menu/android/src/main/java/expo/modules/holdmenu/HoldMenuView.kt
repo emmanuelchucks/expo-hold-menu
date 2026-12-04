@@ -30,8 +30,11 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import androidx.lifecycle.LifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
+import com.facebook.react.uimanager.ReactOverflowView
 import com.facebook.react.uimanager.events.NativeGestureUtil
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -225,17 +228,23 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun computeSourceClipRect(hostContainer: ViewGroup): Rect {
-    val loc = IntArray(2)
-    hostContainer.getLocationInWindow(loc)
-    val clip = Rect(loc[0], loc[1], loc[0] + hostContainer.width, loc[1] + hostContainer.height)
+    val hostRect = mapViewBoundsToWindow(hostContainer)
+    val clip = Rect(hostRect)
     var cursor = parent
     while (cursor is ViewGroup && cursor !== hostContainer) {
-      if (cursor.clipChildren) {
-        cursor.getLocationInWindow(loc)
-        val rect = Rect(loc[0], loc[1], loc[0] + cursor.width, loc[1] + cursor.height)
+      // React Native's ReactScrollView and ReactViewGroup set clipChildren = false and clip via
+      // ReactOverflowView.overflow ("hidden" | "scroll"), so check both RN overflow and Android view clipping.
+      val overflowClips = (cursor as? ReactOverflowView)?.overflow.let {
+        it == "hidden" || it == "scroll"
+      }
+      val clips = overflowClips ||
+        cursor.clipChildren ||
+        cursor is ScrollView ||
+        cursor is HorizontalScrollView
+      if (clips) {
+        val rect = mapViewBoundsToWindow(cursor)
         if (!clip.intersect(rect)) {
-          hostContainer.getLocationInWindow(loc)
-          return Rect(loc[0], loc[1], loc[0] + hostContainer.width, loc[1] + hostContainer.height)
+          return hostRect
         }
       }
       cursor = cursor.parent
@@ -500,7 +509,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       ceil(windowHeightPx / HoldMenuLayoutOptions.DEFAULT.minScale).toInt(),
       maxOf(0, -frame.top) + windowHeightPx,
     )
-    val hardCapPx = STRIP_PX * 4
+    val hardCapPx = MAX_CAPTURE_PX
     val maxCaptureHeightPx: Int? = if (frame.height() > hardCapPx) {
       min(hardCapPx, maxOf(neededHeightPx, STRIP_PX))
     } else {
@@ -613,26 +622,27 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * Maps all four corners through ancestor matrices so inverted lists (scaleY = -1) and
    * transformed containers report accurate positive-width/height window bounds.
    */
-  private fun computeWindowFrame(): Rect = mapBoundsToWindow(includeSelfMatrix = true)
+  private fun computeWindowFrame(): Rect = mapViewBoundsToWindow(this, includeSelfMatrix = true)
 
   /**
    * Maps the unscaled local bounds directly through ancestor matrices without mutating `scaleX`/`scaleY`,
    * avoiding a 0.96 -> 1.0 -> 0.96 visual pop on async capture paths.
    */
-  private fun computeUnscaledWindowFrame(): Rect = mapBoundsToWindow(includeSelfMatrix = false)
+  private fun computeUnscaledWindowFrame(): Rect = mapViewBoundsToWindow(this, includeSelfMatrix = false)
 
-  private fun mapBoundsToWindow(includeSelfMatrix: Boolean): Rect {
-    val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+  private fun mapViewBoundsToWindow(target: View, includeSelfMatrix: Boolean = true): Rect {
+    val rect = RectF(0f, 0f, target.width.toFloat(), target.height.toFloat())
     val matrix = Matrix()
     if (includeSelfMatrix) {
-      matrix.set(this.matrix)
+      matrix.set(target.matrix)
     }
-    matrix.postTranslate(left.toFloat() - scrollX.toFloat(), top.toFloat() - scrollY.toFloat())
+    matrix.postTranslate(target.left.toFloat(), target.top.toFloat())
     matrix.mapRect(rect)
-    var current: View? = parent as? View
+    var current: View? = target.parent as? View
     while (current != null && current !== rootView) {
-      matrix.set(current.matrix)
-      matrix.postTranslate(current.left.toFloat() - current.scrollX.toFloat(), current.top.toFloat() - current.scrollY.toFloat())
+      matrix.setTranslate(-current.scrollX.toFloat(), -current.scrollY.toFloat())
+      matrix.postConcat(current.matrix)
+      matrix.postTranslate(current.left.toFloat(), current.top.toFloat())
       matrix.mapRect(rect)
       current = current.parent as? View
     }
@@ -700,35 +710,23 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   @androidx.annotation.RequiresApi(29)
   private fun renderStripsApi29(captureHeight: Int): List<Bitmap> {
-    val pictureNode = RenderNode("hold-menu-picture")
-    pictureNode.setPosition(0, 0, width, captureHeight)
-    val canvas = pictureNode.beginRecording()
-    draw(canvas)
-    pictureNode.endRecording()
-
-    val stripNode = RenderNode("hold-menu-strip")
-    return try {
-      (0 until captureHeight step STRIP_PX).map { top ->
-        renderOneStrip(stripNode, pictureNode, top, min(STRIP_PX, captureHeight - top))
-          ?: return emptyList()
-      }
-    } finally {
-      stripNode.discardDisplayList()
-      pictureNode.discardDisplayList()
+    return (0 until captureHeight step STRIP_PX).map { top ->
+      renderOneStrip(top, min(STRIP_PX, captureHeight - top)) ?: return emptyList()
     }
   }
 
   @androidx.annotation.RequiresApi(29)
   private fun renderOneStrip(
-    stripNode: RenderNode,
-    pictureNode: RenderNode,
     top: Int,
     stripHeight: Int,
   ): Bitmap? {
+    // Record each strip into its own fresh RenderNode rather than reusing a RenderNode across
+    // destroyed HardwareRenderer instances (which can drop subsequent strips past the first slice).
+    val stripNode = RenderNode("hold-menu-strip-$top")
     stripNode.setPosition(0, 0, width, stripHeight)
-    val canvas = stripNode.beginRecording()
+    val canvas = stripNode.beginRecording(width, stripHeight)
     canvas.translate(0f, -top.toFloat())
-    canvas.drawRenderNode(pictureNode)
+    draw(canvas)
     stripNode.endRecording()
 
     val reader = ImageReader.newInstance(
@@ -757,6 +755,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     } finally {
       renderer.destroy()
       reader.close()
+      stripNode.discardDisplayList()
     }
   }
 
@@ -883,6 +882,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     private const val REST_BEFORE_SHRINK_MS = 150L
     private const val AT_REST_CAP_MS = 150L
     private const val LAZY_MENU_TIMEOUT_MS = 1000L
-    private const val STRIP_PX = 4096
+    private const val STRIP_PX = 2048
+    private const val MAX_CAPTURE_PX = 16384
   }
 }

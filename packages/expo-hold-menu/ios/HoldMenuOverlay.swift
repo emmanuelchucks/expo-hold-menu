@@ -883,17 +883,21 @@ final class HoldMenuOverlay: UIView {
 
   private func choose(_ item: HoldMenuItem) {
     guard !phase.isClosingOrClosed else { return }
+    let directTap = slide == nil
     switch item {
     case .anyEmoji:
       guard let reactions = offer.reactions else { return }
       if effectiveMoreMode(for: reactions) == .native {
         startTypingEmoji()
       } else {
+        if directTap && theme.hapticsEnabled { tick.selectionChanged() }
         close(picked: .more)
       }
     case .emoji(let emoji):
+      if directTap && theme.hapticsEnabled { tick.selectionChanged() }
       close(picked: .emoji(emoji))
     case .action(let id):
+      if directTap && theme.hapticsEnabled { tick.selectionChanged() }
       close(picked: .action(id))
     }
   }

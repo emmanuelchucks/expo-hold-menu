@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { HoldMenu, HoldMenuPressable } from "expo-hold-menu";
 import type { HoldMenuConfig } from "expo-hold-menu";
 import { INITIAL_MESSAGES, QUICK_EMOJIS } from "./data";
@@ -17,6 +19,7 @@ import type { ChatMessage } from "./data";
 
 interface ChatScreenProps {
   dark: boolean;
+  headerHeight?: number;
   keyboardPaused?: boolean;
   onLog: (event: string) => void;
 }
@@ -49,12 +52,30 @@ function ReactionChip({
   );
 }
 
-export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenProps) {
+export function ChatScreen({
+  dark,
+  headerHeight = 96,
+  keyboardPaused = false,
+  onLog,
+}: ChatScreenProps) {
+  const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [animatedReactions, setAnimatedReactions] = useState<Record<string, boolean>>({});
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [draft, setDraft] = useState("");
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const toggleExpanded = useCallback(
     (msgId: string) => {
@@ -206,9 +227,9 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
       enabled={!keyboardPaused}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 96 : 0}
+      keyboardVerticalOffset={insets.top + headerHeight}
       style={[styles.container, { backgroundColor: bg }]}
     >
       <FlatList
@@ -303,7 +324,16 @@ export function ChatScreen({ dark, keyboardPaused = false, onLog }: ChatScreenPr
         </View>
       )}
 
-      <View style={[styles.composer, { backgroundColor: inputBg, borderTopColor: borderColor }]}>
+      <View
+        style={[
+          styles.composer,
+          {
+            backgroundColor: inputBg,
+            borderTopColor: borderColor,
+            paddingBottom: keyboardVisible ? 10 : Math.max(10, insets.bottom),
+          },
+        ]}
+      >
         <TextInput
           onChangeText={setDraft}
           onSubmitEditing={sendDraft}

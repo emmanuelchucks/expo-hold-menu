@@ -1,16 +1,14 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   Keyboard,
-  Platform,
   Pressable,
-  SafeAreaView,
-  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   useColorScheme,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { HoldMenuProvider } from "expo-hold-menu";
 import type { HoldMenuKeyboardAdapter } from "expo-hold-menu";
 import { ChatScreen } from "./ChatScreen";
@@ -29,6 +27,15 @@ const TABS: Array<{ id: TabId; label: string }> = [
 ];
 
 export function App() {
+  return (
+    <SafeAreaProvider>
+      <AppShell />
+    </SafeAreaProvider>
+  );
+}
+
+function AppShell() {
+  const insets = useSafeAreaInsets();
   const systemScheme = useColorScheme();
   const [tab, setTab] = useState<TabId>("chat");
   const [themeKey, setThemeKey] = useState<string>("system");
@@ -66,11 +73,19 @@ export function App() {
   const text = dark ? "#F3F4F6" : "#111827";
   const subtext = dark ? "#9CA3AF" : "#6B7280";
 
+  const [headerHeight, setHeaderHeight] = useState(0);
+
   return (
     <HoldMenuProvider keyboardAdapter={keyboardAdapter} theme={selectedTheme}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: headerBg }]}>
+      <SafeAreaView
+        edges={["top", "left", "right"]}
+        style={[styles.safe, { backgroundColor: headerBg }]}
+      >
         <StatusBar style={dark ? "light" : "dark"} />
-        <View style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}>
+        <View
+          onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+          style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}
+        >
           {tab === "chat" ? (
             <View style={styles.chatTitleRow}>
               <View style={styles.avatar}>
@@ -110,9 +125,14 @@ export function App() {
           </View>
         </View>
 
-        <View style={styles.body}>
+        <View style={[styles.body, tab !== "chat" && { paddingBottom: insets.bottom }]}>
           {tab === "chat" && (
-            <ChatScreen dark={dark} keyboardPaused={keyboardPaused} onLog={handleLog} />
+            <ChatScreen
+              dark={dark}
+              headerHeight={headerHeight}
+              keyboardPaused={keyboardPaused}
+              onLog={handleLog}
+            />
           )}
           {tab === "primitives" && <PrimitivesScreen dark={dark} onLog={handleLog} />}
           {tab === "theme" && (
@@ -133,7 +153,6 @@ export function App() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    paddingTop: Platform.OS === "android" ? (RNStatusBar.currentHeight ?? 28) : 0,
   },
   header: {
     paddingHorizontal: 14,

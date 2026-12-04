@@ -46,6 +46,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -271,8 +272,7 @@ class HoldMenuOverlay(
 
   fun back() {
     when (emojiSheet) {
-      EmojiSheetState.NONE -> close(null)
-      EmojiSheetState.UP -> emojiSheet = EmojiSheetState.GOING
+      EmojiSheetState.NONE, EmojiSheetState.UP -> close(null)
       EmojiSheetState.GOING -> Unit
     }
   }
@@ -312,18 +312,36 @@ class HoldMenuOverlay(
 
   private fun choose(item: OverlayItem) {
     if (closing) return
+    val directTap = slide == null
     when (item) {
       is OverlayItem.AnyEmoji -> {
         val reactions = offer.reactions ?: return
         if (reactions.moreButton == "native") {
           emojiSheet = EmojiSheetState.UP
         } else {
+          if (directTap && theme.hapticsEnabled) tickHaptic()
           close(HoldMenuPick.More)
         }
       }
-      is OverlayItem.Emoji -> close(HoldMenuPick.Emoji(item.emoji))
-      is OverlayItem.Action -> if (!item.disabled) close(HoldMenuPick.Action(item.actionId))
+      is OverlayItem.Emoji -> {
+        if (directTap && theme.hapticsEnabled) tickHaptic()
+        close(HoldMenuPick.Emoji(item.emoji))
+      }
+      is OverlayItem.Action -> if (!item.disabled) {
+        if (directTap && theme.hapticsEnabled) tickHaptic()
+        close(HoldMenuPick.Action(item.actionId))
+      }
     }
+  }
+
+  private fun tickHaptic() {
+    view.performHapticFeedback(
+      if (Build.VERSION.SDK_INT >= 34) {
+        HapticFeedbackConstants.SEGMENT_TICK
+      } else {
+        HapticFeedbackConstants.CLOCK_TICK
+      },
+    )
   }
 
   private fun itemAt(point: HoldMenuPoint): String? {
@@ -346,13 +364,7 @@ class HoldMenuOverlay(
     if (!now.move(HoldMenuPoint(dp(rawX), dp(rawY))) { itemAt(it) }) return
     highlighted = now.over
     if (now.over != null && theme.hapticsEnabled) {
-      view.performHapticFeedback(
-        if (Build.VERSION.SDK_INT >= 34) {
-          HapticFeedbackConstants.SEGMENT_TICK
-        } else {
-          HapticFeedbackConstants.CLOCK_TICK
-        },
-      )
+      tickHaptic()
     }
   }
 
@@ -389,8 +401,10 @@ class HoldMenuOverlay(
   @OptIn(ExperimentalComposeUiApi::class)
   @Composable
   private fun OverlayContent() {
-    val openMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 320f) }
-    val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 520f) }
+    // Official Material 3 StandardMotionTokens: DefaultSpatial (0.9f, 700f) on open,
+    // FastSpatial stiffness with critically damped settle (1.0f, 1400f) on close.
+    val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
+    val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -479,7 +493,7 @@ class HoldMenuOverlay(
     val hasReactions = offer.hasReactions
     val hasActions = offer.hasActions
     val actionsVisibility by animateFloatAsState(
-      targetValue = if (emojiSheet == EmojiSheetState.NONE) 1f else 0f,
+      targetValue = if (emojiSheet == EmojiSheetState.NONE && !closing) 1f else 0f,
       animationSpec = tween(durationMillis = if (reduceMotion) 0 else 160),
       label = "actionsVisibility",
     )
@@ -694,8 +708,11 @@ class HoldMenuOverlay(
           val centerY = if (fadingOut) targetCenterY else startCenterY + (targetCenterY - startCenterY) * p
           val scale = (if (fadingOut) rest else startScale + (rest - startScale) * p).coerceAtLeast(0.01f)
 
-          val localTop = h / 2f + (winTop - centerY) / scale
-          val localBottom = h / 2f + (winBottom - centerY) / scale
+          val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
+          val pivotY = h * pivotYFrac
+          val layerTop = centerY - h / 2f
+          val localTop = pivotY + (winTop - (layerTop + pivotY)) / scale
+          val localBottom = pivotY + (winBottom - (layerTop + pivotY)) / scale
 
           if (shown.arrangement != HoldMenuArrangement.CUT) {
             val aa = 2f * density / scale
@@ -819,7 +836,10 @@ class HoldMenuOverlay(
                   role = Role.Button
                   if (isSelected) selected = true
                 }
-                .clickable { choose(item) },
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = ripple(bounded = false, radius = (CELL / 2.0).dp),
+                ) { choose(item) },
               contentAlignment = Alignment.Center,
             ) {
               when (item) {
@@ -979,7 +999,10 @@ class HoldMenuOverlay(
       }
     }
     ModalBottomSheet(
-      onDismissRequest = { emojiSheet = EmojiSheetState.NONE },
+      onDismissRequest = {
+        emojiSheet = EmojiSheetState.NONE
+        close(null)
+      },
       sheetState = sheetState,
       sheetGesturesEnabled = emojiSheet == EmojiSheetState.UP,
       containerColor = resolvedColors.surface,
