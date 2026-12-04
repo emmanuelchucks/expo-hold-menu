@@ -133,7 +133,7 @@ For static cards or detail screens where JSX composition reads cleaner. Only `<H
   - **Android:** Opens a draggable Material 3 bottom sheet hosting Jetpack `EmojiPickerView` and lifts the bubble and reaction bar cleanly above it.
   - **Web:** Renders `+` when `onMorePress` is provided.
 - **Theming, Lifecycle & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
-  - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }`
+  - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }` — `"platform"` uses a clean dim scrim on iOS 26+ Liquid Glass (matching Apple Messages and Photos so glass refracts sharp underlying content), `UIBlurEffect` on pre-26 iOS, `RenderEffect` blur on Android 12+, and scrim on Android < 12; pass `"blur"` to force blur on iOS 26+.
   - `typography`: defaults differ naturally by platform (iOS: `titleSize: 17`, `emojiSize: 28`; Android: `titleSize: 16`, `emojiSize: 26`).
   - `labels`: localize `closeMenu`, `moreEmoji`, `reactWith(emoji)`, and `moreAction` across all platforms.
   - `returnFocusRef`: ref or getter (`() => ref`) restoring screen-reader focus on close.

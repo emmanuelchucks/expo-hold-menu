@@ -69,6 +69,17 @@ public struct HoldMenuStretch: Equatable, Sendable {
     return CGVector(dx: translation.dx / length * band, dy: translation.dy / length * band)
   }
 
+  /// Subtle area-preserving elastic deformation for iOS 26+ Liquid Glass surfaces during drag.
+  /// Elongates slightly along the dominant pull axis (up to ±4.5%) and springs back cleanly to (1, 1).
+  public static func glassSquash(for move: CGVector) -> CGSize {
+    let maxSquash: CGFloat = 0.045
+    let nx = min(abs(move.dx) / reach, 1)
+    let ny = min(abs(move.dy) / reach, 1)
+    let sx = 1 + maxSquash * (nx - 0.5 * ny)
+    let sy = 1 + maxSquash * (ny - 0.5 * nx)
+    return CGSize(width: sx, height: sy)
+  }
+
   /// Preview displacement along the drag, suppressing movement toward the action panel.
   public func pull(_ translation: CGVector) -> CGVector {
     var move = Self.rubberBand(translation)
@@ -192,8 +203,12 @@ public struct HoldMenuStretch: Equatable, Sendable {
 
 /// Damped harmonic spring stepped per display frame with sub-millisecond substepping.
 public struct HoldMenuSpring: Equatable, Sendable {
+  /// Pre-26 iOS context menu spring parameters.
   public static let omega: CGFloat = 12
   public static let damping: CGFloat = 0.82
+  /// iOS 26+ Liquid Glass spring parameters (livelier response and organic elastic rebound).
+  public static let liquidGlassOmega: CGFloat = 15.5
+  public static let liquidGlassDamping: CGFloat = 0.70
 
   public var value: CGFloat
   public var velocity: CGFloat
@@ -203,13 +218,18 @@ public struct HoldMenuSpring: Equatable, Sendable {
     self.velocity = velocity
   }
 
-  public mutating func step(toward aim: CGFloat, by time: CGFloat) {
+  public mutating func step(
+    toward aim: CGFloat,
+    by time: CGFloat,
+    omega: CGFloat = HoldMenuSpring.omega,
+    damping: CGFloat = HoldMenuSpring.damping
+  ) {
     guard time > 0 else { return }
     let steps = max(1, Int((time / 0.001).rounded(.up)))
     let dt = time / CGFloat(steps)
     for _ in 0..<steps {
-      let acceleration = -2 * Self.damping * Self.omega * velocity
-        - Self.omega * Self.omega * (value - aim)
+      let acceleration = -2 * damping * omega * velocity
+        - omega * omega * (value - aim)
       velocity += acceleration * dt
       value += velocity * dt
     }

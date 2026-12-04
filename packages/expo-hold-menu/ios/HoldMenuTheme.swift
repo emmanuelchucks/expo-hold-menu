@@ -73,6 +73,7 @@ struct HoldMenuPayloadRecord: Record {
 // MARK: - Resolved Runtime Models
 
 struct HoldMenuResolvedColors {
+  let isDark: Bool
   let surface: UIColor?
   let surfaceBorder: UIColor?
   let text: UIColor
@@ -92,6 +93,7 @@ struct HoldMenuResolvedColors {
     }
     let set = isDark ? record?.darkColors : record?.lightColors
     return HoldMenuResolvedColors(
+      isDark: isDark,
       surface: set?.surface,
       surfaceBorder: set?.surfaceBorder,
       text: set?.text ?? .label,
@@ -100,7 +102,7 @@ struct HoldMenuResolvedColors {
       highlight: set?.highlight ?? UIColor.label.withAlphaComponent(0.11),
       reactionSelected: set?.reactionSelected ?? UIColor.label.withAlphaComponent(0.14),
       separator: set?.separator ?? .separator,
-      scrim: set?.scrim ?? UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.22)
+      scrim: set?.scrim ?? UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.18)
     )
   }
 }

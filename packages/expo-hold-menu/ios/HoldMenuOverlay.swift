@@ -196,14 +196,15 @@ final class HoldMenuOverlay: UIView {
       stays.addSubview(panel)
     }
 
-    // Soft tactile lift shadow sits behind `copyClipHost` so the visible window mask never clips its blur.
+    // Soft lift shadow behind `copyClipHost` so the visible window mask never clips its blur.
+    // On iOS 26+ Liquid Glass, keep it whisper-light so it never muddies the refracting glass below.
     copyLiftShadow.isUserInteractionEnabled = false
     copyLiftShadow.bounds = CGRect(origin: .zero, size: from.size)
     copyLiftShadow.center = convert(CGPoint(x: from.midX, y: from.midY), to: stage)
     copyLiftShadow.layer.shadowColor = UIColor.black.cgColor
     copyLiftShadow.layer.shadowOpacity = 0.0
-    copyLiftShadow.layer.shadowRadius = 20
-    copyLiftShadow.layer.shadowOffset = CGSize(width: 0, height: 10)
+    copyLiftShadow.layer.shadowRadius = Self.hasGlass ? 14 : 16
+    copyLiftShadow.layer.shadowOffset = CGSize(width: 0, height: Self.hasGlass ? 4 : 6)
     copyLiftShadow.layer.shadowPath = UIBezierPath(
       roundedRect: copyLiftShadow.bounds,
       cornerRadius: min(18, min(from.width, from.height) / 4)
@@ -434,6 +435,13 @@ final class HoldMenuOverlay: UIView {
       }
 
       control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
+      if Self.hasGlass {
+        control.addAction(UIAction { [weak self] _ in self?.pulseGlassBar(pressed: true) }, for: .touchDown)
+        control.addAction(
+          UIAction { [weak self] _ in self?.pulseGlassBar(pressed: false) },
+          for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
+        )
+      }
       bar.addSubview(control)
       cells.append((item, control, glyph))
     }
@@ -615,7 +623,15 @@ final class HoldMenuOverlay: UIView {
   }
 
   private func applyBorderIfNeeded(_ view: UIView) {
-    guard let border = colors.surfaceBorder else { return }
+    let border: UIColor?
+    if let custom = colors.surfaceBorder {
+      border = custom
+    } else if !Self.hasGlass && colors.isDark {
+      border = UIColor.white.withAlphaComponent(0.12)
+    } else {
+      border = nil
+    }
+    guard let border else { return }
     view.layer.borderColor = border.cgColor
     view.layer.borderWidth = 1.0 / max(1.0, hostWindow?.screen.scale ?? 2.0)
   }
@@ -625,7 +641,7 @@ final class HoldMenuOverlay: UIView {
     let shadow = CALayer()
     shadow.frame = view.bounds
     shadow.shadowColor = UIColor.black.cgColor
-    shadow.shadowOpacity = 0.13
+    shadow.shadowOpacity = colors.isDark ? 0.28 : 0.13
     shadow.shadowRadius = 18
     shadow.shadowOffset = CGSize(width: 0, height: 6)
     shadow.shadowPath = shape.cgPath
@@ -636,6 +652,18 @@ final class HoldMenuOverlay: UIView {
     mask.fillRule = .evenOdd
     shadow.mask = mask
     view.layer.insertSublayer(shadow, at: 0)
+  }
+
+  /// Elastic glass swell when tapping the reaction pill directly on iOS 26+ Liquid Glass
+  /// (cells sit outside `barMaterial.contentView` so focused emoji can lift 16 pt unclipped).
+  private func pulseGlassBar(pressed: Bool) {
+    guard Self.hasGlass, !still, !phase.isClosingOrClosed else { return }
+    let target = pressed
+      ? CGAffineTransform(scaleX: 1.022, y: 1.04)
+      : .identity
+    glassSpring(duration: pressed ? 0.22 : 0.36, bounce: pressed ? 0.12 : 0.36) {
+      self.barMaterial.transform = target
+    }
   }
 
   // MARK: - Motion
@@ -686,17 +714,27 @@ final class HoldMenuOverlay: UIView {
     return CGPoint(x: x, y: y)
   }
 
-  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
+  private func shrunk(
+    _ view: UIView,
+    scaleX: CGFloat,
+    scaleY: CGFloat,
+    copy: CGRect,
+    clip clipRect: CGRect
+  ) -> CGAffineTransform {
     let corner = anchor(of: resting(view), on: target)
     let moved = anchor(of: resting(view), on: visibleEdgeRect(of: copy, clip: clipRect))
     let dx = corner.x - view.center.x
     let dy = corner.y - view.center.y
     let grow = CGAffineTransform(translationX: dx, y: dy)
-      .scaledBy(x: scale, y: scale)
+      .scaledBy(x: scaleX, y: scaleY)
       .translatedBy(x: -dx, y: -dy)
     return grow.concatenating(
       CGAffineTransform(translationX: moved.x - corner.x, y: moved.y - corner.y)
     )
+  }
+
+  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
+    shrunk(view, scaleX: scale, scaleY: scale, copy: copy, clip: clipRect)
   }
 
   private func spring(
@@ -716,12 +754,52 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
+  private func glassSpring(
+    duration: TimeInterval,
+    bounce: CGFloat,
+    delay: TimeInterval = 0,
+    _ changes: @escaping () -> Void,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    if #available(iOS 17.0, *) {
+      UIView.animate(
+        springDuration: duration,
+        bounce: bounce,
+        initialSpringVelocity: 0,
+        delay: delay,
+        options: [.allowUserInteraction, .beginFromCurrentState],
+        animations: changes,
+        completion: completion
+      )
+    } else {
+      let damping = max(0.5, 1 - bounce)
+      UIView.animate(
+        withDuration: duration,
+        delay: delay,
+        usingSpringWithDamping: damping,
+        initialSpringVelocity: 0,
+        options: [.allowUserInteraction, .beginFromCurrentState],
+        animations: changes,
+        completion: completion
+      )
+    }
+  }
+
+  private var liftShadowOpacity: Float {
+    guard placement.arrangement != .cut else { return 0 }
+    if Self.hasGlass {
+      return colors.isDark ? 0.16 : 0.06
+    }
+    return colors.isDark ? 0.22 : 0.10
+  }
+
   func open() {
     let start = fromInStage
     let initialClip = convert(sourceClip, to: stage)
     picture.transform = shownTransform
     copyLiftShadow.transform = shownTransform
 
+    let glass = Self.hasGlass
     if still {
       bar.alpha = 0
       panel.alpha = 0
@@ -731,51 +809,70 @@ final class HoldMenuOverlay: UIView {
       copyLiftShadow.transform = restTransform
     } else {
       if offer.hasReactions {
-        bar.transform = shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
+        bar.transform = glass
+          ? shrunk(bar, scaleX: 0.22, scaleY: 0.14, copy: start, clip: initialClip)
+          : shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
       }
       if offer.hasActions {
-        panel.transform = shrunk(panel, scale: 0.2, copy: start, clip: initialClip)
+        panel.transform = glass
+          ? shrunk(panel, scaleX: 0.22, scaleY: 0.14, copy: start, clip: initialClip)
+          : shrunk(panel, scale: 0.2, copy: start, clip: initialClip)
       }
     }
 
-    let step = theme.openDuration / 22
+    let step = glass ? 0.014 : theme.openDuration / 22
     for (index, cell) in cells.enumerated() {
       cell.view.alpha = 0
       if !still {
-        cell.view.transform = CGAffineTransform(translationX: 0, y: 12).scaledBy(x: 0.65, y: 0.65)
+        cell.view.transform = CGAffineTransform(translationX: 0, y: glass ? 10 : 12).scaledBy(x: 0.65, y: 0.65)
       }
-      UIView.animate(
-        withDuration: theme.openDuration * 0.72,
-        delay: step * Double(1 + index),
-        usingSpringWithDamping: 0.78,
-        initialSpringVelocity: 0.2,
-        options: [.allowUserInteraction]
-      ) {
-        cell.view.alpha = 1
-        cell.view.transform = .identity
+      if glass {
+        glassSpring(duration: 0.36, bounce: 0.32, delay: step * Double(index)) {
+          cell.view.alpha = 1
+          cell.view.transform = .identity
+        }
+      } else {
+        UIView.animate(
+          withDuration: theme.openDuration * 0.72,
+          delay: step * Double(1 + index),
+          usingSpringWithDamping: 0.78,
+          initialSpringVelocity: 0.2,
+          options: [.allowUserInteraction]
+        ) {
+          cell.view.alpha = 1
+          cell.view.transform = .identity
+        }
       }
     }
 
     rows.forEach { $0.view.alpha = 0 }
     if theme.hapticsEnabled { tick.prepare() }
 
-    spring(theme.openDuration, damping: 1) {
+    let copyChanges: () -> Void = {
       self.picture.transform = self.restTransform
       self.picture.center = self.restCenter
       self.copyLiftShadow.transform = self.restTransform
       self.copyLiftShadow.center = CGPoint(x: self.target.midX, y: self.target.midY)
-      self.copyLiftShadow.layer.shadowOpacity = self.placement.arrangement == .cut ? 0 : 0.16
+      self.copyLiftShadow.layer.shadowOpacity = self.liftShadowOpacity
       if !self.still {
         self.windowMask?.apply(self.restWindow, cutFadeActive: true)
       }
     }
+    if glass {
+      glassSpring(duration: 0.38, bounce: 0.10, copyChanges)
+    } else {
+      spring(theme.openDuration, damping: 1, copyChanges)
+    }
 
-    let usesBlur = theme.backdropKind == "platform" || theme.backdropKind == "blur"
-    spring(theme.openDuration, damping: 0.82) {
+    // On iOS 26+ Liquid Glass, "platform" uses a clean translucent dim scrim (matching Apple Messages
+    // and Photos context menus) so UIGlassEffect refracts sharp underlying content. Pre-26 uses blur.
+    let usesBlur = theme.backdropKind == "blur" || (theme.backdropKind == "platform" && !glass)
+    let usesScrim = theme.backdropKind == "scrim" || (theme.backdropKind == "platform" && glass)
+    let menuChanges: () -> Void = {
       if usesBlur {
         self.blur.effect = UIBlurEffect(style: self.theme.blurStyle)
       }
-      if self.theme.backdropKind == "scrim" {
+      if usesScrim {
         self.scrim.alpha = 1
       } else if usesBlur {
         self.scrim.alpha = 0.12
@@ -791,12 +888,18 @@ final class HoldMenuOverlay: UIView {
         self.panel.alpha = 1
       }
       self.rows.forEach { $0.view.alpha = 1 }
-    } completion: { _ in
+    }
+    let menuCompletion: (Bool) -> Void = { _ in
       guard !self.phase.isClosingOrClosed else { return }
       if self.rowList.isScrollEnabled { self.rowList.flashScrollIndicators() }
       if let first = self.cells.first?.view ?? self.rows.first(where: { !$0.disabled })?.view {
         UIAccessibility.post(notification: .screenChanged, argument: first)
       }
+    }
+    if glass {
+      glassSpring(duration: 0.44, bounce: 0.26, menuChanges, completion: menuCompletion)
+    } else {
+      spring(theme.openDuration, damping: 0.82, menuChanges, completion: menuCompletion)
     }
   }
 
@@ -820,16 +923,22 @@ final class HoldMenuOverlay: UIView {
     let copyEnd = canFlyBack ? (back ?? target) : target
     if !canFlyBack { onFading?() }
 
-    spring(theme.closeDuration, damping: 1) {
+    let glass = Self.hasGlass
+    let closeChanges: () -> Void = {
       self.follows.transform = .identity
       self.lifted.transform = .identity
       self.stays.transform = .identity
+      self.barMaterial.transform = .identity
       if !self.still {
         if self.offer.hasActions {
-          self.panel.transform = self.shrunk(self.panel, scale: 0.2, copy: copyEnd, clip: closeClip)
+          self.panel.transform = glass
+            ? self.shrunk(self.panel, scaleX: 0.22, scaleY: 0.14, copy: copyEnd, clip: closeClip)
+            : self.shrunk(self.panel, scale: 0.2, copy: copyEnd, clip: closeClip)
         }
         if self.offer.hasReactions {
-          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
+          self.bar.transform = glass
+            ? self.shrunk(self.bar, scaleX: 0.22, scaleY: 0.14, copy: copyEnd, clip: closeClip)
+            : self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
         }
       }
       self.panelMaterial.effect = nil
@@ -850,13 +959,19 @@ final class HoldMenuOverlay: UIView {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
       }
-    } completion: { _ in
+    }
+    let closeCompletion: (Bool) -> Void = { _ in
       self.removeFromSuperview()
       self.onLanded?()
       if case .closing(let picked, let kbdShown, _) = self.phase {
         self.phase = .closing(picked: picked, keyboardShown: kbdShown, animationDone: true)
       }
       self.handBackIfReady()
+    }
+    if glass {
+      glassSpring(duration: 0.28, bounce: 0, closeChanges, completion: closeCompletion)
+    } else {
+      spring(theme.closeDuration, damping: 1, closeChanges, completion: closeCompletion)
     }
   }
 
@@ -999,9 +1114,11 @@ final class HoldMenuOverlay: UIView {
     }
     let time = CGFloat(link.targetTimestamp - (stretchSteppedTo ?? link.timestamp))
     stretchSteppedTo = link.targetTimestamp
-    stretchX.step(toward: stretchAim.move.dx, by: time)
-    stretchY.step(toward: stretchAim.move.dy, by: time)
-    stretchScale.step(toward: stretchAim.scale, by: time)
+    let omega = Self.hasGlass ? HoldMenuSpring.liquidGlassOmega : HoldMenuSpring.omega
+    let damping = Self.hasGlass ? HoldMenuSpring.liquidGlassDamping : HoldMenuSpring.damping
+    stretchX.step(toward: stretchAim.move.dx, by: time, omega: omega, damping: damping)
+    stretchY.step(toward: stretchAim.move.dy, by: time, omega: omega, damping: damping)
+    stretchScale.step(toward: stretchAim.scale, by: time, omega: omega, damping: damping)
 
     let settled = stretchReleaseAt == nil
       && stretchX.settled(at: stretchAim.move.dx, within: 0.02)
@@ -1018,13 +1135,20 @@ final class HoldMenuOverlay: UIView {
 
   private func drawStretch() {
     follows.transform = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
+    let glass = Self.hasGlass
+    let squash = glass
+      ? HoldMenuStretch.glassSquash(for: CGVector(dx: stretchX.value, dy: stretchY.value))
+      : CGSize(width: 1, height: 1)
+    if glass && offer.hasReactions {
+      barMaterial.transform = CGAffineTransform(scaleX: squash.width, y: squash.height)
+    }
     guard offer.hasActions else { return }
     let corner = HoldMenuStretch.anchor(copy: target, actions: resting(panel), alignRight: offer.alignRight)
     let dx = corner.x - stays.bounds.midX
     let dy = corner.y - stays.bounds.midY
     let scale = stretchScale.value
     stays.transform = CGAffineTransform(translationX: dx, y: dy)
-      .scaledBy(x: scale, y: scale)
+      .scaledBy(x: scale * squash.width, y: scale * squash.height)
       .translatedBy(x: -dx, y: -dy)
   }
 
