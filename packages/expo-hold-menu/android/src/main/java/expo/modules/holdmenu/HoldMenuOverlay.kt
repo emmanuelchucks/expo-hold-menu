@@ -19,16 +19,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -37,23 +39,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -76,6 +74,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -83,7 +83,6 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -102,6 +101,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -116,7 +116,9 @@ import com.facebook.react.common.assets.ReactFontManager
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private enum class EmojiSheetState { NONE, UP, GOING }
 
@@ -167,11 +169,12 @@ class HoldMenuOverlay(
   private val view = ComposeView(context)
   private val density = context.resources.displayMetrics.density
   private val progress = Animatable(0f)
+  private val sheetHiddenTop = hostContainer.height.toFloat().coerceAtLeast(1f)
+  private val sheetTop = Animatable(sheetHiddenTop)
 
   private var closing by mutableStateOf(false)
   private var handedOff by mutableStateOf(false)
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
-  private var sheetTopPx by mutableStateOf<Float?>(null)
   private var frozenClosingLift = 0f
   private var highlighted by mutableStateOf<String?>(null)
   private var back by mutableStateOf<Rect?>(null)
@@ -197,7 +200,6 @@ class HoldMenuOverlay(
   }
 
   private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
-  private val hostScreenOrigin = IntArray(2).also { hostContainer.getLocationOnScreen(it) }
   private val windowSize = HoldMenuSize(
     hostContainer.width / density.toDouble(),
     hostContainer.height / density.toDouble(),
@@ -285,7 +287,11 @@ class HoldMenuOverlay(
   fun close(pick: HoldMenuPick?, fade: Boolean = false) {
     if (closing) return
     picked = pick
-    frozenClosingLift = placement?.let { computeSheetLift(it, sheetTopPx) } ?: 0f
+    frozenClosingLift = if (emojiSheet != EmojiSheetState.NONE) {
+      placement?.let { computeSheetLift(it, sheetTop.value) } ?: 0f
+    } else {
+      0f
+    }
     val candidate = if (fade || reduceMotion) null else restingFrame()
     val clip = if (candidate != null) (restingClip() ?: sourceClip) else null
     val visibleBack = if (candidate != null && clip != null && candidate.bottom > clip.top && candidate.top < clip.bottom) {
@@ -606,8 +612,11 @@ class HoldMenuOverlay(
 
       layout(constraints.maxWidth, constraints.maxHeight) {
         fun currentLiftY(p: Float): Float {
-          if (reduceMotion) return 0f
-          return if (closing) frozenClosingLift * p else computeSheetLift(shown, sheetTopPx)
+          return when {
+            closing -> if (reduceMotion) 0f else frozenClosingLift * p
+            emojiSheet != EmojiSheetState.NONE -> computeSheetLift(shown, sheetTop.value)
+            else -> 0f
+          }
         }
 
         fun copyNow(): Pair<Offset, Float> {
@@ -1017,54 +1026,145 @@ class HoldMenuOverlay(
     }
   }
 
-  @OptIn(ExperimentalMaterial3Api::class)
   @Composable
   private fun AnyEmojiSheet() {
-    val sheetState = rememberModalBottomSheetState(
-      skipPartiallyExpanded = false,
-      confirmValueChange = { emojiSheet != EmojiSheetState.GOING || it == SheetValue.Hidden },
-    )
-    DisposableEffect(Unit) {
-      onDispose { sheetTopPx = null }
-    }
-    LaunchedEffect(emojiSheet) {
-      if (emojiSheet == EmojiSheetState.GOING) {
-        sheetState.hide()
-        emojiSheet = EmojiSheetState.NONE
+    val localDensity = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val expandedTop = (safe.top * density).toFloat()
+    val halfTop = (sheetHiddenTop * 0.48f).coerceAtLeast(expandedTop)
+    val sheetHeightDp = with(localDensity) { (sheetHiddenTop - expandedTop).coerceAtLeast(1f).toDp() }
+    val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
+    val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
+    val border = resolvedColors.surfaceBorder?.let { BorderStroke(1.dp, it) }
+
+    fun settleSheet(velocityPxPerSec: Float) {
+      if (emojiSheet != EmojiSheetState.UP || closing) return
+      val dismissThreshold = halfTop + (sheetHiddenTop - halfTop) * 0.35f
+      val expandThreshold = (expandedTop + halfTop) * 0.5f
+      when {
+        velocityPxPerSec > 900f || sheetTop.value > dismissThreshold -> close(null)
+        velocityPxPerSec < -900f || sheetTop.value < expandThreshold -> {
+          scope.launch {
+            if (reduceMotion) sheetTop.snapTo(expandedTop) else sheetTop.animateTo(expandedTop, openMotion)
+          }
+        }
+        else -> {
+          scope.launch {
+            if (reduceMotion) sheetTop.snapTo(halfTop) else sheetTop.animateTo(halfTop, openMotion)
+          }
+        }
       }
     }
-    ModalBottomSheet(
-      onDismissRequest = {
-        emojiSheet = EmojiSheetState.NONE
-        close(null)
-      },
-      sheetState = sheetState,
-      sheetGesturesEnabled = emojiSheet == EmojiSheetState.UP,
-      containerColor = resolvedColors.surface,
-      // HoldMenuOverlay owns the dimmed + blurred backdrop so the lifted bubble stays bright above the sheet.
-      scrimColor = Color.Transparent,
-      contentWindowInsets = { WindowInsets.safeDrawing },
-      // Render our own handle inside content so Material 3's built-in drag-handle wrapper doesn't pop a tooltip.
-      dragHandle = null,
+
+    LaunchedEffect(emojiSheet) {
+      when (emojiSheet) {
+        EmojiSheetState.UP -> {
+          if (reduceMotion) {
+            sheetTop.snapTo(halfTop)
+          } else {
+            // Let EmojiPickerView inflate while offscreen so the rise + bubble lift run in lockstep at 60fps.
+            sheetTop.snapTo(sheetHiddenTop)
+            withFrameNanos {}
+            sheetTop.animateTo(halfTop, openMotion)
+          }
+        }
+        EmojiSheetState.GOING -> {
+          if (reduceMotion) {
+            sheetTop.snapTo(sheetHiddenTop)
+          } else {
+            sheetTop.animateTo(sheetHiddenTop, closeMotion)
+          }
+          emojiSheet = EmojiSheetState.NONE
+        }
+        EmojiSheetState.NONE -> Unit
+      }
+    }
+
+    val sheetNestedScroll = remember(expandedTop, halfTop) {
+      object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+          if (emojiSheet != EmojiSheetState.UP || closing) return Offset.Zero
+          val dy = available.y
+          if (dy < 0f && sheetTop.value > expandedTop + 0.5f) {
+            val next = (sheetTop.value + dy).coerceIn(expandedTop, sheetHiddenTop)
+            val consumedY = next - sheetTop.value
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { sheetTop.snapTo(next) }
+            return Offset(0f, consumedY)
+          }
+          return Offset.Zero
+        }
+
+        override fun onPostScroll(
+          consumed: Offset,
+          available: Offset,
+          source: NestedScrollSource,
+        ): Offset {
+          if (emojiSheet != EmojiSheetState.UP || closing) return Offset.Zero
+          val dy = available.y
+          if (dy > 0f) {
+            val next = (sheetTop.value + dy).coerceIn(expandedTop, sheetHiddenTop)
+            val consumedY = next - sheetTop.value
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { sheetTop.snapTo(next) }
+            return Offset(0f, consumedY)
+          }
+          return Offset.Zero
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+          if (emojiSheet != EmojiSheetState.UP || closing) return Velocity.Zero
+          if (sheetTop.value > expandedTop + 1f) {
+            settleSheet(available.y)
+            return available
+          }
+          return Velocity.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+          if (emojiSheet != EmojiSheetState.UP || closing) return Velocity.Zero
+          if (sheetTop.value > expandedTop + 1f) {
+            settleSheet(available.y)
+            return available
+          }
+          return Velocity.Zero
+        }
+      }
+    }
+
+    val nestedInterop = rememberNestedScrollInteropConnection()
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(sheetHeightDp)
+        .graphicsLayer { translationY = sheetTop.value }
+        .clickable(
+          interactionSource = remember { MutableInteractionSource() },
+          indication = null,
+        ) {},
+      shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+      color = resolvedColors.surface,
+      tonalElevation = 1.dp,
+      shadowElevation = 8.dp,
+      border = border,
     ) {
-      val nestedInterop = rememberNestedScrollInteropConnection()
       Column(
         Modifier
           .fillMaxSize()
-          .onGloballyPositioned { coords ->
-            if (
-              coords.isAttached &&
-              coords.size.height > 0 &&
-              emojiSheet == EmojiSheetState.UP &&
-              runCatching { sheetState.requireOffset() }.isSuccess
-            ) {
-              sheetTopPx = coords.positionOnScreen().y - hostScreenOrigin[1].toFloat()
-            }
-          },
+          .nestedScroll(sheetNestedScroll)
+          .padding(bottom = safe.bottom.dp),
       ) {
         Box(
           Modifier
             .fillMaxWidth()
+            .draggable(
+              orientation = Orientation.Vertical,
+              enabled = emojiSheet == EmojiSheetState.UP && !closing,
+              state = rememberDraggableState { delta ->
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                  sheetTop.snapTo((sheetTop.value + delta).coerceIn(expandedTop, sheetHiddenTop))
+                }
+              },
+              onDragStopped = { velocity -> settleSheet(velocity) },
+            )
             .padding(vertical = 14.dp),
           contentAlignment = Alignment.Center,
         ) {

@@ -11,7 +11,7 @@ Existing React Native context menu libraries either wrap `UIContextMenuInteracti
 ## Platform Support
 
 - **iOS 16.4+** (UIKit): Native `UIGlassEffect` Liquid Glass on iOS 26+ when built with Xcode 26 / Swift 6.2+ (honoring `UIDesignRequiresCompatibility`), smooth pre-26 blur fallback on iOS 16.4–25 or older toolchains, rubber-band stretch funnel, magnetic emoji bounce with neighbor nudge, native `+` emoji keyboard, VoiceOver modal focus trap, and dynamic type scaling.
-- **Android API 24+** (Jetpack Compose + Material 3): Hardware-accelerated `RenderEffect` blur on Android 12+ (API 31+) with scrim fallback on API 24–30, `HardwareRenderer` bounded strip capture on API 29+ (`PixelCopy` on API 26–28, software `Canvas` fallback on API 24–25 and modal dialogs), Material 3 dynamic color (API 31+) with neutral light/dark fallbacks, 15 built-in vector icons (plus custom icon font ligatures and Android drawables), Jetpack `EmojiPickerView` inside a Material 3 `ModalBottomSheet`, RN `<Modal>` Dialog window hosting, and hardware Back interception.
+- **Android API 24+** (Jetpack Compose + Material 3): Hardware-accelerated `RenderEffect` blur on Android 12+ (API 31+) with scrim fallback on API 24–30, `HardwareRenderer` bounded strip capture on API 29+ (`PixelCopy` on API 26–28, software `Canvas` fallback on API 24–25 and modal dialogs), Material 3 dynamic color (API 31+) with neutral light/dark fallbacks, 15 built-in vector icons (plus custom icon font ligatures and Android drawables), Jetpack `EmojiPickerView` inside a draggable Material 3 bottom sheet, RN `<Modal>` Dialog window hosting, and hardware Back interception.
 - **Web** (React Aria): Accessible `Popover` + `Toolbar` + `Menu` triggered by right-click, `Shift+F10` / `ContextMenu` key, or mobile-web touch long-press, with RTL flipping and zero mobile bundle cost.
 - **Zero private OS APIs:** Enforced by `pnpm audit:native` in CI (`.github/workflows/ci.yml`) — no `NSSelectorFromString`, no `_` UIKit selectors, no Kotlin reflection on hidden Android APIs, no force-unwraps.
 
@@ -130,7 +130,7 @@ For static cards or detail screens where JSX composition reads cleaner. Only `<H
 
 - **`moreButton: "native"`:**
   - **iOS:** Raises the system emoji keyboard directly; if no emoji keyboard is enabled or a hardware keyboard is connected, falls back to `onMorePress` (or hides `+` when `onMorePress` is omitted).
-  - **Android:** Opens a Material 3 `ModalBottomSheet` hosting Jetpack `EmojiPickerView`.
+  - **Android:** Opens a draggable Material 3 bottom sheet hosting Jetpack `EmojiPickerView` and lifts the bubble and reaction bar cleanly above it.
   - **Web:** Renders `+` when `onMorePress` is provided.
 - **Theming, Lifecycle & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
   - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }`
