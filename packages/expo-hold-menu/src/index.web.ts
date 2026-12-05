@@ -1,4 +1,4 @@
-export { dismissHoldMenu, HoldMenu, useHoldMenu } from "./HoldMenu.web";
+export { dismissHoldMenu, HoldMenu, useHoldMenu } from "./HoldMenu.web.js";
 export type {
   HoldMenuActionsProps,
   HoldMenuAlign,
@@ -18,4 +18,4 @@ export type {
   HoldMenuTriggerProps,
   HoldMenuTriggerRenderProps,
   HoldMenuWebStyleProps,
-} from "./types";
+} from "./types.js";

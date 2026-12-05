@@ -125,30 +125,6 @@ data class HoldMenuResolvedColors(
   val scrim: Color,
 ) {
   companion object {
-    private val neutralLight = lightColorScheme(
-      primary = Color(0xFF1F2937),
-      onPrimary = Color(0xFFFFFFFF),
-      surface = Color(0xFFFFFFFF),
-      onSurface = Color(0xFF111827),
-      onSurfaceVariant = Color(0xFF4B5563),
-      surfaceContainer = Color(0xFFF9FAFB),
-      surfaceContainerHigh = Color(0xFFF3F4F6),
-      outlineVariant = Color(0xFFE5E7EB),
-      error = Color(0xFFDC2626),
-    )
-
-    private val neutralDark = darkColorScheme(
-      primary = Color(0xFFF3F4F6),
-      onPrimary = Color(0xFF111827),
-      surface = Color(0xFF1C1E21),
-      onSurface = Color(0xFFF9FAFB),
-      onSurfaceVariant = Color(0xFF9CA3AF),
-      surfaceContainer = Color(0xFF24262B),
-      surfaceContainerHigh = Color(0xFF2C2F36),
-      outlineVariant = Color(0xFF374151),
-      error = Color(0xFFF87171),
-    )
-
     fun resolve(hostContext: Context): HoldMenuResolvedColors {
       val isDark =
         (hostContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -156,8 +132,8 @@ data class HoldMenuResolvedColors(
       val scheme = when {
         Build.VERSION.SDK_INT >= 31 && isDark -> dynamicDarkColorScheme(hostContext)
         Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(hostContext)
-        isDark -> neutralDark
-        else -> neutralLight
+        isDark -> darkColorScheme()
+        else -> lightColorScheme()
       }
       return HoldMenuResolvedColors(
         isDark = isDark,

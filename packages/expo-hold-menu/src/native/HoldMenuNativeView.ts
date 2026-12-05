@@ -1,7 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import type { ViewProps } from "react-native";
 import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
-import type { HoldMenuAlign } from "../types";
+import type { HoldMenuAlign } from "../types.js";
 
 export interface NativeActionItemRecord {
   title: string;

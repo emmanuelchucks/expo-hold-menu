@@ -36,14 +36,17 @@
       "types": "./dist/index.d.ts",
       "react-native": "./dist/index.js",
       "browser": "./dist/index.web.js",
-      "default": "./dist/index.js"
+      "node": "./dist/index.web.js",
+      "default": "./dist/index.web.js"
     },
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "ios",
-    "android",
+    "android/build.gradle",
+    "android/consumer-proguard-rules.pro",
+    "android/src",
     "skills",
     "llms.txt",
     "expo-module.config.json",
@@ -51,7 +54,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "prepack": "pnpm build"
   },

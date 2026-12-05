@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -24,7 +25,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
@@ -76,8 +77,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -970,14 +971,14 @@ class HoldMenuOverlay(
 
   @Composable
   private fun PlusGlyph(tint: Color) {
-    Canvas(Modifier.size(20.dp).clearAndSetSemantics {}) {
-      val stroke = 2.dp.toPx()
-      val pad = 3.dp.toPx()
-      val midX = size.width / 2f
-      val midY = size.height / 2f
-      drawLine(tint, Offset(pad, midY), Offset(size.width - pad, midY), strokeWidth = stroke, cap = StrokeCap.Round)
-      drawLine(tint, Offset(midX, pad), Offset(midX, size.height - pad), strokeWidth = stroke, cap = StrokeCap.Round)
-    }
+    Icon(
+      painter = painterResource(id = R.drawable.ic_hold_menu_add),
+      contentDescription = null,
+      tint = tint,
+      modifier = Modifier
+        .size(20.dp)
+        .clearAndSetSemantics {},
+    )
   }
 
   @Composable
@@ -988,9 +989,17 @@ class HoldMenuOverlay(
     autoMirrored: Boolean,
   ) {
     val localDensity = LocalDensity.current
-    val family = remember(fontFamilyName) {
+    val family = remember(fontFamilyName, glyph) {
       val tf = ReactFontManager.getInstance().getTypeface(fontFamilyName, Typeface.NORMAL, context.assets)
-      tf?.let { FontFamily(it) }
+      if (tf == null || (tf == Typeface.DEFAULT && glyph.length > 2)) {
+        Log.w(
+          "HoldMenu",
+          "Android icon font '$fontFamilyName' is not loaded; skipping glyph '$glyph'. Load the font with expo-font or ReactFontManager first.",
+        )
+        null
+      } else {
+        FontFamily(tf)
+      }
     } ?: return
     val mirror = offer.rtl && autoMirrored
     Text(

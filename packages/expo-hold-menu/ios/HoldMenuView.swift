@@ -97,7 +97,11 @@ final class HoldMenuView: ExpoView {
     secondaryClick.buttonMaskRequired = .secondary
     secondaryClick.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
     secondaryClick.onSecondaryTouchDown = { [weak self] recognizers in
-      self?.cancelCompetingRecognizers(touchRecognizers: recognizers)
+      guard let self, let window = self.window else { return }
+      self.cancelCompetingRecognizers(
+        touchRecognizers: recognizers,
+        stopAt: self.resolveHostView(in: window)
+      )
     }
     addGestureRecognizer(secondaryClick)
   }
@@ -142,18 +146,45 @@ final class HoldMenuView: ExpoView {
     }
   }
 
+  override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+    get {
+      guard !disabled else { return super.accessibilityCustomActions }
+      let openAction = UIAccessibilityCustomAction(
+        name: NSLocalizedString("Show Menu", comment: "VoiceOver action to open the hold menu")
+      ) { [weak self] _ in
+        self?.openProgrammatically() ?? false
+      }
+      return [openAction] + (super.accessibilityCustomActions ?? [])
+    }
+    set {
+      super.accessibilityCustomActions = newValue
+    }
+  }
+
+  private func cancelActiveRecognizers() {
+    let wasHoldEnabled = hold.isEnabled
+    let wasSecondaryEnabled = secondaryClick.isEnabled
+    hold.isEnabled = false
+    secondaryClick.isEnabled = false
+    hold.isEnabled = wasHoldEnabled && !disabled
+    secondaryClick.isEnabled = wasSecondaryEnabled && !disabled
+  }
+
   private func handleRecycle() {
     switch stage {
     case .resting:
+      cancelActiveRecognizers()
       content.layer.removeAllAnimations()
       content.transform = .identity
       content.isHidden = false
     case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
+      cancelActiveRecognizers()
       keyboardCap?.cancel()
       hardTimeout.cancel()
       clearKeyboardObserver()
       resetToResting(emitClose: true)
     case .open(_, let overlay):
+      cancelActiveRecognizers()
       overlay.close(picked: nil, fade: true)
     }
   }
@@ -299,21 +330,16 @@ final class HoldMenuView: ExpoView {
   func present(payload: HoldMenuPayloadRecord) {
     guard case .waiting(let token, let finger, _, let keyboardReady, let cap, let timeout) = stage
     else { return }
-    if payload.token != 0 && UInt64(payload.token) != token { return }
+    let payloadToken: UInt64? = (payload.token.isFinite && payload.token > 0)
+      ? UInt64(min(payload.token, Double(UInt64.max)))
+      : nil
+    if let payloadToken, payloadToken != token { return }
     stage = .waiting(
       holdToken: token, finger: finger, payload: payload,
       keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
     )
     if keyboardReady {
-      // When a finger hold cancels an inner RN Pressable/touch handler in `begin()`, allow ~2
-      // display frames for Fabric to commit the un-highlighted state before snapshotting.
-      if finger != nil {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self] in
-          self?.presentIfReady(expectedToken: token)
-        }
-      } else {
-        DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
-      }
+      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
     }
   }
 
@@ -324,7 +350,8 @@ final class HoldMenuView: ExpoView {
     guard let token = HoldMenuCoordinator.shared.tryAcquire(owner: self) else { return false }
     coordinatorToken = token
 
-    cancelCompetingRecognizers(touchRecognizers: touchRecognizers)
+    let hostView = resolveHostView(in: window)
+    cancelCompetingRecognizers(touchRecognizers: touchRecognizers, stopAt: hostView)
 
     let hardTimeout = DispatchWorkItem { [weak self] in
       guard let self, case .waiting(let activeToken, _, _, _, _, _) = self.stage, activeToken == token else {
@@ -363,7 +390,19 @@ final class HoldMenuView: ExpoView {
       hardTimeout: hardTimeout
     )
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.presentTimeout, execute: hardTimeout)
-    onHoldStart(["token": Double(token)])
+    // Emit onHoldStart on the next main-queue turn when a touch hold just cancelled competing
+    // recognizers so React Native delivers touchCancel (clearing inner Pressable highlights)
+    // before the JS present() commit snapshots the bubble.
+    if finger != nil {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, case .waiting(let activeToken, _, _, _, _, _) = self.stage, activeToken == token else {
+          return
+        }
+        self.onHoldStart(["token": Double(token)])
+      }
+    } else {
+      onHoldStart(["token": Double(token)])
+    }
     return true
   }
 
@@ -387,6 +426,7 @@ final class HoldMenuView: ExpoView {
     while let current = responder {
       if let vc = current as? UIViewController,
         vc.presentingViewController != nil,
+        vc.parent == nil,
         let view = vc.view
       {
         return view
@@ -554,12 +594,13 @@ final class HoldMenuView: ExpoView {
   /// Cancels every enabled recognizer attached to the active touches (covering React Native's
   /// surface touch handler AND inner RNGH taps inside the bubble) plus ancestor recognizers
   /// (scroll pans, swipeables, interactive pop), restoring only the exact ones we disabled.
-  private func cancelCompetingRecognizers(touchRecognizers: [UIGestureRecognizer]) {
+  private func cancelCompetingRecognizers(touchRecognizers: [UIGestureRecognizer], stopAt hostView: UIView) {
     var seen = Set<ObjectIdentifier>()
     var disabledByUs: [UIGestureRecognizer] = []
 
     func cancelIfNeeded(_ recognizer: UIGestureRecognizer) {
       guard recognizer !== hold, recognizer !== secondaryClick, recognizer.isEnabled else { return }
+      if recognizer.view is UIWindow { return }
       let oid = ObjectIdentifier(recognizer)
       guard seen.insert(oid).inserted else { return }
       recognizer.isEnabled = false
@@ -571,7 +612,7 @@ final class HoldMenuView: ExpoView {
     }
 
     var current = superview
-    while let view = current {
+    while let view = current, view !== hostView, !(view is UIWindow) {
       if let recognizers = view.gestureRecognizers {
         for recognizer in recognizers {
           cancelIfNeeded(recognizer)

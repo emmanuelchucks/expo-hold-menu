@@ -31,7 +31,8 @@ public class HoldMenuModule: Module {
       }.runOnQueue(.main)
 
       AsyncFunction("cancelHold") { (view: HoldMenuView, token: Double) in
-        MainActor.assumeIsolated { view.cancelHold(token: UInt64(max(0, token))) }
+        let safeToken: UInt64 = (token.isFinite && token >= 0) ? UInt64(min(token, Double(UInt64.max))) : 0
+        MainActor.assumeIsolated { view.cancelHold(token: safeToken) }
       }.runOnQueue(.main)
     }
   }

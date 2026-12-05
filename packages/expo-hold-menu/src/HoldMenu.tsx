@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import {
   createContext,
+  Suspense,
   useContext,
   useEffect,
-  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -14,7 +15,7 @@ import {
   dismissNativeHoldMenu,
   NativeHoldMenuView,
   warnMissingNativeOnce,
-} from "./native/HoldMenuNativeView";
+} from "./native/HoldMenuNativeView.js";
 import type {
   NativeActionItemRecord,
   NativeGroupRecord,
@@ -23,7 +24,7 @@ import type {
   NativePickEvent,
   NativeReactionItemRecord,
   NativeReactionsRecord,
-} from "./native/HoldMenuNativeView";
+} from "./native/HoldMenuNativeView.js";
 import type {
   HoldMenuActionsProps,
   HoldMenuAndroidIcon,
@@ -39,7 +40,7 @@ import type {
   HoldMenuReactionsProps,
   HoldMenuRootProps,
   HoldMenuTriggerProps,
-} from "./types";
+} from "./types.js";
 
 // MARK: - Per-Root External Store (zero Root re-renders on open/close)
 
@@ -459,13 +460,16 @@ const returnNull = () => null;
 
 function HoldMenuRoot({ recyclingKey, onOpenChange, ref, children }: HoldMenuRootProps): ReactNode {
   const [store] = useState(createRootStore);
-
-  const handleOpenChange = useEffectEvent((open: boolean) => {
-    onOpenChange?.(open);
-  });
+  const onOpenChangeRef = useRef(onOpenChange);
 
   useLayoutEffect(() => {
-    store.setOpenChangeHandler(handleOpenChange);
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  useLayoutEffect(() => {
+    store.setOpenChangeHandler((open) => {
+      onOpenChangeRef.current?.(open);
+    });
   }, [store]);
 
   useImperativeHandle(
@@ -691,7 +695,11 @@ function HoldMenuContentBody({
     });
   }, [align, collector, holdToken, store, testID]);
 
-  return <ContentCollectorContext value={collector}>{children}</ContentCollectorContext>;
+  return (
+    <ContentCollectorContext value={collector}>
+      <Suspense fallback={null}>{children}</Suspense>
+    </ContentCollectorContext>
+  );
 }
 
 function HoldMenuContent({
@@ -751,9 +759,11 @@ function HoldMenuReaction({
   testID,
 }: HoldMenuReactionProps): null {
   const reactionsCollector = useContext(ReactionsCollectorContext);
-  const handleSelect = useEffectEvent(() => {
-    onSelect();
-  });
+  const onSelectRef = useRef(onSelect);
+
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
 
   useLayoutEffect(() => {
     if (reactionsCollector === null) return;
@@ -762,7 +772,9 @@ function HoldMenuReaction({
       selected,
       accessibilityLabel,
       testID,
-      onSelect: handleSelect,
+      onSelect: () => {
+        onSelectRef.current();
+      },
     });
   }, [accessibilityLabel, emoji, reactionsCollector, selected, testID]);
 
@@ -779,13 +791,13 @@ function HoldMenuMoreReactions({
   const reactionsCollector = useContext(ReactionsCollectorContext);
   const hasSelect = typeof onSelect === "function";
   const hasPress = typeof onPress === "function";
+  const onSelectRef = useRef(onSelect);
+  const onPressRef = useRef(onPress);
 
-  const handleSelect = useEffectEvent((emoji: string) => {
-    onSelect?.(emoji);
-  });
-  const handlePress = useEffectEvent(() => {
-    onPress?.();
-  });
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+    onPressRef.current = onPress;
+  }, [onPress, onSelect]);
 
   useLayoutEffect(() => {
     if (reactionsCollector === null) return;
@@ -794,8 +806,16 @@ function HoldMenuMoreReactions({
       hasPress,
       accessibilityLabel,
       testID,
-      onSelect: hasSelect ? handleSelect : null,
-      onPress: hasPress ? handlePress : null,
+      onSelect: hasSelect
+        ? (emoji) => {
+            onSelectRef.current?.(emoji);
+          }
+        : null,
+      onPress: hasPress
+        ? () => {
+            onPressRef.current?.();
+          }
+        : null,
     });
   }, [accessibilityLabel, hasPress, hasSelect, reactionsCollector, testID]);
 
@@ -843,10 +863,11 @@ function HoldMenuItem({
   const groupCollector = useContext(GroupCollectorContext);
   const actionsCollector = useContext(ActionsCollectorContext);
   const [itemCollector] = useState(createItemCollector);
+  const onSelectRef = useRef(onSelect);
 
-  const handleSelect = useEffectEvent(() => {
-    onSelect();
-  });
+  useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
 
   useLayoutEffect(() => {
     const icon = itemCollector.getIcon();
@@ -859,7 +880,9 @@ function HoldMenuItem({
       destructive,
       disabled,
       testID,
-      onSelect: handleSelect,
+      onSelect: () => {
+        onSelectRef.current();
+      },
     };
     const unlink = itemCollector.linkEntry(entry);
 
@@ -883,14 +906,25 @@ HoldMenuItem.displayName = "HoldMenu.Item";
 function HoldMenuItemTitle({ children }: HoldMenuItemTitleProps): null {
   const itemCollector = useContext(ItemCollectorContext);
   const text = extractText(children);
+  const hasNonTextChildren =
+    text === "" &&
+    children !== undefined &&
+    children !== null &&
+    children !== false &&
+    children !== "";
 
   useLayoutEffect(() => {
+    if (__DEV__ && hasNonTextChildren) {
+      console.warn(
+        "[expo-hold-menu] <HoldMenu.ItemTitle> expects string or number children on iOS and Android; non-text elements render an empty title.",
+      );
+    }
     if (itemCollector === null) return;
     itemCollector.setTitle(text);
     return () => {
       itemCollector.setTitle("");
     };
-  }, [itemCollector, text]);
+  }, [hasNonTextChildren, itemCollector, text]);
 
   return null;
 }

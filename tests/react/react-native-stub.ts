@@ -1,13 +1,36 @@
+import { createElement } from "react";
+import type { ReactNode } from "react";
+
 // Minimal stub for Vitest so Vite never attempts to parse react-native's Flow source.
 // Individual tests override behaviors via `vi.mock("react-native", ...)`.
-export const Platform = { OS: "ios" };
-export const I18nManager = { isRTL: false };
-export const StyleSheet = { flatten: (s: unknown) => s };
-export const processColor = (c: unknown) => c;
-export const Keyboard = { isVisible: () => false, dismiss: () => {} };
-export const AccessibilityInfo = { setAccessibilityFocus: () => {} };
-export const findNodeHandle = () => null;
-export const BackHandler = { addEventListener: () => ({ remove: () => {} }) };
-export const View = "div";
-export const Pressable = "button";
-export const Text = "span";
+export const StyleSheet = {
+  flatten: (style: unknown): unknown => {
+    if (!Array.isArray(style)) return style;
+    return Object.assign({}, ...style.filter((s) => s && typeof s === "object"));
+  },
+};
+
+export function View({
+  dataSet,
+  testID,
+  children,
+  ...rest
+}: {
+  dataSet?: Record<string, string | undefined>;
+  testID?: string;
+  children?: ReactNode;
+  [key: string]: unknown;
+}): ReactNode {
+  const domProps: Record<string, unknown> = { ...rest };
+  if (testID !== undefined) {
+    domProps["data-testid"] = testID;
+  }
+  if (dataSet !== undefined) {
+    for (const [key, value] of Object.entries(dataSet)) {
+      if (value === undefined) continue;
+      const attr = `data-${key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+      domProps[attr] = value;
+    }
+  }
+  return createElement("div", domProps, children);
+}

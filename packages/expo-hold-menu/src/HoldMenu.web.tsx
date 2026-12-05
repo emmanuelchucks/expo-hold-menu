@@ -1,15 +1,9 @@
-import type {
-  CSSProperties,
-  KeyboardEvent,
-  MouseEvent,
-  ReactNode,
-  RefObject,
-} from "react";
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
 import {
   createContext,
+  Suspense,
   useContext,
   useEffect,
-  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -17,7 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Overlay, useLongPress } from "react-aria";
+import { Overlay, useContextMenu } from "react-aria";
 import {
   Menu,
   MenuItem,
@@ -27,6 +21,7 @@ import {
   Toolbar,
 } from "react-aria-components";
 import { StyleSheet, View as RNView } from "react-native";
+import type { ViewStyle } from "react-native";
 import type {
   HoldMenuActionsProps,
   HoldMenuContentProps,
@@ -41,10 +36,10 @@ import type {
   HoldMenuReactionsProps,
   HoldMenuRootProps,
   HoldMenuTriggerProps,
-} from "./types";
+} from "./types.js";
 
-const TOUCH_LONG_PRESS_MS = 400;
 const REST_BEFORE_SHRINK_MS = 150;
+const TOUCH_SLOP_PX = 10;
 const MIN_POPOVER_ROOM_PX = 240;
 const WEB_STYLE_TAG_ID = "expo-hold-menu-styles";
 
@@ -56,12 +51,14 @@ type AnchorSpec =
 
 interface WebOpenState {
   isOpen: boolean;
+  seq: number;
   anchor: AnchorSpec | null;
   source: OpenSource;
 }
 
 const CLOSED_STATE: WebOpenState = {
   isOpen: false,
+  seq: 0,
   anchor: null,
   source: "programmatic",
 };
@@ -71,15 +68,12 @@ interface WebRootStore {
   getState: () => WebOpenState;
   getIsOpen: () => boolean;
   subscribe: (listener: () => void) => () => void;
-  setTriggerElement: (el: HTMLDivElement | null) => void;
-  getTriggerElement: () => HTMLDivElement | null;
+  setTriggerElement: (el: Element | null) => void;
+  getTriggerElement: () => Element | null;
   setDisabled: (disabled: boolean) => void;
   setOpenChangeHandler: (handler: (open: boolean) => void) => void;
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
   openAt: (anchor: AnchorSpec, source: OpenSource) => boolean;
-  recordTouchOpen: () => void;
-  recordKeyboardOpen: () => void;
-  shouldSuppressContextMenu: () => boolean;
   confirmOpen: () => void;
   cancelEmptyOpen: () => void;
   close: (afterClose?: () => void) => Promise<boolean>;
@@ -101,8 +95,6 @@ function ensureDefaultStyles(): void {
   to { opacity: 1; transform: scale(1); }
 }
 :where([data-hold-menu-trigger]) {
-  display: flex;
-  flex-direction: column;
   -webkit-touch-callout: none;
   transition: transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
@@ -313,13 +305,27 @@ function computePressedScale(el: Element | null): number {
   return 1 - Math.min(0.04, 12 / longestVisible);
 }
 
+function appendScaleTransform(
+  style: HoldMenuTriggerProps["style"],
+  scale: number,
+): ViewStyle {
+  const flat = StyleSheet.flatten(style) as ViewStyle | undefined;
+  const existing = flat?.transform;
+  if (Array.isArray(existing)) {
+    return { transform: [...existing, { scale }] };
+  }
+  if (typeof existing === "string" && existing.length > 0) {
+    return { transform: `${existing} scale(${scale})` as unknown as ViewStyle["transform"] };
+  }
+  return { transform: [{ scale }] };
+}
+
 function createWebRootStore(triggerId: string): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
+  let nextSeq = 1;
   let announcedOpen = false;
-  let triggerElement: HTMLDivElement | null = null;
+  let triggerElement: Element | null = null;
   let disabled = false;
-  let lastTouchOpenAt = 0;
-  let lastKeyboardOpenAt = 0;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
 
@@ -352,21 +358,14 @@ function createWebRootStore(triggerId: string): WebRootStore {
       if (activeWebStore !== null && activeWebStore !== store) {
         activeWebStore.closeSync();
       }
+      const wasOpen = state.isOpen;
       activeWebStore = store;
-      announcedOpen = false;
-      state = { isOpen: true, anchor, source };
+      if (!wasOpen) {
+        announcedOpen = false;
+      }
+      state = { isOpen: true, seq: nextSeq++, anchor, source };
       emit();
       return true;
-    },
-    recordTouchOpen: () => {
-      lastTouchOpenAt = Date.now();
-    },
-    recordKeyboardOpen: () => {
-      lastKeyboardOpenAt = Date.now();
-    },
-    shouldSuppressContextMenu: () => {
-      const now = Date.now();
-      return now - lastTouchOpenAt < 600 || now - lastKeyboardOpenAt < 150;
     },
     open: async (options) => {
       if (disabled) return false;
@@ -475,13 +474,16 @@ function HoldMenuRoot({ recyclingKey, onOpenChange, ref, children }: HoldMenuRoo
   const triggerId = useId();
   const [store] = useState(() => createWebRootStore(triggerId));
   const prevRecyclingKeyRef = useRef(recyclingKey);
-
-  const handleOpenChange = useEffectEvent((open: boolean) => {
-    onOpenChange?.(open);
-  });
+  const onOpenChangeRef = useRef(onOpenChange);
 
   useLayoutEffect(() => {
-    store.setOpenChangeHandler(handleOpenChange);
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  useLayoutEffect(() => {
+    store.setOpenChangeHandler((open) => {
+      onOpenChangeRef.current?.(open);
+    });
   }, [store]);
 
   useLayoutEffect(() => {
@@ -530,9 +532,9 @@ function HoldMenuTrigger({
   ...rest
 }: HoldMenuTriggerProps): ReactNode {
   const store = useContext(WebRootContext);
-  const triggerElRef = useRef<HTMLDivElement | null>(null);
+  const triggerElRef = useRef<Element | null>(null);
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTouchPointRef = useRef<{ x: number; y: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
   const isOpen = useSyncExternalStore(
@@ -550,6 +552,7 @@ function HoldMenuTrigger({
   }, [disabled, store]);
 
   const clearShrinkTimer = () => {
+    touchStartRef.current = null;
     if (shrinkTimerRef.current !== null) {
       clearTimeout(shrinkTimerRef.current);
       shrinkTimerRef.current = null;
@@ -566,91 +569,42 @@ function HoldMenuTrigger({
     };
   }, []);
 
-  const { longPressProps } = useLongPress({
-    isDisabled: disabled || store === null,
-    threshold: TOUCH_LONG_PRESS_MS,
-    onLongPressStart: (event) => {
-      if (event.pointerType !== "touch") return;
-      if (shrinkTimerRef.current !== null) {
-        clearTimeout(shrinkTimerRef.current);
-      }
-      shrinkTimerRef.current = setTimeout(() => {
-        shrinkTimerRef.current = null;
-        setPressedScale(computePressedScale(triggerElRef.current));
-      }, REST_BEFORE_SHRINK_MS);
-    },
-    onLongPressEnd: () => {
-      clearShrinkTimer();
-    },
-    onLongPress: (event) => {
-      if (event.pointerType !== "touch" || store === null) return;
-      clearShrinkTimer();
-      if (typeof window !== "undefined") {
-        window.getSelection?.()?.removeAllRanges?.();
-      }
-      const pt = lastTouchPointRef.current;
-      const opened = pt
-        ? store.openAt({ kind: "point", x: pt.x, y: pt.y }, "pointer")
-        : (() => {
-            const fallback = resolveAnchorForElement(triggerElRef.current, "start");
-            return fallback ? store.openAt(fallback, "pointer") : false;
-          })();
-      if (opened) {
-        store.recordTouchOpen();
-      }
-    },
-  });
+  const { contextMenuProps } = useContextMenu(
+    disabled || store === null
+      ? {}
+      : {
+          onContextMenu: (event) => {
+            clearShrinkTimer();
+            if (typeof window !== "undefined") {
+              window.getSelection?.()?.removeAllRanges?.();
+            }
+            const rect = event.target.getBoundingClientRect();
+            const clientX = rect.left + event.x;
+            const clientY = rect.top + event.y;
+            if (clientX === 0 && clientY === 0) {
+              if (store.getIsOpen()) return;
+              const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
+                kind: "element",
+                ref: triggerElRef,
+              };
+              store.openAt(anchor, "keyboard");
+              return;
+            }
+            store.openAt({ kind: "point", x: clientX, y: clientY }, "pointer");
+          },
+        },
+  );
 
-  const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
-    if (disabled || store === null) return;
-    event.preventDefault();
-    if (store.shouldSuppressContextMenu()) {
-      return;
-    }
-    // Chromium fires contextmenu on Shift+F10 with button === -1; Firefox uses (0, 0).
-    const isKeyboard =
-      event.button === -1 || (event.clientX === 0 && event.clientY === 0);
-    if (isKeyboard) {
-      const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
-        kind: "element",
-        ref: triggerElRef,
-      };
-      store.openAt(anchor, "keyboard");
-      return;
-    }
-    store.openAt({ kind: "point", x: event.clientX, y: event.clientY }, "pointer");
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled || store === null) return;
-    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-      event.preventDefault();
-      store.recordKeyboardOpen();
-      const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
-        kind: "element",
-        ref: triggerElRef,
-      };
-      store.openAt(anchor, "keyboard");
-    }
-  };
-
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    longPressProps.onPointerDown?.(event);
-    if (event.pointerType === "touch") {
-      lastTouchPointRef.current = { x: event.clientX, y: event.clientY };
-    }
-  };
-
-  const flatStyle = StyleSheet.flatten(style as never) as CSSProperties | undefined;
-  const triggerStyle: CSSProperties | undefined =
-    pressedScale !== null
-      ? {
-          ...flatStyle,
-          transform: flatStyle?.transform
-            ? `${flatStyle.transform} scale(${pressedScale})`
-            : `scale(${pressedScale})`,
-        }
-      : flatStyle;
+  const webClassStyle =
+    className !== undefined
+      ? ({ $$css: true, _: className } as unknown as ViewStyle)
+      : undefined;
+  const shrinkStyle =
+    pressedScale !== null ? appendScaleTransform(style, pressedScale) : undefined;
+  const composedStyle =
+    webClassStyle !== undefined || shrinkStyle !== undefined
+      ? [webClassStyle, style, shrinkStyle]
+      : style;
 
   const content =
     typeof children === "function" ? (
@@ -663,29 +617,65 @@ function HoldMenuTrigger({
       children
     );
 
-  return (
-    <div
-      {...longPressProps}
-      aria-expanded={isOpen}
-      aria-haspopup="menu"
-      className={className}
-      data-hold-menu-open={isOpen ? "" : undefined}
-      data-hold-menu-pressing={pressedScale !== null ? "" : undefined}
-      data-hold-menu-trigger=""
-      id={store?.triggerId}
-      onContextMenu={handleContextMenu}
-      onKeyDown={handleKeyDown}
-      onPointerDown={handlePointerDown}
-      ref={(node) => {
-        triggerElRef.current = node;
-        store?.setTriggerElement(node);
-      }}
-      style={triggerStyle}
-      tabIndex={disabled ? undefined : (tabIndex ?? 0)}
-    >
-      <RNView {...rest}>{content}</RNView>
-    </div>
-  );
+  const viewDomProps = {
+    ...rest,
+    ...contextMenuProps,
+    onPointerDown: (event: PointerEvent<Element>) => {
+      contextMenuProps.onPointerDown?.(event as never);
+      if (disabled || store === null || event.pointerType !== "touch") return;
+      touchStartRef.current = { x: event.clientX, y: event.clientY };
+      if (shrinkTimerRef.current !== null) {
+        clearTimeout(shrinkTimerRef.current);
+      }
+      shrinkTimerRef.current = setTimeout(() => {
+        shrinkTimerRef.current = null;
+        setPressedScale(computePressedScale(triggerElRef.current));
+      }, REST_BEFORE_SHRINK_MS);
+    },
+    onPointerMove: (event: PointerEvent<Element>) => {
+      contextMenuProps.onPointerMove?.(event as never);
+      const start = touchStartRef.current;
+      if (start === null || event.pointerType !== "touch") return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > TOUCH_SLOP_PX) {
+        clearShrinkTimer();
+      }
+    },
+    onPointerUp: (event: PointerEvent<Element>) => {
+      contextMenuProps.onPointerUp?.(event as never);
+      clearShrinkTimer();
+    },
+    onPointerCancel: (event: PointerEvent<Element>) => {
+      contextMenuProps.onPointerCancel?.(event as never);
+      clearShrinkTimer();
+    },
+    onKeyDown: (event: KeyboardEvent<Element>) => {
+      contextMenuProps.onKeyDown?.(event as never);
+      if (disabled || store === null) return;
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
+          kind: "element",
+          ref: triggerElRef,
+        };
+        store.openAt(anchor, "keyboard");
+      }
+    },
+    dataSet: {
+      holdMenuTrigger: "",
+      ...(isOpen ? { holdMenuOpen: "" } : {}),
+      ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
+    },
+    id: store?.triggerId,
+    ...(disabled ? {} : tabIndex !== undefined ? { tabIndex } : {}),
+    style: composedStyle,
+    ref: (node: unknown) => {
+      const el = node instanceof Element ? node : null;
+      triggerElRef.current = el;
+      store?.setTriggerElement(el);
+    },
+  };
+
+  return <RNView {...(viewDomProps as Record<string, unknown>)}>{content}</RNView>;
 }
 HoldMenuTrigger.displayName = "HoldMenu.Trigger";
 
@@ -730,7 +720,7 @@ function HoldMenuContentOpen({
       );
       firstReaction?.focus();
     }
-  }, [counter, openState.source, store]);
+  }, [counter, openState.seq, openState.source, store]);
 
   const placement = align === "end" ? "bottom end" : "bottom start";
   const anchor = openState.anchor;
@@ -777,7 +767,7 @@ function HoldMenuContentOpen({
         shouldFlip
         triggerRef={triggerRef}
       >
-        {children}
+        <Suspense fallback={null}>{children}</Suspense>
       </Popover>
     </WebContentCounterContext>
   );

@@ -109,7 +109,11 @@ function MessageRow({
     <View style={[styles.row, message.mine ? styles.rowMine : styles.rowOther]}>
       <HoldMenu.Root recyclingKey={message.id}>
         <View style={[styles.rowInner, message.mine ? styles.rowInnerMine : styles.rowInnerOther]}>
-          <HoldMenu.Trigger style={styles.trigger} testID={`bubble-${message.id}`}>
+          <HoldMenu.Trigger
+            style={styles.trigger}
+            tabIndex={0}
+            testID={`bubble-${message.id}`}
+          >
             <View style={[styles.bubble, { backgroundColor: bubbleBg }]}>
               {message.pinned && (
                 <Text style={[styles.badge, { color: metaColor }]}>Pinned</Text>

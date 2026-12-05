@@ -78,7 +78,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private sealed interface Stage {
     data object Resting : Stage
-    class Pressing(val downX: Float, val downY: Float, val fire: Runnable) : Stage
+    class Pressing(
+      val downX: Float,
+      val downY: Float,
+      val startEvent: MotionEvent,
+      val fire: Runnable,
+    ) : Stage
     class Waiting(
       val holdToken: Long,
       var finger: Pair<Float, Float>?,
@@ -152,13 +157,18 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     super.onInitializeAccessibilityNodeInfo(info)
     if (!disabled) {
       info.isLongClickable = true
-      info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
+      info.addAction(
+        AccessibilityNodeInfo.AccessibilityAction(
+          AccessibilityNodeInfo.ACTION_LONG_CLICK,
+          "Show menu",
+        ),
+      )
     }
   }
 
   override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
     if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK && !disabled) {
-      return begin(null)
+      return begin(finger = null, grabEvent = null)
     }
     return super.performAccessibilityAction(action, arguments)
   }
@@ -170,17 +180,18 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     when (val now = stage) {
       is Stage.Resting -> if (event.actionMasked == MotionEvent.ACTION_DOWN) {
         if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
-          grab(event)
-          begin(null)
+          begin(finger = null, grabEvent = event)
           return true
         }
         val start = MotionEvent.obtain(event)
         val fire = Runnable {
-          grab(start)
-          begin(start.rawX to start.rawY)
-          start.recycle()
+          try {
+            begin(finger = start.rawX to start.rawY, grabEvent = start)
+          } finally {
+            start.recycle()
+          }
         }
-        stage = Stage.Pressing(event.rawX, event.rawY, fire)
+        stage = Stage.Pressing(event.rawX, event.rawY, start, fire)
         postDelayed(fire, longPressTimeout)
         postDelayed(shrinkRunnable, REST_BEFORE_SHRINK_MS)
       }
@@ -223,6 +234,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun stopPressing(pressing: Stage.Pressing) {
     removeCallbacks(pressing.fire)
     removeCallbacks(shrinkRunnable)
+    pressing.startEvent.recycle()
     stage = Stage.Resting
     animatePress(false)
   }
@@ -302,7 +314,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   // MARK: - Imperative Entrypoints
 
-  fun openProgrammatically(): Boolean = begin(null)
+  fun openProgrammatically(): Boolean = begin(finger = null, grabEvent = null)
 
   fun closeProgrammatically(): Boolean = when (val now = stage) {
     is Stage.Resting -> false
@@ -393,6 +405,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       is Stage.Pressing -> {
         removeCallbacks(now.fire)
         removeCallbacks(shrinkRunnable)
+        now.startEvent.recycle()
       }
       is Stage.Waiting -> {
         now.keyboardCap?.let { removeCallbacks(it) }
@@ -422,12 +435,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     coordinatorToken = null
   }
 
-  private fun begin(finger: Pair<Float, Float>?): Boolean {
+  private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?): Boolean {
     if (disabled || stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
       return false
     }
     val token = HoldMenuCoordinator.tryAcquire(this) ?: return false
     coordinatorToken = token
+    if (grabEvent != null) {
+      grab(grabEvent)
+    }
 
     val hardTimeout = Runnable {
       val current = stage as? Stage.Waiting ?: return@Runnable
@@ -506,7 +522,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    val previousFocus = host.container.findFocus()
+    val previousA11yFocus = findAccessibilityFocusedView(host.container) ?: this
 
     val shownScale = content.scaleX
     val shownPivotYFraction = if (content.height > 0) {
@@ -563,24 +579,37 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         },
         fading = { setSourceHidden(false) },
-        closed = { picked -> overlayClosed(picked, previousFocus) },
+        closed = { picked -> overlayClosed(picked, previousA11yFocus) },
       )
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
       overlay.attach()
     }
   }
 
-  private fun overlayClosed(picked: HoldMenuPick?, previousFocus: View?) {
+  private fun findAccessibilityFocusedView(root: View): View? {
+    if (root.isAccessibilityFocused) return root
+    if (root is ViewGroup) {
+      for (i in 0 until root.childCount) {
+        val match = findAccessibilityFocusedView(root.getChildAt(i))
+        if (match != null) return match
+      }
+    }
+    return null
+  }
+
+  private fun overlayClosed(picked: HoldMenuPick?, previousA11yFocus: View?) {
     content.scaleX = 1f
     content.scaleY = 1f
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    if (previousFocus != null && previousFocus.isAttachedToWindow) {
-      previousFocus.requestFocus()
-      previousFocus.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
-    } else if (isAttachedToWindow) {
-      sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    val restoreTarget = if (previousA11yFocus != null && previousA11yFocus.isAttachedToWindow) {
+      previousA11yFocus
+    } else {
+      this
+    }
+    if (restoreTarget.isAttachedToWindow) {
+      restoreTarget.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
     }
     when (picked) {
       is HoldMenuPick.Reaction -> onPick(mapOf("kind" to "reaction", "index" to picked.index))
@@ -725,8 +754,22 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   @androidx.annotation.RequiresApi(29)
   private fun renderStripsApi29(w: Int, captureHeight: Int): List<Bitmap> {
-    return (0 until captureHeight step STRIP_PX).map { top ->
-      renderOneStrip(w, top, min(STRIP_PX, captureHeight - top)) ?: return emptyList()
+    // Keep content at scale 1f until after HardwareRenderer.syncAndDraw() completes, since
+    // hardware display lists reference child RenderNode transform properties at draw time.
+    val prevSX = content.scaleX
+    val prevSY = content.scaleY
+    val prevHidden = hideSourceForOverlay
+    content.scaleX = 1f
+    content.scaleY = 1f
+    hideSourceForOverlay = false
+    return try {
+      (0 until captureHeight step STRIP_PX).map { top ->
+        renderOneStrip(w, top, min(STRIP_PX, captureHeight - top)) ?: return emptyList()
+      }
+    } finally {
+      content.scaleX = prevSX
+      content.scaleY = prevSY
+      hideSourceForOverlay = prevHidden
     }
   }
 
@@ -736,7 +779,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     stripNode.setPosition(0, 0, w, stripHeight)
     val canvas = stripNode.beginRecording(w, stripHeight)
     canvas.translate(0f, -top.toFloat())
-    drawTriggerUnscaled(canvas)
+    super.draw(canvas)
     stripNode.endRecording()
 
     val reader = ImageReader.newInstance(

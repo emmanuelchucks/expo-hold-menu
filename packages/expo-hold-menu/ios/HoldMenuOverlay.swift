@@ -832,7 +832,7 @@ final class HoldMenuOverlay: UIView {
       guard !self.phase.isClosingOrClosed else { return }
       if self.rowList.isScrollEnabled { self.rowList.flashScrollIndicators() }
       if let first = self.cells.first?.view ?? self.rows.first(where: { !$0.disabled })?.view {
-        UIAccessibility.post(notification: .screenChanged, argument: first)
+        UIAccessibility.post(notification: .layoutChanged, argument: first)
       }
     }
     if glass {
@@ -930,7 +930,7 @@ final class HoldMenuOverlay: UIView {
     rootShield = nil
     removeFromSuperview()
     if let restoreTarget = previousAccessibilityElement ?? sourceAccessibilityElement {
-      UIAccessibility.post(notification: .screenChanged, argument: restoreTarget)
+      UIAccessibility.post(notification: .layoutChanged, argument: restoreTarget)
     }
     onClosed?(picked)
   }

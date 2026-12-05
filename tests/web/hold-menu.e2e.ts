@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 const BASE_URL = process.env.HOLD_MENU_WEB_URL ?? "http://127.0.0.1:4173";
 
 test.describe("expo-hold-menu Web", () => {
-  test("right-click opens at pointer, passes axe, switches i18n via wrapped component, and picks reaction", async ({
+  test("right-click opens at pointer, passes axe (trigger + menu), switches i18n via wrapped component, and picks reaction", async ({
     page,
   }) => {
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
@@ -16,7 +16,10 @@ test.describe("expo-hold-menu Web", () => {
     await expect(menu).toBeVisible();
     await expect(page.getByTestId("action-reply")).toContainText("Reply");
 
-    const axe = await new AxeBuilder({ page }).include('[data-hold-menu-content]').analyze();
+    const axe = await new AxeBuilder({ page })
+      .include("[data-hold-menu-trigger]")
+      .include("[data-hold-menu-content]")
+      .analyze();
     expect(axe.violations).toEqual([]);
 
     // Pick a reaction and verify menu closes and status updates.
@@ -30,6 +33,24 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.getByTestId("action-reply")).toContainText("Répondre");
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
+  });
+
+  test("desktop slow mouse click (>450ms) on inner Link still fires and never hijacks mouse", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const link = page.getByTestId("inner-pressable");
+    await expect(link).toBeVisible();
+    const box = await link.boundingBox();
+    expect(box).not.toBeNull();
+
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await page.mouse.down({ button: "left" });
+    await page.waitForTimeout(480);
+    await page.mouse.up({ button: "left" });
+
+    await expect(page.getByTestId("status-banner")).toContainText("Inner tap fired (pressable)");
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
   });
 
   test("keyboard Shift+F10 focuses the first action item and restores focus on Escape", async ({
@@ -46,6 +67,7 @@ test.describe("expo-hold-menu Web", () => {
 
     await page.keyboard.press("Escape");
     await expect(firstAction).toBeHidden();
+    await expect(trigger).toBeFocused();
   });
 
   test("Web hover pill opens via open({ anchorRef }) and + opens React Aria Sheet picker", async ({
