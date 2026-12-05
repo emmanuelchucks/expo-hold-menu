@@ -296,6 +296,43 @@ describe("HoldMenu (native)", () => {
     expect(innerWrapper?.style.overflow).toBe("hidden");
   });
 
+  it("does NOT set flexGrow on auto-height Triggers so intrinsic cards never stretch in ScrollView", () => {
+    const { container } = render(
+      <HoldMenu.Root>
+        <HoldMenu.Trigger
+          style={{
+            alignSelf: "flex-start",
+            transform: [{ rotate: "-1.5deg" }],
+            backgroundColor: "#4F46E5",
+            paddingHorizontal: 16,
+            paddingVertical: 14,
+            borderRadius: 14,
+          }}
+          testID="auto-height-trigger"
+        >
+          <span data-testid="tilted-child">Hold me</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Actions>
+            <HoldMenu.Item onSelect={() => {}}>
+              <HoldMenu.ItemTitle>Confirm</HoldMenu.ItemTitle>
+            </HoldMenu.Item>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+
+    const nv = nativeViews[0]!;
+    expect(nv.props.style).toEqual({
+      alignSelf: "flex-start",
+      transform: [{ rotate: "-1.5deg" }],
+    });
+    const innerWrapper = container.querySelector("[data-testid='tilted-child']")?.parentElement;
+    expect(innerWrapper).not.toBeNull();
+    expect(innerWrapper?.style.flexGrow).toBe("");
+    expect(innerWrapper?.style.borderRadius).toBe("14px");
+  });
+
   it("waits for a suspending child inside Content instead of cancelling before resolution", async () => {
     let resolveData!: () => void;
     let ready = false;

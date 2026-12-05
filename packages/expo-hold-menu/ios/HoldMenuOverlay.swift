@@ -31,6 +31,7 @@ final class HoldMenuOverlay: UIView {
   private let from: CGRect
   private let sourceClip: CGRect
   private let shownTransform: CGAffineTransform
+  private let sourceTransform: CGAffineTransform
   private let openedSize: CGSize
   private weak var hostView: UIView?
   private weak var hostWindow: UIWindow?
@@ -114,6 +115,7 @@ final class HoldMenuOverlay: UIView {
     from: CGRect,
     sourceClip: CGRect,
     shownTransform: CGAffineTransform,
+    sourceTransform: CGAffineTransform = .identity,
     offer: HoldMenuOffer,
     finger: CGPoint?,
     previousAccessibilityElement: Any?,
@@ -125,6 +127,7 @@ final class HoldMenuOverlay: UIView {
     self.from = from
     self.sourceClip = sourceClip
     self.shownTransform = shownTransform
+    self.sourceTransform = sourceTransform
     self.offer = offer
     self.isDark = sourceTraitCollection.userInterfaceStyle == .dark
     self.openedSize = hostView.bounds.size
@@ -205,7 +208,7 @@ final class HoldMenuOverlay: UIView {
     }
 
     copyLiftShadow.isUserInteractionEnabled = false
-    copyLiftShadow.bounds = CGRect(origin: .zero, size: from.size)
+    copyLiftShadow.bounds = CGRect(origin: .zero, size: picture.bounds.size)
     copyLiftShadow.center = convert(CGPoint(x: from.midX, y: from.midY), to: stage)
     copyLiftShadow.layer.shadowColor = UIColor.black.cgColor
     copyLiftShadow.layer.shadowOpacity = 0.0
@@ -213,7 +216,7 @@ final class HoldMenuOverlay: UIView {
     copyLiftShadow.layer.shadowOffset = CGSize(width: 0, height: Self.hasGlass ? 4 : 6)
     copyLiftShadow.layer.shadowPath = UIBezierPath(
       roundedRect: copyLiftShadow.bounds,
-      cornerRadius: min(18, min(from.width, from.height) / 4)
+      cornerRadius: min(18, min(copyLiftShadow.bounds.width, copyLiftShadow.bounds.height) / 4)
     ).cgPath
     lifted.addSubview(copyLiftShadow)
 
@@ -224,7 +227,9 @@ final class HoldMenuOverlay: UIView {
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
     picture.center = convert(
-      CGPoint(x: from.midX, y: from.minY + picture.bounds.height / 2),
+      placement.arrangement == .cut
+        ? CGPoint(x: from.midX, y: from.minY + picture.bounds.height / 2)
+        : CGPoint(x: from.midX, y: from.midY),
       to: stage
     )
     copyClipHost.addSubview(picture)
@@ -626,11 +631,16 @@ final class HoldMenuOverlay: UIView {
 
   private var target: CGRect { cgRect(placement.copy) }
   private var restScale: CGFloat { CGFloat(placement.scale) }
+  private var startTransform: CGAffineTransform {
+    shownTransform.concatenating(sourceTransform)
+  }
   private var restTransform: CGAffineTransform {
-    CGAffineTransform(scaleX: restScale, y: restScale)
+    sourceTransform.concatenating(CGAffineTransform(scaleX: restScale, y: restScale))
   }
   private var restCenter: CGPoint {
-    CGPoint(x: target.midX, y: target.minY + picture.bounds.height * restScale / 2)
+    placement.arrangement == .cut
+      ? CGPoint(x: target.midX, y: target.minY + picture.bounds.height * restScale / 2)
+      : CGPoint(x: target.midX, y: target.midY)
   }
   private var fromInStage: CGRect { convert(from, to: stage) }
 
@@ -741,8 +751,8 @@ final class HoldMenuOverlay: UIView {
   func open() {
     let start = fromInStage
     let initialClip = convert(sourceClip, to: stage)
-    picture.transform = shownTransform
-    copyLiftShadow.transform = shownTransform
+    picture.transform = startTransform
+    copyLiftShadow.transform = startTransform
 
     let glass = Self.hasGlass
     if still {
@@ -896,9 +906,11 @@ final class HoldMenuOverlay: UIView {
       self.copyLiftShadow.layer.shadowOpacity = 0
 
       if let back, let backWindow, canFlyBack {
-        self.picture.transform = .identity
-        self.picture.center = CGPoint(x: back.midX, y: back.minY + self.picture.bounds.height / 2)
-        self.copyLiftShadow.transform = .identity
+        self.picture.transform = self.sourceTransform
+        self.picture.center = self.placement.arrangement == .cut
+          ? CGPoint(x: back.midX, y: back.minY + self.picture.bounds.height / 2)
+          : CGPoint(x: back.midX, y: back.midY)
+        self.copyLiftShadow.transform = self.sourceTransform
         self.copyLiftShadow.center = CGPoint(x: back.midX, y: back.midY)
         self.windowMask?.apply(backWindow, cutFadeActive: false)
       } else {

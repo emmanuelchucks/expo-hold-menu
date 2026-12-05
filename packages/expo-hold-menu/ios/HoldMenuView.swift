@@ -469,6 +469,7 @@ final class HoldMenuView: ExpoView {
     content.transform = shownTransform
 
     let frame = convert(bounds, to: hostView)
+    let sourceTransform = sourceLinearTransform(to: hostView)
     let sourceClip = computeSourceClipRect(in: hostView)
     let fingerInHost = finger.map { window.convert($0, to: hostView) }
     let stripLimit = floor(4096 / max(1, window.screen.scale))
@@ -482,8 +483,7 @@ final class HoldMenuView: ExpoView {
     guard let picture = Self.capturePicture(
       of: inner,
       scale: window.screen.scale,
-      maxHeight: maxCaptureHeight,
-      window: window
+      maxHeight: maxCaptureHeight
     ) else {
       resetToResting(emitClose: true)
       return
@@ -497,6 +497,7 @@ final class HoldMenuView: ExpoView {
       from: frame,
       sourceClip: sourceClip,
       shownTransform: shownTransform,
+      sourceTransform: sourceTransform,
       offer: offer,
       finger: fingerInHost,
       previousAccessibilityElement: previousFocus,
@@ -540,13 +541,28 @@ final class HoldMenuView: ExpoView {
     onClose([:])
   }
 
+  private func sourceLinearTransform(to hostView: UIView) -> CGAffineTransform {
+    let o = convert(.zero, to: hostView)
+    let px = convert(CGPoint(x: 100, y: 0), to: hostView)
+    let py = convert(CGPoint(x: 0, y: 100), to: hostView)
+    let t = CGAffineTransform(
+      a: (px.x - o.x) / 100,
+      b: (px.y - o.y) / 100,
+      c: (py.x - o.x) / 100,
+      d: (py.y - o.y) / 100,
+      tx: 0,
+      ty: 0
+    )
+    guard t.a.isFinite, t.b.isFinite, t.c.isFinite, t.d.isFinite else { return .identity }
+    return t
+  }
+
   // MARK: - Bounded Strip Snapshot
 
   private static func capturePicture(
     of view: UIView,
     scale: CGFloat,
-    maxHeight: CGFloat?,
-    window: UIWindow
+    maxHeight: CGFloat?
   ) -> UIView? {
     let fullSize = view.bounds.size
     guard fullSize.width > 0, fullSize.height > 0 else { return nil }
@@ -580,12 +596,6 @@ final class HoldMenuView: ExpoView {
         top = part.maxY
       }
       result = container
-    }
-
-    let p0 = view.convert(CGPoint(x: 0, y: 0), to: window)
-    let p1 = view.convert(CGPoint(x: 0, y: 10), to: window)
-    if p1.y < p0.y {
-      result.transform = CGAffineTransform(scaleX: 1, y: -1)
     }
     return result
   }

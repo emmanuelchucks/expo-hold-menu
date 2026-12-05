@@ -758,25 +758,29 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       }
     }
     if (Build.VERSION.SDK_INT >= 26 && hostWindow != null) {
-      val clippedFrame = Rect(frame.left, frame.top, frame.right, frame.top + captureHeight)
-      val bitmap = Bitmap.createBitmap(w, captureHeight, Bitmap.Config.ARGB_8888)
-      postOnAnimation {
-        PixelCopy.request(
-          hostWindow,
-          clippedFrame,
-          bitmap,
-          { result ->
-            if (result == PixelCopy.SUCCESS) {
-              done(listOf(bitmap), true)
-            } else {
-              bitmap.recycle()
-              done(drawSoftwareFallback(w, captureHeight), false)
-            }
-          },
-          Handler(Looper.getMainLooper()),
-        )
+      val frameW = frame.width().coerceAtLeast(1)
+      val frameH = maxHeightPx?.let { min(frame.height(), it) } ?: frame.height()
+      if (frameH > 0) {
+        val clippedFrame = Rect(frame.left, frame.top, frame.left + frameW, frame.top + frameH)
+        val bitmap = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888)
+        postOnAnimation {
+          PixelCopy.request(
+            hostWindow,
+            clippedFrame,
+            bitmap,
+            { result ->
+              if (result == PixelCopy.SUCCESS) {
+                done(listOf(bitmap), true)
+              } else {
+                bitmap.recycle()
+                done(drawSoftwareFallback(w, captureHeight), false)
+              }
+            },
+            Handler(Looper.getMainLooper()),
+          )
+        }
+        return
       }
-      return
     }
     done(drawSoftwareFallback(w, captureHeight), false)
   }

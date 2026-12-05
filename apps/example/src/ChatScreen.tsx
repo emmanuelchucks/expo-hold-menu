@@ -373,7 +373,7 @@ const styles = StyleSheet.create({
   rowInner: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "84%" },
   rowInnerMine: { justifyContent: "flex-end" },
   rowInnerOther: { justifyContent: "flex-start" },
-  trigger: { flexShrink: 1 },
+  trigger: { flexShrink: 1, borderRadius: 18 },
   bubble: {
     borderRadius: 18,
     paddingHorizontal: 13,

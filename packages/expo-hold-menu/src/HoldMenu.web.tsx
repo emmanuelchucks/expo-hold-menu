@@ -106,7 +106,6 @@ function ensureDefaultStyles(): void {
   user-select: none;
 }
 :where([data-hold-menu-trigger][data-hold-menu-open]) {
-  border-radius: 18px;
   outline: 2px solid rgba(0, 122, 255, 0.45);
   outline-offset: 2px;
 }
@@ -651,6 +650,9 @@ function HoldMenuTrigger({
     );
 
   const userProps = rest as Record<string, unknown>;
+  const userOnPointerDownCapture = userProps.onPointerDownCapture as
+    | ((event: PointerEvent<Element>) => void)
+    | undefined;
   const userOnPointerDown = userProps.onPointerDown as
     | ((event: PointerEvent<Element>) => void)
     | undefined;
@@ -676,6 +678,10 @@ function HoldMenuTrigger({
   const viewDomProps = {
     ...rest,
     ...contextMenuProps,
+    onPointerDownCapture: (event: PointerEvent<Element>) => {
+      lastPointerTypeRef.current = event.pointerType;
+      userOnPointerDownCapture?.(event);
+    },
     onPointerDown: (event: PointerEvent<Element>) => {
       lastPointerTypeRef.current = event.pointerType;
       userOnPointerDown?.(event);

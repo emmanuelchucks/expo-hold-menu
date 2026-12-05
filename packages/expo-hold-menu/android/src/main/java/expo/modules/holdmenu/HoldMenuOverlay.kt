@@ -863,7 +863,7 @@ class HoldMenuOverlay(
 
           if (!isCut) {
             val needsClip = !fadingOut && (startFrame.top < activeClip.top || startFrame.bottom > activeClip.bottom)
-            if (sourceRotation != 0f && !needsClip) {
+            if (abs(sourceRotation) > 0.01f && !needsClip) {
               drawStrips()
               return@drawBehind
             }

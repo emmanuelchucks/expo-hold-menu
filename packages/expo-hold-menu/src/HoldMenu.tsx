@@ -567,11 +567,30 @@ const OUTER_LAYOUT_KEYS = new Set([
   "zIndex",
 ]);
 
+function outerConstrainsHeight(outer: Record<string, unknown> | undefined): boolean {
+  if (!outer) return false;
+  return (
+    outer.height !== undefined ||
+    outer.minHeight !== undefined ||
+    outer.aspectRatio !== undefined ||
+    (typeof outer.flex === "number" && outer.flex > 0) ||
+    (typeof outer.flexGrow === "number" && outer.flexGrow > 0) ||
+    outer.inset !== undefined ||
+    outer.insetBlock !== undefined ||
+    (outer.top !== undefined && outer.bottom !== undefined) ||
+    (outer.insetBlockStart !== undefined && outer.insetBlockEnd !== undefined)
+  );
+}
+
 function splitTriggerStyle(
   style: HoldMenuTriggerProps["style"],
-): { outerStyle: ViewStyle | undefined; innerStyle: ViewStyle | undefined } {
+): {
+  outerStyle: ViewStyle | undefined;
+  innerStyle: ViewStyle | undefined;
+  fillHeight: boolean;
+} {
   const flat = StyleSheet.flatten(style) as Record<string, unknown> | undefined;
-  if (!flat) return { outerStyle: undefined, innerStyle: undefined };
+  if (!flat) return { outerStyle: undefined, innerStyle: undefined, fillHeight: false };
   let outer: Record<string, unknown> | undefined;
   let inner: Record<string, unknown> | undefined;
   for (const [key, value] of Object.entries(flat)) {
@@ -585,6 +604,7 @@ function splitTriggerStyle(
   return {
     outerStyle: outer as ViewStyle | undefined,
     innerStyle: inner as ViewStyle | undefined,
+    fillHeight: outerConstrainsHeight(outer),
   };
 }
 
@@ -627,7 +647,7 @@ function HoldMenuTrigger({
   // Keep layout & transform styles on the native wrapper, and move visual/box styles
   // (backgroundColor, border*, padding*, shadow*, elevation, opacity) onto an inner view
   // so press-shrink, lifted snapshot capture, and source hiding always include them.
-  const { outerStyle, innerStyle } = splitTriggerStyle(style);
+  const { outerStyle, innerStyle, fillHeight } = splitTriggerStyle(style);
 
   return (
     <NativeHoldMenuView
@@ -652,7 +672,7 @@ function HoldMenuTrigger({
       style={outerStyle}
     >
       {innerStyle !== undefined ? (
-        <View style={[{ flexGrow: 1 }, innerStyle]}>{content}</View>
+        <View style={fillHeight ? [{ flexGrow: 1 }, innerStyle] : innerStyle}>{content}</View>
       ) : (
         content
       )}
