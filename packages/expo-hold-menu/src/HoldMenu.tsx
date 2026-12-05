@@ -10,7 +10,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import type { ViewStyle } from "react-native";
 import {
   dismissNativeHoldMenu,
   NativeHoldMenuView,
@@ -507,10 +508,67 @@ function TriggerRenderChildren({
   return render({ isOpen, open: store.open });
 }
 
+const OUTER_LAYOUT_KEYS = new Set([
+  "alignSelf",
+  "aspectRatio",
+  "bottom",
+  "display",
+  "end",
+  "flex",
+  "flexBasis",
+  "flexGrow",
+  "flexShrink",
+  "height",
+  "left",
+  "margin",
+  "marginBottom",
+  "marginEnd",
+  "marginHorizontal",
+  "marginLeft",
+  "marginRight",
+  "marginStart",
+  "marginTop",
+  "marginVertical",
+  "maxHeight",
+  "maxWidth",
+  "minHeight",
+  "minWidth",
+  "position",
+  "right",
+  "start",
+  "top",
+  "transform",
+  "transformOrigin",
+  "width",
+  "zIndex",
+]);
+
+function splitTriggerStyle(
+  style: HoldMenuTriggerProps["style"],
+): { outerStyle: ViewStyle | undefined; innerStyle: ViewStyle | undefined } {
+  const flat = StyleSheet.flatten(style) as Record<string, unknown> | undefined;
+  if (!flat) return { outerStyle: undefined, innerStyle: undefined };
+  let outer: Record<string, unknown> | undefined;
+  let inner: Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(flat)) {
+    if (value === undefined) continue;
+    if (OUTER_LAYOUT_KEYS.has(key)) {
+      (outer ??= {})[key] = value;
+    } else {
+      (inner ??= {})[key] = value;
+    }
+  }
+  return {
+    outerStyle: outer as ViewStyle | undefined,
+    innerStyle: inner as ViewStyle | undefined,
+  };
+}
+
 function HoldMenuTrigger({
   disabled = false,
   className: _className,
   tabIndex: _tabIndex,
+  style,
   children,
   ...viewProps
 }: HoldMenuTriggerProps): ReactNode {
@@ -535,8 +593,17 @@ function HoldMenuTrigger({
     );
 
   if (NativeHoldMenuView === null || store === null) {
-    return <View {...viewProps}>{content}</View>;
+    return (
+      <View {...viewProps} style={style}>
+        {content}
+      </View>
+    );
   }
+
+  // Keep layout & transform styles on the native wrapper, and move visual/box styles
+  // (backgroundColor, border*, padding*, shadow*, elevation, opacity) onto an inner view
+  // so press-shrink, lifted snapshot capture, and source hiding always include them.
+  const { outerStyle, innerStyle } = splitTriggerStyle(style);
 
   return (
     <NativeHoldMenuView
@@ -558,28 +625,27 @@ function HoldMenuTrigger({
       ref={(handle) => {
         store.attachNative(handle);
       }}
+      style={outerStyle}
     >
-      {content}
+      {innerStyle !== undefined ? <View style={innerStyle}>{content}</View> : content}
     </NativeHoldMenuView>
   );
 }
 HoldMenuTrigger.displayName = "HoldMenu.Trigger";
 
-function HoldMenuContentBody({
+function HoldMenuContentCommitter({
+  collector,
   store,
   holdToken,
   align,
   testID,
-  children,
 }: {
+  collector: ContentCollector;
   store: RootStore;
   holdToken: number;
   align: "start" | "end";
   testID: string | undefined;
-  children: ReactNode;
-}): ReactNode {
-  const [collector] = useState(createContentCollector);
-
+}): null {
   useLayoutEffect(() => {
     const groups: NativeGroupRecord[] = [];
     const actionCallbacks: Array<() => void> = [];
@@ -695,9 +761,36 @@ function HoldMenuContentBody({
     });
   }, [align, collector, holdToken, store, testID]);
 
+  return null;
+}
+
+function HoldMenuContentBody({
+  store,
+  holdToken,
+  align,
+  testID,
+  children,
+}: {
+  store: RootStore;
+  holdToken: number;
+  align: "start" | "end";
+  testID: string | undefined;
+  children: ReactNode;
+}): ReactNode {
+  const [collector] = useState(createContentCollector);
+
   return (
     <ContentCollectorContext value={collector}>
-      <Suspense fallback={null}>{children}</Suspense>
+      <Suspense fallback={null}>
+        {children}
+        <HoldMenuContentCommitter
+          align={align}
+          collector={collector}
+          holdToken={holdToken}
+          store={store}
+          testID={testID}
+        />
+      </Suspense>
     </ContentCollectorContext>
   );
 }

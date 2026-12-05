@@ -66,10 +66,18 @@
     "expo": ">=55.0.0",
     "expo-modules-core": "*",
     "react": ">=19.2.0",
-    "react-native": ">=0.82.0"
+    "react-dom": ">=19.2.0",
+    "react-native": ">=0.82.0",
+    "react-native-web": ">=0.19.0"
   },
   "peerDependenciesMeta": {
     "expo": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "react-native-web": {
       "optional": true
     }
   },

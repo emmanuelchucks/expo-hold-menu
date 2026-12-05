@@ -293,6 +293,12 @@ importers:
       react-aria-components:
         specifier: ^1.22.0
         version: 1.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react-dom:
+        specifier: '>=19.2.0'
+        version: 19.3.0(react@19.3.0)
+      react-native-web:
+        specifier: '>=0.19.0'
+        version: 0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
     devDependencies:
       '@types/react':
         specifier: ^19.2.0

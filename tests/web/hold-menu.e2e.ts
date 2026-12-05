@@ -70,6 +70,16 @@ test.describe("expo-hold-menu Web", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("selecting Reply focuses the composer after the popover unmounts", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-2");
+    await bubble.click({ button: "right" });
+    await page.getByTestId("action-reply").click();
+
+    await expect(page.getByTestId("menu-msg-2")).toBeHidden();
+    await expect(page.getByTestId("chat-composer")).toBeFocused();
+  });
+
   test("Web hover pill opens via open({ anchorRef }) and + opens React Aria Sheet picker", async ({
     page,
   }) => {

@@ -44,7 +44,9 @@ class HoldMenuModule : Module() {
       }.runOnQueue(Queues.MAIN)
 
       AsyncFunction("cancelHold") { view: HoldMenuView, token: Double ->
-        view.cancelHold(token.toLong())
+        if (token.isFinite() && token > 0.0) {
+          view.cancelHold(token.toLong())
+        }
       }.runOnQueue(Queues.MAIN)
     }
   }

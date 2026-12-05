@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Activity, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,7 +14,7 @@ describe("HoldMenu (web)", () => {
     cleanup();
   });
 
-  it("mounts Content only when open, injects zero-specificity :where() CSS, and forwards className", () => {
+  it("mounts Content only when open, injects zero-specificity :where() CSS, and forwards className", async () => {
     const mountSpy = vi.fn();
     const onCopy = vi.fn();
     const onHeart = vi.fn();
@@ -73,11 +73,13 @@ describe("HoldMenu (web)", () => {
     expect(reactionsBar.getAttribute("aria-labelledby")).toBe(trigger.id);
     expect(screen.getByTestId("rx-heart").getAttribute("aria-label")).toBe("❤️");
 
-    // Clicking reaction closes menu, fires onSelect, then onOpenChange(false).
+    // Clicking reaction closes menu first, then fires onSelect after popover unmount.
     fireEvent.click(screen.getByTestId("rx-heart"));
-    expect(onHeart).toHaveBeenCalledTimes(1);
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
     expect(screen.queryByTestId("web-menu")).toBeNull();
+    await waitFor(() => {
+      expect(onHeart).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("opens via Shift+F10 and focuses first action item, and supports open({ anchorRef })", async () => {
@@ -140,7 +142,9 @@ describe("HoldMenu (web)", () => {
     fireEvent.click(screen.getByText("Hover pill"));
     expect(screen.getByTestId("kb-menu")).toBeTruthy();
     fireEvent.click(screen.getByTestId("more-btn"));
-    expect(onMorePress).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(onMorePress).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", () => {

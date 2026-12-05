@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   Platform,
@@ -215,8 +215,11 @@ export function ChatScreen(): ReactNode {
     setSheetTargetId(messageId);
   }, []);
 
+  const composerRef = useRef<ComponentRef<typeof TextInput>>(null);
+
   const handleReply = useCallback((message: ChatMessage) => {
     setStatus(`Replying to ${message.sender}: "${message.text.slice(0, 28)}…"`);
+    composerRef.current?.focus();
   }, []);
 
   const handleCopy = useCallback((message: ChatMessage) => {
@@ -321,6 +324,7 @@ export function ChatScreen(): ReactNode {
             onSubmitEditing={sendMessage}
             placeholder="Message Kofi…"
             placeholderTextColor={dark ? "#6B7280" : "#9CA3AF"}
+            ref={composerRef}
             style={[
               styles.input,
               {

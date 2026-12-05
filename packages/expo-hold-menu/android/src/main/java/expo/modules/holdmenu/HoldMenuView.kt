@@ -81,9 +81,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     class Pressing(
       val downX: Float,
       val downY: Float,
-      val startEvent: MotionEvent,
+      private val startEvent: MotionEvent,
       val fire: Runnable,
-    ) : Stage
+    ) : Stage {
+      private var recycled = false
+      fun recycleStartOnce() {
+        if (!recycled) {
+          recycled = true
+          startEvent.recycle()
+        }
+      }
+    }
     class Waiting(
       val holdToken: Long,
       var finger: Pair<Float, Float>?,
@@ -184,14 +192,24 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           return true
         }
         val start = MotionEvent.obtain(event)
+        lateinit var pressing: Stage.Pressing
         val fire = Runnable {
-          try {
+          if (stage !== pressing) {
+            pressing.recycleStartOnce()
+            return@Runnable
+          }
+          val started = try {
             begin(finger = start.rawX to start.rawY, grabEvent = start)
           } finally {
-            start.recycle()
+            pressing.recycleStartOnce()
+          }
+          if (!started && stage === pressing) {
+            stage = Stage.Resting
+            animatePress(false)
           }
         }
-        stage = Stage.Pressing(event.rawX, event.rawY, start, fire)
+        pressing = Stage.Pressing(event.rawX, event.rawY, start, fire)
+        stage = pressing
         postDelayed(fire, longPressTimeout)
         postDelayed(shrinkRunnable, REST_BEFORE_SHRINK_MS)
       }
@@ -234,7 +252,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun stopPressing(pressing: Stage.Pressing) {
     removeCallbacks(pressing.fire)
     removeCallbacks(shrinkRunnable)
-    pressing.startEvent.recycle()
+    pressing.recycleStartOnce()
     stage = Stage.Resting
     animatePress(false)
   }
@@ -336,7 +354,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   fun cancelHold(token: Long) {
     val waiting = stage as? Stage.Waiting ?: return
-    if (token != 0L && waiting.holdToken != token) return
+    if (token <= 0L || waiting.holdToken != token) return
     waiting.keyboardCap?.let { removeCallbacks(it) }
     removeCallbacks(waiting.hardTimeout)
     resetToResting(emitClose = true)
@@ -344,7 +362,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   fun present(payload: HoldMenuPayloadRecord) {
     val waiting = stage as? Stage.Waiting ?: return
-    if (payload.token != 0.0 && payload.token.toLong() != waiting.holdToken) return
+    if (!payload.token.isFinite() || payload.token <= 0.0 || payload.token.toLong() != waiting.holdToken) {
+      return
+    }
     waiting.payload = payload
     if (waiting.keyboardReady) {
       postOnAnimation { presentIfReady(waiting.holdToken) }
@@ -405,7 +425,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       is Stage.Pressing -> {
         removeCallbacks(now.fire)
         removeCallbacks(shrinkRunnable)
-        now.startEvent.recycle()
+        now.recycleStartOnce()
       }
       is Stage.Waiting -> {
         now.keyboardCap?.let { removeCallbacks(it) }

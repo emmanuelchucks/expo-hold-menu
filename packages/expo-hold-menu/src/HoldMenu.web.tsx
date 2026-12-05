@@ -70,6 +70,8 @@ interface WebRootStore {
   subscribe: (listener: () => void) => () => void;
   setTriggerElement: (el: Element | null) => void;
   getTriggerElement: () => Element | null;
+  setAlign: (align: "start" | "end") => void;
+  getAlign: () => "start" | "end";
   setDisabled: (disabled: boolean) => void;
   setOpenChangeHandler: (handler: (open: boolean) => void) => void;
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
@@ -325,6 +327,7 @@ function createWebRootStore(triggerId: string): WebRootStore {
   let nextSeq = 1;
   let announcedOpen = false;
   let triggerElement: Element | null = null;
+  let contentAlign: "start" | "end" = "start";
   let disabled = false;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
@@ -347,6 +350,10 @@ function createWebRootStore(triggerId: string): WebRootStore {
       triggerElement = el;
     },
     getTriggerElement: () => triggerElement,
+    setAlign: (nextAlign) => {
+      contentAlign = nextAlign;
+    },
+    getAlign: () => contentAlign,
     setDisabled: (nextDisabled) => {
       disabled = nextDisabled;
     },
@@ -372,7 +379,7 @@ function createWebRootStore(triggerId: string): WebRootStore {
       if (options?.anchorRef?.current) {
         return store.openAt({ kind: "element", ref: options.anchorRef }, "programmatic");
       }
-      const fallback = resolveAnchorForElement(triggerElement, "start");
+      const fallback = resolveAnchorForElement(triggerElement, contentAlign);
       if (fallback === null) {
         if (triggerElement === null) return false;
         return store.openAt({ kind: "element", ref: { current: triggerElement } }, "programmatic");
@@ -403,9 +410,13 @@ function createWebRootStore(triggerId: string): WebRootStore {
       announcedOpen = false;
       state = CLOSED_STATE;
       emit();
-      afterClose?.();
       if (wasAnnounced) {
         onOpenChange(false);
+      }
+      if (afterClose) {
+        // Run after Popover unmounts and React Aria finishes restoring focus so handlers
+        // like Reply focusing a text input are not overwritten by FocusScope restore.
+        setTimeout(afterClose, 0);
       }
       return true;
     },
@@ -583,7 +594,7 @@ function HoldMenuTrigger({
             const clientY = rect.top + event.y;
             if (clientX === 0 && clientY === 0) {
               if (store.getIsOpen()) return;
-              const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
+              const anchor = resolveAnchorForElement(triggerElRef.current, store.getAlign()) ?? {
                 kind: "element",
                 ref: triggerElRef,
               };
@@ -617,10 +628,30 @@ function HoldMenuTrigger({
       children
     );
 
+  const userProps = rest as Record<string, unknown>;
+  const userOnPointerDown = userProps.onPointerDown as
+    | ((event: PointerEvent<Element>) => void)
+    | undefined;
+  const userOnPointerMove = userProps.onPointerMove as
+    | ((event: PointerEvent<Element>) => void)
+    | undefined;
+  const userOnPointerUp = userProps.onPointerUp as
+    | ((event: PointerEvent<Element>) => void)
+    | undefined;
+  const userOnPointerCancel = userProps.onPointerCancel as
+    | ((event: PointerEvent<Element>) => void)
+    | undefined;
+  const userOnKeyDown = userProps.onKeyDown as
+    | ((event: KeyboardEvent<Element>) => void)
+    | undefined;
+  const userDataSet = userProps.dataSet as Record<string, string | undefined> | undefined;
+  const userId = userProps.id as string | undefined;
+
   const viewDomProps = {
     ...rest,
     ...contextMenuProps,
     onPointerDown: (event: PointerEvent<Element>) => {
+      userOnPointerDown?.(event);
       contextMenuProps.onPointerDown?.(event as never);
       if (disabled || store === null || event.pointerType !== "touch") return;
       touchStartRef.current = { x: event.clientX, y: event.clientY };
@@ -633,6 +664,7 @@ function HoldMenuTrigger({
       }, REST_BEFORE_SHRINK_MS);
     },
     onPointerMove: (event: PointerEvent<Element>) => {
+      userOnPointerMove?.(event);
       contextMenuProps.onPointerMove?.(event as never);
       const start = touchStartRef.current;
       if (start === null || event.pointerType !== "touch") return;
@@ -641,19 +673,22 @@ function HoldMenuTrigger({
       }
     },
     onPointerUp: (event: PointerEvent<Element>) => {
+      userOnPointerUp?.(event);
       contextMenuProps.onPointerUp?.(event as never);
       clearShrinkTimer();
     },
     onPointerCancel: (event: PointerEvent<Element>) => {
+      userOnPointerCancel?.(event);
       contextMenuProps.onPointerCancel?.(event as never);
       clearShrinkTimer();
     },
     onKeyDown: (event: KeyboardEvent<Element>) => {
+      userOnKeyDown?.(event);
       contextMenuProps.onKeyDown?.(event as never);
       if (disabled || store === null) return;
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
-        const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
+        const anchor = resolveAnchorForElement(triggerElRef.current, store.getAlign()) ?? {
           kind: "element",
           ref: triggerElRef,
         };
@@ -661,11 +696,12 @@ function HoldMenuTrigger({
       }
     },
     dataSet: {
+      ...userDataSet,
       holdMenuTrigger: "",
       ...(isOpen ? { holdMenuOpen: "" } : {}),
       ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
     },
-    id: store?.triggerId,
+    id: userId ?? store?.triggerId,
     ...(disabled ? {} : tabIndex !== undefined ? { tabIndex } : {}),
     style: composedStyle,
     ref: (node: unknown) => {
@@ -678,6 +714,42 @@ function HoldMenuTrigger({
   return <RNView {...(viewDomProps as Record<string, unknown>)}>{content}</RNView>;
 }
 HoldMenuTrigger.displayName = "HoldMenu.Trigger";
+
+function WebContentCommitter({
+  counter,
+  openState,
+  popoverElRef,
+  store,
+}: {
+  counter: WebContentCounter;
+  openState: WebOpenState;
+  popoverElRef: RefObject<HTMLDivElement | null>;
+  store: WebRootStore;
+}): null {
+  useEffect(() => {
+    if (counter.getCount() === 0) {
+      store.cancelEmptyOpen();
+      return;
+    }
+    store.confirmOpen();
+
+    const el = popoverElRef.current;
+    // If opened by keyboard and there are no Actions (so React Aria <Menu autoFocus="first"> isn't
+    // mounted), focus the first reaction button instead of leaving focus on the outer popover box.
+    if (
+      el !== null &&
+      openState.source === "keyboard" &&
+      el.querySelector("[data-hold-menu-actions]") === null
+    ) {
+      const firstReaction = el.querySelector<HTMLElement>(
+        "[data-hold-menu-reaction], [data-hold-menu-more]",
+      );
+      firstReaction?.focus();
+    }
+  }, [counter, openState.seq, openState.source, popoverElRef, store]);
+
+  return null;
+}
 
 function HoldMenuContentOpen({
   store,
@@ -699,28 +771,6 @@ function HoldMenuContentOpen({
   const [counter] = useState(createWebContentCounter);
   const popoverElRef = useRef<HTMLDivElement | null>(null);
   const pointAnchorRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (counter.getCount() === 0) {
-      store.cancelEmptyOpen();
-      return;
-    }
-    store.confirmOpen();
-
-    const el = popoverElRef.current;
-    // If opened by keyboard and there are no Actions (so React Aria <Menu autoFocus="first"> isn't
-    // mounted), focus the first reaction button instead of leaving focus on the outer popover box.
-    if (
-      el !== null &&
-      openState.source === "keyboard" &&
-      el.querySelector("[data-hold-menu-actions]") === null
-    ) {
-      const firstReaction = el.querySelector<HTMLElement>(
-        "[data-hold-menu-reaction], [data-hold-menu-more]",
-      );
-      firstReaction?.focus();
-    }
-  }, [counter, openState.seq, openState.source, store]);
 
   const placement = align === "end" ? "bottom end" : "bottom start";
   const anchor = openState.anchor;
@@ -767,7 +817,15 @@ function HoldMenuContentOpen({
         shouldFlip
         triggerRef={triggerRef}
       >
-        <Suspense fallback={null}>{children}</Suspense>
+        <Suspense fallback={null}>
+          {children}
+          <WebContentCommitter
+            counter={counter}
+            openState={openState}
+            popoverElRef={popoverElRef}
+            store={store}
+          />
+        </Suspense>
       </Popover>
     </WebContentCounterContext>
   );
@@ -786,6 +844,10 @@ function HoldMenuContent({
     store ? store.getState : returnClosedState,
     returnClosedState,
   );
+
+  useLayoutEffect(() => {
+    store?.setAlign(align);
+  }, [align, store]);
 
   if (store === null || !openState.isOpen) {
     return null;

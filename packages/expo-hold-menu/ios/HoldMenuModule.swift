@@ -4,6 +4,12 @@ public class HoldMenuModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HoldMenu")
 
+    OnCreate {
+      Task { @MainActor in
+        _ = HoldMenuKeyboardTracker.shared
+      }
+    }
+
     AsyncFunction("dismiss") { () -> Bool in
       MainActor.assumeIsolated { HoldMenuCoordinator.shared.dismissActive() }
     }.runOnQueue(.main)
@@ -31,7 +37,8 @@ public class HoldMenuModule: Module {
       }.runOnQueue(.main)
 
       AsyncFunction("cancelHold") { (view: HoldMenuView, token: Double) in
-        let safeToken: UInt64 = (token.isFinite && token >= 0) ? UInt64(min(token, Double(UInt64.max))) : 0
+        guard token.isFinite, token > 0 else { return }
+        let safeToken = UInt64(min(token, Double(UInt64.max)))
         MainActor.assumeIsolated { view.cancelHold(token: safeToken) }
       }.runOnQueue(.main)
     }

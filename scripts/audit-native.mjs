@@ -99,7 +99,7 @@ const swiftRules = [
   },
   {
     id: "no-swift-force-cast-try",
-    pattern: /\b(as!|try!)\b/,
+    pattern: /\b(as!|try!)(?=\s|$|\(|\[)/,
     message: "Swift force cast (as!) and force try (try!) are forbidden",
   },
   {
