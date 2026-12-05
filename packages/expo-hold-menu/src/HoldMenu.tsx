@@ -5,6 +5,7 @@ import {
   use,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -26,6 +27,7 @@ import type {
   HoldMenuTriggerProps,
 } from "./types.js";
 import { itemTitleText } from "./types.js";
+import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
 // Native owns the menu; this store only mirrors its events so `Content` mounts while a hold
 // is live and `isOpen` readers re-render, without re-rendering the Root's subtree.
@@ -33,9 +35,19 @@ function createRootStore() {
   let holdToken: number | null = null;
   let isOpen = false;
   let handle: NativeHoldMenuHandle | null = null;
+  let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
   const emit = () => {
     for (const listener of listeners) listener();
+  };
+  // Native also reports a hold that ends before the menu opens (empty content, timeout),
+  // so `onOpenChange` fires only on real open/closed transitions.
+  const closed = () => {
+    const wasOpen = isOpen;
+    holdToken = null;
+    isOpen = false;
+    emit();
+    if (wasOpen) onOpenChange(false);
   };
 
   return {
@@ -51,24 +63,26 @@ function createRootStore() {
       holdToken = event.nativeEvent.token;
       emit();
     },
+    setOpenChangeHandler(handler: (open: boolean) => void) {
+      onOpenChange = handler;
+    },
     opened() {
+      if (isOpen) return;
       isOpen = true;
       emit();
+      onOpenChange(true);
     },
-    closed() {
-      holdToken = null;
-      isOpen = false;
-      emit();
-    },
+    closed,
     // Stable ref callback. Its cleanup runs on unmount and when an `<Activity>` hides the
-    // trigger, so a menu can never outlive the row that opened it.
+    // trigger: the native view may be gone before it can report closing, so close it and
+    // settle the state here.
     attach(next: NativeHoldMenuHandle | null) {
       handle = next;
       return () => {
         if (handle === next) handle = null;
-        if (next !== null && (holdToken !== null || isOpen)) {
-          next.close().catch(() => false);
-        }
+        if (holdToken === null && !isOpen) return;
+        next?.close().catch(() => false);
+        closed();
       };
     },
     open: (): Promise<boolean> => (handle === null ? Promise.resolve(false) : handle.open()),
@@ -82,31 +96,19 @@ interface RootContextValue {
   store: RootStore;
   attachTrigger: RootStore["attach"];
   holdStarted: RootStore["holdStarted"];
+  opened: RootStore["opened"];
+  closed: RootStore["closed"];
   menuId: string;
   recyclingKey: string | undefined;
-  onOpenChange: ((open: boolean) => void) | undefined;
 }
 
 const RootContext = createContext<RootContextValue | null>(null);
 
-type Scope = "content" | "reactions" | "actions" | "item";
-const ScopeContext = createContext<Scope | null>(null);
-
-function useRoot(part: string): RootContextValue {
-  const root = use(RootContext);
-  if (root === null) {
-    throw new Error(`[expo-hold-menu] <HoldMenu.${part}> must be inside <HoldMenu.Root>.`);
-  }
-  return root;
+function useRoot(part: string, user?: string): RootContextValue {
+  return requireRoot(use(RootContext), part, user);
 }
 
-function useScope(part: string, parent: string, ...allowed: Scope[]): void {
-  const scope = use(ScopeContext);
-  if (scope === null || !allowed.includes(scope)) {
-    throw new Error(`[expo-hold-menu] <HoldMenu.${part}> must be inside <HoldMenu.${parent}>.`);
-  }
-}
-
+const noop = () => {};
 const returnNull = () => null;
 const returnFalse = () => false;
 
@@ -116,7 +118,7 @@ const PART_STYLE = { position: "absolute", width: 0, height: 0 } as const;
 // MARK: - Public hook & global dismiss
 
 export function useHoldMenu(): HoldMenuContextValue {
-  const { store } = useRoot("Root (useHoldMenu)");
+  const { store } = useRoot("Root", "useHoldMenu()");
   const isOpen = useSyncExternalStore(store.subscribe, store.getIsOpen, returnFalse);
   return { isOpen, open: store.open, close: store.close };
 }
@@ -130,10 +132,14 @@ export function dismissHoldMenu(): Promise<boolean> {
 function HoldMenuRoot({ recyclingKey, onOpenChange, ref, children }: HoldMenuRootProps): ReactNode {
   const menuId = useId();
   const [store] = useState(createRootStore);
+  // The store calls this from native events and ref cleanup, which run after commit.
+  useLayoutEffect(() => {
+    store.setOpenChangeHandler(onOpenChange ?? noop);
+  }, [onOpenChange, store]);
   useImperativeHandle(ref, () => ({ open: store.open, close: store.close }), [store]);
-  const { attach: attachTrigger, holdStarted } = store;
+  const { attach: attachTrigger, holdStarted, opened, closed } = store;
   return (
-    <RootContext value={{ store, attachTrigger, holdStarted, menuId, recyclingKey, onOpenChange }}>
+    <RootContext value={{ store, attachTrigger, holdStarted, opened, closed, menuId, recyclingKey }}>
       {children}
     </RootContext>
   );
@@ -152,7 +158,7 @@ function TriggerRenderChildren({
 }
 
 function HoldMenuTrigger({ disabled = false, style, children, ...viewProps }: HoldMenuTriggerProps): ReactNode {
-  const { store, attachTrigger, holdStarted, menuId, recyclingKey, onOpenChange } = useRoot("Trigger");
+  const { store, attachTrigger, holdStarted, opened, closed, menuId, recyclingKey } = useRoot("Trigger");
   const content =
     typeof children === "function" ? <TriggerRenderChildren render={children} store={store} /> : children;
 
@@ -169,15 +175,9 @@ function HoldMenuTrigger({ disabled = false, style, children, ...viewProps }: Ho
       {...viewProps}
       disabled={disabled}
       menuId={menuId}
-      onClose={() => {
-        store.closed();
-        onOpenChange?.(false);
-      }}
+      onClose={closed}
       onHoldStart={holdStarted}
-      onOpen={() => {
-        store.opened();
-        onOpenChange?.(true);
-      }}
+      onOpen={opened}
       recyclingKey={recyclingKey}
       ref={attachTrigger}
       style={style}
@@ -276,7 +276,11 @@ HoldMenuActions.displayName = "HoldMenu.Actions";
 function HoldMenuGroup({ children }: HoldMenuGroupProps): ReactNode {
   useScope("Group", "Actions", "actions");
   if (NativeParts === null) return null;
-  return <NativeParts.Group>{children}</NativeParts.Group>;
+  return (
+    <NativeParts.Group>
+      <ScopeContext value="group">{children}</ScopeContext>
+    </NativeParts.Group>
+  );
 }
 HoldMenuGroup.displayName = "HoldMenu.Group";
 
@@ -287,7 +291,7 @@ function HoldMenuItem({
   testID,
   children,
 }: HoldMenuItemProps): ReactNode {
-  useScope("Item", "Actions", "actions");
+  useScope("Item", "Actions", "actions", "group");
   if (NativeParts === null) return null;
   return (
     <NativeParts.Item

@@ -415,6 +415,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       }
       is Stage.Open -> {
         dropPendingPick = true
+        // The row now shows another item: show it at once rather than when the old item's
+        // menu finishes closing (which may already be flying back and ignore the fade).
+        setSourceHidden(false)
         now.overlay.close(null, fade = true)
       }
     }

@@ -53,7 +53,7 @@ describe("HoldMenu (web)", () => {
 
     // Defaults are one layered, zero-specificity stylesheet with no public CSS variables.
     const styleEl = document.querySelector('style[data-href="expo-hold-menu-styles"]');
-    expect(styleEl?.textContent).toContain("@layer expo-hold-menu");
+    expect(styleEl?.textContent).toContain("@layer base");
     expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
     expect(styleEl?.textContent).not.toContain("--hold-menu-");
 

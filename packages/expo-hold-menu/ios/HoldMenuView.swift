@@ -192,6 +192,9 @@ final class HoldMenuView: ExpoView {
     case .open(_, let overlay, _):
       cancelActiveRecognizers()
       dropPendingPick = true
+      // The row now shows another item: show it at once rather than when the old item's
+      // menu finishes closing (which may already be flying back and ignore the fade).
+      content.isHidden = false
       overlay.close(picked: nil, fade: true)
     }
   }

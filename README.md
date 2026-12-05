@@ -20,7 +20,7 @@ No provider, no config plugin, no theme setup, and no extra peer dependencies ar
 
 ## Usage
 
-Compose the menu with granular compound parts. `<HoldMenu.Content>` mounts its children **only while the menu is open**, so resting list rows pay zero render cost and wrapper components with hooks (like `useTranslation()` or live permission checks) work naturally.
+Compose the menu with granular compound parts. `<HoldMenu.Content>` mounts its children **only while a hold is live or the menu is open**, so resting list rows pay zero render cost and wrapper components with hooks (like `useTranslation()` or live permission checks) work naturally.
 
 ```tsx
 import { HoldMenu } from "expo-hold-menu";
@@ -105,7 +105,7 @@ Single entry point: `expo-hold-menu`.
 | --- | --- | --- |
 | `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. Changing `recyclingKey` while pressing or open cancels with a fade, and a pick made for the previous item is dropped rather than sent to the new one. |
 | `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `children: ReactNode \| (({ isOpen, open, close }) => ReactNode)` | A layout wrapper: `style` sizes and places it. Give your bubble its own look (background, border, padding) on the child, which is what shrinks, lifts and is captured. `disabled` disables press shrink, haptic, and open. |
-| `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while open. Empty content cancels silently. |
+| `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while holding or open. Empty content cancels silently. |
 | `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Overflow drops trailing unselected reactions first. |
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | Defaults accessibility label to `emoji`. |
 | `HoldMenu.MoreReactions` | `onSelect?(emoji)`, `onPress?()` (at least one), `accessibilityLabel`, `testID?`, `className?`, `style?` | See platform matrix below. |

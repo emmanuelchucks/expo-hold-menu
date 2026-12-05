@@ -71,6 +71,8 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 ## Rules & gotchas
 
+- iOS VoiceOver's open action is named by the key `"Show Menu"` in the app's `Localizable.strings`; translate it there.
+
 - `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what shrinks, lifts and is captured.
 - Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
 - `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`.

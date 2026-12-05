@@ -23,6 +23,7 @@ Peer requirements: `react >= 19.2.0`, `react-native >= 0.82.0`, `expo >= 55.0.0`
 - Pass `recyclingKey={item.id}` on `<HoldMenu.Root>` in recycling lists (LegendList, FlashList).
 - `<HoldMenu.MoreReactions accessibilityLabel="..." onSelect={...} onPress={...} />`: `onSelect` uses native iOS emoji keyboard / Android `EmojiPickerView`; `onPress` handles Web and iOS fallback (or overrides everywhere when passed alone).
 - Native appearance follows host window/Activity (including `Appearance.setColorScheme`). Web ships zero-specificity `:where([data-hold-menu-*])` CSS defaults following `prefers-color-scheme`; pass `className`/`style` to customize.
+- iOS VoiceOver's open action is named by the key `"Show Menu"` in the app's `Localizable.strings`; Android uses TalkBack's standard long-press action.
 - Keyboard dismissal at hold start, iOS `+` root-snapshot shield, Android `<Modal>` + sheet-first Back, and accessibility focus restore are handled natively.
 
 ## Documentation

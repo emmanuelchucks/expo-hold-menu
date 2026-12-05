@@ -65,10 +65,12 @@ export function LabScreen(): ReactNode {
         <Text style={[styles.heading, { color: textColor }]}>2. User style.transform</Text>
         <HoldMenu.Root onOpenChange={(open) => setLog(`Transformed card open=${open}`)}>
           <HoldMenu.Trigger
-            style={[styles.tiltedCard, { transform: [{ rotate: "-1.5deg" }] }]}
+            style={{ alignSelf: "flex-start", transform: [{ rotate: "-1.5deg" }] }}
             testID="transformed-trigger"
           >
-            <Text style={styles.tiltedText}>Hold me (rotated -1.5deg)</Text>
+            <View style={styles.tiltedCard}>
+              <Text style={styles.tiltedText}>Hold me (rotated -1.5deg)</Text>
+            </View>
           </HoldMenu.Trigger>
           <HoldMenu.Content>
             <HoldMenu.Actions>
@@ -249,7 +251,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderRadius: 14,
-    alignSelf: "flex-start",
   },
   tiltedText: { color: "#FFFFFF", fontSize: 15, fontWeight: "600" },
   pill: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12 },

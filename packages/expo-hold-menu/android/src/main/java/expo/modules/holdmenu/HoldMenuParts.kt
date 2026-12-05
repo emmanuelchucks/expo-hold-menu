@@ -2,6 +2,7 @@ package expo.modules.holdmenu
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -19,8 +20,21 @@ open class HoldMenuPartView(context: Context, appContext: AppContext) : ExpoView
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   }
 
-  inline fun <reified T : HoldMenuPartView> parts(): List<T> =
-    (0 until childCount).mapNotNull { getChildAt(it) as? T }
+  /** Direct children in order, looking through any plain views an app wraps them in. */
+  val childParts: List<HoldMenuPartView>
+    get() = collectParts(this)
+
+  /** The nearest parts of a type below this one, not looking into other parts. */
+  inline fun <reified T : HoldMenuPartView> parts(): List<T> = childParts.filterIsInstance<T>()
+
+  private fun collectParts(group: ViewGroup): List<HoldMenuPartView> =
+    (0 until group.childCount).flatMap { i ->
+      when (val child = group.getChildAt(i)) {
+        is HoldMenuPartView -> listOf(child)
+        is ViewGroup -> collectParts(child)
+        else -> emptyList()
+      }
+    }
 }
 
 class HoldMenuContentView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
@@ -140,8 +154,8 @@ class HoldMenuSources(
       val groups = ArrayList<HoldMenuOffer.Group>()
       var loose = ArrayList<HoldMenuOffer.Action>()
       actionsView?.let { list ->
-        for (i in 0 until list.childCount) {
-          when (val child = list.getChildAt(i)) {
+        for (child in list.childParts) {
+          when (child) {
             is HoldMenuItemView -> loose.add(action(child))
             is HoldMenuGroupView -> {
               if (loose.isNotEmpty()) {

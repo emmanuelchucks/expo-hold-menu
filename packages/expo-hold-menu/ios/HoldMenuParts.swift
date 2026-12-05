@@ -12,8 +12,24 @@ class HoldMenuPartView: ExpoView {
     accessibilityElementsHidden = true
   }
 
+  /// Direct children in order, looking through plain wrapper views.
+  var childParts: [HoldMenuPartView] {
+    subviews.flatMap { child -> [HoldMenuPartView] in
+      if let part = child as? HoldMenuPartView { return [part] }
+      return HoldMenuPartView.childParts(in: child)
+    }
+  }
+
+  private static func childParts(in view: UIView) -> [HoldMenuPartView] {
+    view.subviews.flatMap { child -> [HoldMenuPartView] in
+      if let part = child as? HoldMenuPartView { return [part] }
+      return childParts(in: child)
+    }
+  }
+
+  /// The nearest parts of a type below this one, not looking into other parts.
   func parts<T: HoldMenuPartView>(_ type: T.Type) -> [T] {
-    subviews.compactMap { $0 as? T }
+    childParts.compactMap { $0 as? T }
   }
 }
 
@@ -82,20 +98,26 @@ final class HoldMenuItemIconView: HoldMenuPartView {
 @MainActor
 final class HoldMenuRegistry {
   static let shared = HoldMenuRegistry()
-  private let triggers = NSMapTable<NSString, HoldMenuView>.strongToWeakObjects()
+
+  private struct WeakTrigger {
+    weak var view: HoldMenuView?
+  }
+
+  private var triggers: [String: WeakTrigger] = [:]
 
   func register(_ trigger: HoldMenuView, id: String) {
     guard !id.isEmpty else { return }
-    triggers.setObject(trigger, forKey: id as NSString)
+    triggers = triggers.filter { $0.value.view != nil }
+    triggers[id] = WeakTrigger(view: trigger)
   }
 
   func unregister(_ trigger: HoldMenuView, id: String) {
-    guard !id.isEmpty, triggers.object(forKey: id as NSString) === trigger else { return }
-    triggers.removeObject(forKey: id as NSString)
+    guard triggers[id]?.view === trigger else { return }
+    triggers[id] = nil
   }
 
   func trigger(for id: String) -> HoldMenuView? {
-    id.isEmpty ? nil : triggers.object(forKey: id as NSString)
+    triggers[id]?.view
   }
 }
 
@@ -139,7 +161,7 @@ extension HoldMenuOffer {
     let actionsView = content.parts(HoldMenuActionsView.self).first
     var groups: [Group] = []
     var loose: [Action] = []
-    for child in actionsView?.subviews ?? [] {
+    for child in actionsView?.childParts ?? [] {
       if let item = child as? HoldMenuItemView {
         loose.append(action(item))
       } else if let group = child as? HoldMenuGroupView {

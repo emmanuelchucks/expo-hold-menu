@@ -116,7 +116,11 @@ function Menu({ onReply = () => {}, onCopy = () => {}, onDelete = () => {} }) {
         <ReplyItem onSelect={onReply} />
         <HoldMenu.Group>
           <HoldMenu.Item onSelect={onCopy} testID="copy">
-            <HoldMenu.ItemTitle>Copy {2}</HoldMenu.ItemTitle>
+            <HoldMenu.ItemTitle>
+              Copy {2}
+              {false}
+              {null}
+            </HoldMenu.ItemTitle>
           </HoldMenu.Item>
         </HoldMenu.Group>
         <HoldMenu.Item destructive onSelect={onDelete} testID="delete">
@@ -164,6 +168,8 @@ describe("HoldMenu (native)", () => {
       "Item:delete",
       "ItemTitle:Delete",
     ]);
+    const group = container.querySelector('[data-part="Group"]')!;
+    expect(group.querySelectorAll('[data-part="Item"]')).toHaveLength(1);
     const content = partProps.get(container.querySelector('[data-part="Content"]')!)!;
     expect(content.token).toBe(7);
     expect(content.menuId).toBe(trigger().props.menuId);
@@ -212,10 +218,11 @@ describe("HoldMenu (native)", () => {
   });
 
   it("closes the native menu when an <Activity> hides the trigger, and keeps one ref across renders", () => {
+    const onOpenChange = vi.fn();
     function App({ mode, label }: { mode: "visible" | "hidden"; label: string }) {
       return (
         <Activity mode={mode}>
-          <HoldMenu.Root>
+          <HoldMenu.Root onOpenChange={onOpenChange}>
             <HoldMenu.Trigger>
               <span>{label}</span>
             </HoldMenu.Trigger>
@@ -232,6 +239,28 @@ describe("HoldMenu (native)", () => {
 
     rerender(<App label="b" mode="hidden" />);
     expect(trigger().close).toBe(1);
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("reports open/close only on real transitions, including a hold that never opens", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <HoldMenu.Root onOpenChange={onOpenChange}>
+        <HoldMenu.Trigger>
+          <span />
+        </HoldMenu.Trigger>
+        <Menu />
+      </HoldMenu.Root>,
+    );
+    hold(1);
+    nativeEvent("onClose");
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    hold(2);
+    nativeEvent("onOpen");
+    nativeEvent("onOpen");
+    nativeEvent("onClose");
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
   it("closes the native menu when the row unmounts mid-hold", () => {
@@ -340,6 +369,19 @@ describe("HoldMenu (native)", () => {
         </HoldMenu.Root>,
       ),
     ).toThrow("<HoldMenu.Item> must be inside <HoldMenu.Actions>");
+    render(
+      <HoldMenu.Root>
+        <HoldMenu.Trigger>x</HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Actions>
+            <HoldMenu.Group>
+              <HoldMenu.Group>{null}</HoldMenu.Group>
+            </HoldMenu.Group>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    expect(() => hold(1, triggers.length - 1)).toThrow("<HoldMenu.Group> must be inside <HoldMenu.Actions>");
     expect(() => render(<HoldMenu.Trigger>x</HoldMenu.Trigger>)).toThrow(
       "<HoldMenu.Trigger> must be inside <HoldMenu.Root>",
     );

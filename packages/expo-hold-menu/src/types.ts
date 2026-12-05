@@ -117,8 +117,14 @@ export interface HoldMenuItemProps extends HoldMenuWebStyleProps {
   children: ReactNode;
 }
 
-/** Plain text: iOS and Android draw the title natively. */
-export type HoldMenuItemTitleText = string | number | readonly HoldMenuItemTitleText[];
+/** Plain text (conditional pieces like `{n > 1 && "(n)"}` are fine): iOS and Android draw it natively. */
+export type HoldMenuItemTitleText =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly HoldMenuItemTitleText[];
 
 export interface HoldMenuItemTitleProps extends HoldMenuWebStyleProps {
   children: HoldMenuItemTitleText;
@@ -134,7 +140,7 @@ export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
 }
 
 export function itemTitleText(children: HoldMenuItemTitleText): string {
-  return typeof children === "string" || typeof children === "number"
-    ? String(children)
-    : children.map(itemTitleText).join("");
+  if (typeof children === "string" || typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(itemTitleText).join("");
+  return "";
 }
