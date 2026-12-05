@@ -51,13 +51,16 @@ describe("HoldMenu (web)", () => {
     // Zero Content fibers mounted at rest.
     expect(mountSpy).toHaveBeenCalledTimes(0);
 
-    // Stylesheet uses :where() defaults with zero public CSS variables.
-    const styleEl = document.getElementById("expo-hold-menu-styles");
+    // Defaults are one layered, zero-specificity stylesheet with no public CSS variables.
+    const styleEl = document.querySelector('style[data-href="expo-hold-menu-styles"]');
+    expect(styleEl?.textContent).toContain("@layer expo-hold-menu");
     expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
     expect(styleEl?.textContent).not.toContain("--hold-menu-");
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
-    fireEvent.contextMenu(trigger, { clientX: 120, clientY: 160, button: 2 });
+    await act(async () => {
+      fireEvent.contextMenu(trigger, { clientX: 120, clientY: 160, button: 2 });
+    });
 
     expect(mountSpy).toHaveBeenCalledTimes(1);
     expect(onOpenChange).toHaveBeenLastCalledWith(true);
@@ -73,13 +76,14 @@ describe("HoldMenu (web)", () => {
     expect(reactionsBar.getAttribute("aria-labelledby")).toBe(trigger.id);
     expect(screen.getByTestId("rx-heart").getAttribute("aria-label")).toBe("❤️");
 
-    // Clicking reaction closes menu first, then fires onSelect after popover unmount.
+    // The popover unmounts at once; the pick runs after it, then the close is reported (as on native).
     fireEvent.click(screen.getByTestId("rx-heart"));
-    expect(onOpenChange).toHaveBeenLastCalledWith(false);
     expect(screen.queryByTestId("web-menu")).toBeNull();
     await waitFor(() => {
-      expect(onHeart).toHaveBeenCalledTimes(1);
+      expect(onOpenChange).toHaveBeenLastCalledWith(false);
     });
+    expect(onHeart).toHaveBeenCalledTimes(1);
+    expect(onHeart.mock.invocationCallOrder[0]).toBeLessThan(onOpenChange.mock.invocationCallOrder.at(-1)!);
   });
 
   it("opens via Shift+F10 and focuses first action item, and supports open({ anchorRef })", async () => {
@@ -127,7 +131,9 @@ describe("HoldMenu (web)", () => {
     );
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
-    fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+    await act(async () => {
+      fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+    });
 
     expect(screen.getByTestId("kb-menu")).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByTestId("first-action"));
@@ -147,7 +153,7 @@ describe("HoldMenu (web)", () => {
     });
   });
 
-  it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", () => {
+  it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", async () => {
     const onOpenChange = vi.fn();
 
     const { rerender, container } = render(
@@ -168,7 +174,9 @@ describe("HoldMenu (web)", () => {
     );
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
-    fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+    await act(async () => {
+      fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+    });
     expect(screen.getByTestId("act-menu")).toBeTruthy();
 
     rerender(

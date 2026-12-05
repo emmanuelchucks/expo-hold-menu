@@ -16,15 +16,12 @@ export interface HoldMenuHandle {
   close: () => Promise<boolean>;
 }
 
-export interface HoldMenuContextValue {
+/** What `useHoldMenu()` and the `<HoldMenu.Trigger>` render function receive. */
+export interface HoldMenuContextValue extends HoldMenuHandle {
   isOpen: boolean;
-  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
 }
 
-export interface HoldMenuTriggerRenderProps {
-  isOpen: boolean;
-  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
-}
+export type HoldMenuTriggerRenderProps = HoldMenuContextValue;
 
 export interface HoldMenuAndroidIcon {
   /** Registered font family name (for example loaded with expo-font). */
@@ -55,11 +52,13 @@ export interface HoldMenuRootProps {
   children: ReactNode;
 }
 
+/**
+ * A layout wrapper around your message: `style` sizes and places it. Put the bubble's own look
+ * (background, border, padding) on your child, which is what lifts, shrinks and is captured.
+ */
 export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
   /** Disables hold gesture, press shrink, haptic, and programmatic open. */
   disabled?: boolean | undefined;
-  /** CSS class name applied on Web. Ignored on iOS and Android. */
-  className?: string | undefined;
   children: ReactNode | ((props: HoldMenuTriggerRenderProps) => ReactNode);
 }
 
@@ -118,8 +117,11 @@ export interface HoldMenuItemProps extends HoldMenuWebStyleProps {
   children: ReactNode;
 }
 
+/** Plain text: iOS and Android draw the title natively. */
+export type HoldMenuItemTitleText = string | number | readonly HoldMenuItemTitleText[];
+
 export interface HoldMenuItemTitleProps extends HoldMenuWebStyleProps {
-  children: ReactNode;
+  children: HoldMenuItemTitleText;
 }
 
 export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
@@ -129,4 +131,10 @@ export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
   android?: HoldMenuAndroidIcon | undefined;
   /** Icon node rendered on Web. */
   children?: ReactNode | undefined;
+}
+
+export function itemTitleText(children: HoldMenuItemTitleText): string {
+  return typeof children === "string" || typeof children === "number"
+    ? String(children)
+    : children.map(itemTitleText).join("");
 }

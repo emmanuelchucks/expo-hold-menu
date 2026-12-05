@@ -62,10 +62,22 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       field = value
     }
   var disabled: Boolean = false
+  var menuId: String = ""
+    set(value) {
+      if (field == value) return
+      HoldMenuRegistry.unregister(this, field)
+      field = value
+      HoldMenuRegistry.register(this, value)
+    }
+
+  /**
+   * Set when the row is recycled to another item while its menu is closing, so a pick made for
+   * the previous item is not delivered to the new one.
+   */
+  private var dropPendingPick = false
 
   private val onHoldStart by EventDispatcher()
   private val onOpen by EventDispatcher()
-  private val onPick by EventDispatcher()
   private val onClose by EventDispatcher()
 
   private val content = object : FrameLayout(context) {
@@ -96,12 +108,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     class Waiting(
       val holdToken: Long,
       var finger: Pair<Float, Float>?,
-      var payload: HoldMenuPayloadRecord?,
+      var content: HoldMenuContentView?,
       var keyboardReady: Boolean,
       var keyboardCap: Runnable?,
       val hardTimeout: Runnable,
     ) : Stage
-    class Open(val holdToken: Long, val overlay: HoldMenuOverlay, var fingerDown: Boolean) : Stage
+    class Open(
+      val holdToken: Long,
+      val overlay: HoldMenuOverlay,
+      val sources: HoldMenuSources,
+      var fingerDown: Boolean,
+    ) : Stage
   }
 
   private var stage: Stage = Stage.Resting
@@ -165,13 +182,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
     super.onInitializeAccessibilityNodeInfo(info)
     if (!disabled) {
+      // No custom label: TalkBack announces the standard, localized long-press action.
       info.isLongClickable = true
-      info.addAction(
-        AccessibilityNodeInfo.AccessibilityAction(
-          AccessibilityNodeInfo.ACTION_LONG_CLICK,
-          "Show menu",
-        ),
-      )
+      info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
     }
   }
 
@@ -353,23 +366,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
-  fun cancelHold(token: Long) {
+  /** Called when the `<HoldMenu.Content>` mounted for this hold is attached. */
+  fun contentArrived(view: HoldMenuContentView) {
     val waiting = stage as? Stage.Waiting ?: return
-    if (token <= 0L || waiting.holdToken != token) return
-    waiting.keyboardCap?.let { removeCallbacks(it) }
-    removeCallbacks(waiting.hardTimeout)
-    resetToResting(emitClose = true)
-  }
-
-  fun present(payload: HoldMenuPayloadRecord) {
-    val waiting = stage as? Stage.Waiting ?: return
-    if (!payload.token.isFinite() || payload.token <= 0.0 || payload.token.toLong() != waiting.holdToken) {
-      return
-    }
-    waiting.payload = payload
-    if (waiting.keyboardReady) {
-      postOnAnimation { presentIfReady(waiting.holdToken) }
-    }
+    if (view.token != waiting.holdToken.toDouble()) return
+    waiting.content = view
+    if (waiting.keyboardReady) presentIfReady(waiting.holdToken)
   }
 
   // MARK: - Lifecycle
@@ -411,7 +413,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         removeCallbacks(now.hardTimeout)
         resetToResting(emitClose = true)
       }
-      is Stage.Open -> now.overlay.close(null, fade = true)
+      is Stage.Open -> {
+        dropPendingPick = true
+        now.overlay.close(null, fade = true)
+      }
     }
   }
 
@@ -496,7 +501,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     stage = Stage.Waiting(
       holdToken = token,
       finger = finger,
-      payload = null,
+      content = null,
       keyboardReady = keyboardReady,
       keyboardCap = keyboardCap,
       hardTimeout = hardTimeout,
@@ -513,7 +518,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     waiting.keyboardCap?.let { removeCallbacks(it) }
     waiting.keyboardCap = null
     clearImeListener()
-    if (waiting.payload != null) {
+    if (waiting.content != null) {
       postOnAnimation { presentIfReady(expectedToken) }
     }
   }
@@ -521,7 +526,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun presentIfReady(expectedToken: Long) {
     val waiting = stage as? Stage.Waiting ?: return
     if (waiting.holdToken != expectedToken || !waiting.keyboardReady) return
-    val payload = waiting.payload ?: return
+    val menuContent = waiting.content ?: return
     waiting.keyboardCap?.let { removeCallbacks(it) }
     removeCallbacks(waiting.hardTimeout)
     clearImeListener()
@@ -533,7 +538,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
 
     val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
-    val offer = HoldMenuOffer.from(payload, rtl)
+    val (offer, sources) = HoldMenuSources.read(menuContent, rtl)
     if (offer.isEmpty) {
       resetToResting(emitClose = true)
       return
@@ -606,7 +611,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         fading = { setSourceHidden(false) },
         closed = { picked -> overlayClosed(picked, previousA11yFocus) },
       )
-      stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
+      dropPendingPick = false
+      stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null)
       overlay.attach()
     }
   }
@@ -623,6 +629,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun overlayClosed(picked: HoldMenuPick?, previousA11yFocus: View?) {
+    val sources = (stage as? Stage.Open)?.sources
+    val deliver = !dropPendingPick
+    dropPendingPick = false
     content.scaleX = 1f
     content.scaleY = 1f
     setSourceHidden(false)
@@ -636,13 +645,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     if (restoreTarget.isAttachedToWindow) {
       restoreTarget.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
     }
-    when (picked) {
-      is HoldMenuPick.Reaction -> onPick(mapOf("kind" to "reaction", "index" to picked.index))
-      is HoldMenuPick.Emoji -> onPick(mapOf("kind" to "emoji", "emoji" to picked.emoji))
-      is HoldMenuPick.Action -> onPick(mapOf("kind" to "action", "index" to picked.index))
-      is HoldMenuPick.More -> onPick(mapOf("kind" to "more"))
-      null -> Unit
-    }
+    if (deliver && picked != null) sources?.deliver(picked)
     onClose(emptyMap())
   }
 

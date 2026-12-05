@@ -71,6 +71,10 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 ## Rules & gotchas
 
+- `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what shrinks, lifts and is captured.
+- Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
+- `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`.
+
 - Pass `recyclingKey={item.id}` on `HoldMenu.Root` inside LegendList, FlashList, or any recycling list so a recycled row cancels an active hold cleanly.
 - `HoldMenu.MoreReactions` requires `accessibilityLabel` and at least one of `onSelect` (native iOS emoji keyboard / Android `EmojiPickerView`) or `onPress` (custom picker / Web / iOS hardware-keyboard fallback).
 - On Web, attach a hover pill button with `const { open } = useHoldMenu(); open({ anchorRef })`.

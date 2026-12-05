@@ -11,3 +11,9 @@ coverage/
 playwright-report/
 test-results/
 *.tgz
+
+# Copied from the repo root by prepack
+packages/expo-hold-menu/README.md
+packages/expo-hold-menu/llms.txt
+packages/expo-hold-menu/LICENSE
+packages/expo-hold-menu/skills/

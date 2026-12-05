@@ -14,6 +14,7 @@ class HoldMenuModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     View(HoldMenuView::class) {
+      Name("HoldMenuView")
       GroupView<HoldMenuView> {
         AddChildView { parent, child: View, index -> parent.addContentChild(child, index) }
         GetChildCount { parent -> parent.contentChildCount }
@@ -22,8 +23,11 @@ class HoldMenuModule : Module() {
         RemoveChildView { parent, child: View -> parent.removeContentChild(child) }
       }
 
-      Events("onHoldStart", "onOpen", "onPick", "onClose")
+      Events("onHoldStart", "onOpen", "onClose")
 
+      Prop("menuId") { view: HoldMenuView, id: String ->
+        view.menuId = id
+      }
       Prop("recyclingKey") { view: HoldMenuView, key: String? ->
         view.recyclingKey = key ?: ""
       }
@@ -38,16 +42,66 @@ class HoldMenuModule : Module() {
       AsyncFunction("close") { view: HoldMenuView ->
         view.closeProgrammatically()
       }.runOnQueue(Queues.MAIN)
+    }
 
-      AsyncFunction("present") { view: HoldMenuView, payload: Map<String, Any?> ->
-        view.present(HoldMenuPayloadRecord.fromMap(payload))
-      }.runOnQueue(Queues.MAIN)
+    View(HoldMenuContentView::class) {
+      Name("HoldMenuContentView")
+      Prop("menuId") { view: HoldMenuContentView, id: String -> view.menuId = id }
+      Prop("token") { view: HoldMenuContentView, token: Double -> view.token = token }
+      Prop("align") { view: HoldMenuContentView, align: String? -> view.align = align ?: "start" }
+      Prop("rowTestID") { view: HoldMenuContentView, id: String? -> view.rowTestID = id }
+    }
 
-      AsyncFunction("cancelHold") { view: HoldMenuView, token: Double ->
-        if (token.isFinite() && token > 0.0) {
-          view.cancelHold(token.toLong())
-        }
-      }.runOnQueue(Queues.MAIN)
+    View(HoldMenuReactionsView::class) {
+      Name("HoldMenuReactionsView")
+      Prop("label") { view: HoldMenuReactionsView, label: String? -> view.label = label }
+    }
+
+    View(HoldMenuReactionView::class) {
+      Name("HoldMenuReactionView")
+      Events("onSelect")
+      Prop("emoji") { view: HoldMenuReactionView, emoji: String -> view.emoji = emoji }
+      Prop("selected") { view: HoldMenuReactionView, selected: Boolean? -> view.isPicked = selected ?: false }
+      Prop("label") { view: HoldMenuReactionView, label: String? -> view.label = label }
+      Prop("rowTestID") { view: HoldMenuReactionView, id: String? -> view.rowTestID = id }
+    }
+
+    View(HoldMenuMoreReactionsView::class) {
+      Name("HoldMenuMoreReactionsView")
+      Events("onSelect", "onPress")
+      Prop("label") { view: HoldMenuMoreReactionsView, label: String -> view.label = label }
+      Prop("rowTestID") { view: HoldMenuMoreReactionsView, id: String? -> view.rowTestID = id }
+      Prop("systemPicker") { view: HoldMenuMoreReactionsView, on: Boolean? -> view.systemPicker = on ?: false }
+      Prop("customPicker") { view: HoldMenuMoreReactionsView, on: Boolean? -> view.customPicker = on ?: false }
+    }
+
+    View(HoldMenuActionsView::class) {
+      Name("HoldMenuActionsView")
+      Prop("label") { view: HoldMenuActionsView, label: String? -> view.label = label }
+    }
+
+    View(HoldMenuGroupView::class) {
+      Name("HoldMenuGroupView")
+    }
+
+    View(HoldMenuItemView::class) {
+      Name("HoldMenuItemView")
+      Events("onSelect")
+      Prop("destructive") { view: HoldMenuItemView, on: Boolean? -> view.destructive = on ?: false }
+      Prop("itemDisabled") { view: HoldMenuItemView, on: Boolean? -> view.itemDisabled = on ?: false }
+      Prop("rowTestID") { view: HoldMenuItemView, id: String? -> view.rowTestID = id }
+    }
+
+    View(HoldMenuItemTitleView::class) {
+      Name("HoldMenuItemTitleView")
+      Prop("text") { view: HoldMenuItemTitleView, text: String? -> view.text = text ?: "" }
+    }
+
+    View(HoldMenuItemIconView::class) {
+      Name("HoldMenuItemIconView")
+      Prop("androidFontFamily") { view: HoldMenuItemIconView, family: String? -> view.fontFamily = family }
+      Prop("androidGlyph") { view: HoldMenuItemIconView, glyph: String? -> view.glyph = glyph }
+      Prop("androidAutoMirrored") { view: HoldMenuItemIconView, on: Boolean? -> view.autoMirrored = on ?: false }
     }
   }
 }

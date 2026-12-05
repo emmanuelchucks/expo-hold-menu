@@ -2,8 +2,8 @@ import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, RefObject }
 import {
   createContext,
   Suspense,
+  useCallback,
   useContext,
-  useEffect,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -64,8 +64,6 @@ const CLOSED_STATE: WebOpenState = {
 };
 
 interface WebRootStore {
-  getTriggerId: () => string;
-  setTriggerId: (id: string | undefined) => void;
   getState: () => WebOpenState;
   getIsOpen: () => boolean;
   subscribe: (listener: () => void) => () => void;
@@ -73,7 +71,6 @@ interface WebRootStore {
   getTriggerElement: () => Element | null;
   setAlign: (align: "start" | "end") => void;
   getAlign: () => "start" | "end";
-  setDisabled: (disabled: boolean) => void;
   setOpenChangeHandler: (handler: (open: boolean) => void) => void;
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
   openAt: (anchor: AnchorSpec, source: OpenSource) => boolean;
@@ -81,18 +78,13 @@ interface WebRootStore {
   cancelEmptyOpen: () => void;
   close: (afterClose?: () => void) => Promise<boolean>;
   closeSync: (afterClose?: () => void) => boolean;
-  handleRecycle: () => void;
-  handleUnmountOrHide: () => void;
 }
 
 let activeWebStore: WebRootStore | null = null;
 
-function ensureDefaultStyles(): void {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(WEB_STYLE_TAG_ID)) return;
-  const styleEl = document.createElement("style");
-  styleEl.id = WEB_STYLE_TAG_ID;
-  styleEl.textContent = `
+// Rendered with React 19's `<style href precedence>`, which dedupes it and works with SSR.
+// `@layer` keeps these defaults below app styles such as Tailwind utilities.
+const DEFAULT_STYLES = `@layer expo-hold-menu {
 @keyframes expoHoldMenuPop {
   from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
@@ -288,8 +280,15 @@ function ensureDefaultStyles(): void {
     transition: none;
   }
 }
+}
 `;
-  document.head.appendChild(styleEl);
+
+function DefaultStyles(): ReactNode {
+  return (
+    <style href={WEB_STYLE_TAG_ID} precedence="low">
+      {DEFAULT_STYLES}
+    </style>
+  );
 }
 
 function resolveAnchorForElement(el: Element | null, align: "start" | "end"): AnchorSpec | null {
@@ -338,14 +337,15 @@ function appendScaleTransform(
   return { transform: [{ scale }] };
 }
 
-function createWebRootStore(defaultTriggerId: string): WebRootStore {
+const DISABLED_ATTR = "data-hold-menu-disabled";
+
+function createWebRootStore(): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
   let nextSeq = 1;
   let announcedOpen = false;
-  let activeTriggerId = defaultTriggerId;
   let triggerElement: Element | null = null;
   let contentAlign: "start" | "end" = "start";
-  let disabled = false;
+  const isDisabled = () => triggerElement?.hasAttribute(DISABLED_ATTR) ?? false;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
 
@@ -354,10 +354,6 @@ function createWebRootStore(defaultTriggerId: string): WebRootStore {
   };
 
   const store: WebRootStore = {
-    getTriggerId: () => activeTriggerId,
-    setTriggerId: (nextId) => {
-      activeTriggerId = nextId ?? defaultTriggerId;
-    },
     getState: () => state,
     getIsOpen: () => state.isOpen,
     subscribe: (listener) => {
@@ -374,14 +370,11 @@ function createWebRootStore(defaultTriggerId: string): WebRootStore {
       contentAlign = nextAlign;
     },
     getAlign: () => contentAlign,
-    setDisabled: (nextDisabled) => {
-      disabled = nextDisabled;
-    },
     setOpenChangeHandler: (handler) => {
       onOpenChange = handler;
     },
     openAt: (anchor, source) => {
-      if (disabled) return false;
+      if (isDisabled()) return false;
       if (activeWebStore !== null && activeWebStore !== store) {
         activeWebStore.closeSync();
       }
@@ -395,7 +388,7 @@ function createWebRootStore(defaultTriggerId: string): WebRootStore {
       return true;
     },
     open: async (options) => {
-      if (disabled) return false;
+      if (isDisabled()) return false;
       if (options?.anchorRef?.current) {
         return store.openAt({ kind: "element", ref: options.anchorRef }, "programmatic");
       }
@@ -430,49 +423,26 @@ function createWebRootStore(defaultTriggerId: string): WebRootStore {
       announcedOpen = false;
       state = CLOSED_STATE;
       emit();
-      if (wasAnnounced) {
-        onOpenChange(false);
+      if (afterClose === undefined) {
+        if (wasAnnounced) onOpenChange(false);
+        return true;
       }
-      if (afterClose) {
-        // Run after Popover unmounts and React Aria finishes restoring focus so handlers
-        // like Reply focusing a text input are not overwritten by FocusScope restore.
-        setTimeout(afterClose, 0);
-      }
+      // A pick runs after the popover unmounts and React Aria has restored focus, so a handler
+      // like Reply focusing the composer isn't undone; then the close is reported, as on native.
+      setTimeout(() => {
+        afterClose();
+        if (wasAnnounced) onOpenChange(false);
+      }, 0);
       return true;
     },
     close: async (afterClose) => store.closeSync(afterClose),
-    handleRecycle: () => {
-      store.closeSync();
-    },
-    handleUnmountOrHide: () => {
-      store.closeSync();
-    },
   };
 
   return store;
 }
 
 const WebRootContext = createContext<WebRootStore | null>(null);
-
-interface WebContentCounter {
-  register: () => () => void;
-  getCount: () => number;
-}
-
-function createWebContentCounter(): WebContentCounter {
-  let count = 0;
-  return {
-    register: () => {
-      count += 1;
-      return () => {
-        count -= 1;
-      };
-    },
-    getCount: () => count,
-  };
-}
-
-const WebContentCounterContext = createContext<WebContentCounter | null>(null);
+const TriggerIdContext = createContext<string | undefined>(undefined);
 
 export function useHoldMenu(): HoldMenuContextValue {
   const store = useContext(WebRootContext);
@@ -484,15 +454,18 @@ export function useHoldMenu(): HoldMenuContextValue {
   if (store === null) {
     return FALLBACK_CONTEXT_VALUE;
   }
-  return { isOpen, open: store.open };
+  return { isOpen, open: store.open, close: closeStore(store) };
 }
 
+const noop = () => {};
 const noopSubscribe = () => () => {};
 const returnFalse = () => false;
 const FALLBACK_CONTEXT_VALUE: HoldMenuContextValue = {
   isOpen: false,
   open: async () => false,
+  close: async () => false,
 };
+const closeStore = (store: WebRootStore) => () => store.close();
 
 export async function dismissHoldMenu(): Promise<boolean> {
   if (activeWebStore === null) return false;
@@ -503,43 +476,24 @@ export async function dismissHoldMenu(): Promise<boolean> {
 
 function HoldMenuRoot({ recyclingKey, onOpenChange, ref, children }: HoldMenuRootProps): ReactNode {
   const triggerId = useId();
-  const [store] = useState(() => createWebRootStore(triggerId));
-  const prevRecyclingKeyRef = useRef(recyclingKey);
-  const onOpenChangeRef = useRef(onOpenChange);
+  const [store] = useState(createWebRootStore);
 
+  // The store calls this from event handlers, after commit.
   useLayoutEffect(() => {
-    onOpenChangeRef.current = onOpenChange;
-  }, [onOpenChange]);
+    store.setOpenChangeHandler(onOpenChange ?? noop);
+  }, [onOpenChange, store]);
 
-  useLayoutEffect(() => {
-    store.setOpenChangeHandler((open) => {
-      onOpenChangeRef.current?.(open);
-    });
-  }, [store]);
+  // Closes on unmount, when an <Activity> hides the row, and when a recycling list reuses it
+  // for another item.
+  useLayoutEffect(() => () => void store.closeSync(), [recyclingKey, store]);
 
-  useLayoutEffect(() => {
-    if (prevRecyclingKeyRef.current !== recyclingKey) {
-      prevRecyclingKeyRef.current = recyclingKey;
-      store.handleRecycle();
-    }
-  }, [recyclingKey, store]);
+  useImperativeHandle(ref, () => ({ open: store.open, close: () => store.close() }), [store]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      open: store.open,
-      close: () => store.close(),
-    }),
-    [store],
+  return (
+    <WebRootContext value={store}>
+      <TriggerIdContext value={triggerId}>{children}</TriggerIdContext>
+    </WebRootContext>
   );
-
-  useEffect(() => {
-    return () => {
-      store.handleUnmountOrHide();
-    };
-  }, [store]);
-
-  return <WebRootContext value={store}>{children}</WebRootContext>;
 }
 HoldMenuRoot.displayName = "HoldMenu.Root";
 
@@ -551,18 +505,18 @@ function TriggerRenderChildren({
   render: (props: HoldMenuContextValue) => ReactNode;
 }): ReactNode {
   const isOpen = useSyncExternalStore(store.subscribe, store.getIsOpen, returnFalse);
-  return render({ isOpen, open: store.open });
+  return render({ isOpen, open: store.open, close: closeStore(store) });
 }
 
 function HoldMenuTrigger({
   disabled = false,
-  className,
   tabIndex,
   style,
   children,
   ...rest
 }: HoldMenuTriggerProps): ReactNode {
   const store = useContext(WebRootContext);
+  const triggerId = useContext(TriggerIdContext);
   const triggerElRef = useRef<Element | null>(null);
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -575,14 +529,6 @@ function HoldMenuTrigger({
     returnFalse,
   );
 
-  useEffect(() => {
-    ensureDefaultStyles();
-  }, []);
-
-  useLayoutEffect(() => {
-    store?.setDisabled(disabled);
-  }, [disabled, store]);
-
   const clearShrinkTimer = () => {
     touchStartRef.current = null;
     if (shrinkTimerRef.current !== null) {
@@ -591,15 +537,6 @@ function HoldMenuTrigger({
     }
     setPressedScale(null);
   };
-
-  useEffect(() => {
-    return () => {
-      if (shrinkTimerRef.current !== null) {
-        clearTimeout(shrinkTimerRef.current);
-        shrinkTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const { contextMenuProps } = useContextMenu(
     disabled || store === null
@@ -635,16 +572,9 @@ function HoldMenuTrigger({
         },
   );
 
-  const webClassStyle =
-    className !== undefined
-      ? ({ $$css: true, _: className } as unknown as ViewStyle)
-      : undefined;
   const shrinkStyle =
     pressedScale !== null ? appendScaleTransform(style, pressedScale) : undefined;
-  const composedStyle =
-    webClassStyle !== undefined || shrinkStyle !== undefined
-      ? [webClassStyle, style, shrinkStyle]
-      : style;
+  const composedStyle = shrinkStyle !== undefined ? [style, shrinkStyle] : style;
 
   const content =
     typeof children === "function" ? (
@@ -677,11 +607,22 @@ function HoldMenuTrigger({
     | ((event: KeyboardEvent<Element>) => void)
     | undefined;
   const userDataSet = userProps.dataSet as Record<string, string | undefined> | undefined;
-  const userId = userProps.id as string | undefined;
 
-  useLayoutEffect(() => {
-    store?.setTriggerId(userId);
-  }, [store, userId]);
+  // Stable, so React attaches it once; its cleanup drops a pending press-shrink with the node.
+  const attachTrigger = useCallback(
+    (node: unknown) => {
+      const el = node instanceof Element ? node : null;
+      triggerElRef.current = el;
+      store?.setTriggerElement(el);
+      return () => {
+        if (shrinkTimerRef.current !== null) clearTimeout(shrinkTimerRef.current);
+        shrinkTimerRef.current = null;
+        triggerElRef.current = null;
+        store?.setTriggerElement(null);
+      };
+    },
+    [store],
+  );
 
   const viewDomProps = {
     ...rest,
@@ -742,56 +683,23 @@ function HoldMenuTrigger({
       holdMenuTrigger: "",
       ...(isOpen ? { holdMenuOpen: "" } : {}),
       ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
+      ...(disabled ? { holdMenuDisabled: "" } : {}),
     },
-    id: userId ?? store?.getTriggerId(),
+    // Reactions and Actions are labelled by the trigger, so its id comes from the Root.
+    id: triggerId,
     ...(disabled ? {} : tabIndex !== undefined ? { tabIndex } : {}),
     style: composedStyle,
-    ref: (node: unknown) => {
-      const el = node instanceof Element ? node : null;
-      triggerElRef.current = el;
-      store?.setTriggerElement(el);
-    },
+    ref: attachTrigger,
   };
 
-  return <RNView {...(viewDomProps as Record<string, unknown>)}>{content}</RNView>;
+  return (
+    <>
+      <DefaultStyles />
+      <RNView {...(viewDomProps as Record<string, unknown>)}>{content}</RNView>
+    </>
+  );
 }
 HoldMenuTrigger.displayName = "HoldMenu.Trigger";
-
-function WebContentCommitter({
-  counter,
-  openState,
-  popoverElRef,
-  store,
-}: {
-  counter: WebContentCounter;
-  openState: WebOpenState;
-  popoverElRef: RefObject<HTMLDivElement | null>;
-  store: WebRootStore;
-}): null {
-  useEffect(() => {
-    if (counter.getCount() === 0) {
-      store.cancelEmptyOpen();
-      return;
-    }
-    store.confirmOpen();
-
-    const el = popoverElRef.current;
-    // If opened by keyboard and there are no Actions (so React Aria <Menu autoFocus="first"> isn't
-    // mounted), focus the first reaction button instead of leaving focus on the outer popover box.
-    if (
-      el !== null &&
-      openState.source === "keyboard" &&
-      el.querySelector("[data-hold-menu-actions]") === null
-    ) {
-      const firstReaction = el.querySelector<HTMLElement>(
-        "[data-hold-menu-reaction], [data-hold-menu-more]",
-      );
-      firstReaction?.focus();
-    }
-  }, [counter, openState.seq, openState.source, popoverElRef, store]);
-
-  return null;
-}
 
 function HoldMenuContentOpen({
   store,
@@ -810,8 +718,7 @@ function HoldMenuContentOpen({
   testID: string | undefined;
   children: ReactNode;
 }): ReactNode {
-  const [counter] = useState(createWebContentCounter);
-  const popoverElRef = useRef<HTMLDivElement | null>(null);
+  const triggerId = useContext(TriggerIdContext);
   const pointAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const placement = align === "end" ? "bottom end" : "bottom start";
@@ -819,8 +726,32 @@ function HoldMenuContentOpen({
   const triggerRef: RefObject<Element | null> =
     anchor?.kind === "element" ? anchor.ref : pointAnchorRef;
 
+  // Runs once the popover is in the DOM (any suspending child has resolved, since the boundary
+  // is outside): an empty menu closes, otherwise it's announced open, and a keyboard open with no
+  // actions list focuses the first reaction. React Aria builds Menu items in a second, synchronous
+  // render after this commit, so the check waits one microtask, which still lands before paint.
+  const source = openState.source;
+  const attachPopover = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (el === null) return;
+      queueMicrotask(() => {
+        if (!el.isConnected) return;
+        const rows = "[data-hold-menu-item], [data-hold-menu-reaction], [data-hold-menu-more]";
+        if (el.querySelector(rows) === null) {
+          store.cancelEmptyOpen();
+          return;
+        }
+        store.confirmOpen();
+        if (source === "keyboard" && el.querySelector("[data-hold-menu-actions]") === null) {
+          el.querySelector<HTMLElement>("[data-hold-menu-reaction], [data-hold-menu-more]")?.focus();
+        }
+      });
+    },
+    [source, store],
+  );
+
   return (
-    <WebContentCounterContext value={counter}>
+    <>
       {anchor?.kind === "point" && (
         <Overlay>
           <div
@@ -842,7 +773,7 @@ function HoldMenuContentOpen({
       <Popover
         {...(className !== undefined ? { className } : {})}
         {...(style !== undefined ? { style } : {})}
-        aria-labelledby={store.getTriggerId()}
+        {...(triggerId !== undefined ? { "aria-labelledby": triggerId } : {})}
         containerPadding={12}
         data-align={align}
         data-hold-menu-content=""
@@ -855,21 +786,13 @@ function HoldMenuContentOpen({
           }
         }}
         placement={placement}
-        ref={popoverElRef}
+        ref={attachPopover}
         shouldFlip
         triggerRef={triggerRef}
       >
-        <Suspense fallback={null}>
-          {children}
-          <WebContentCommitter
-            counter={counter}
-            openState={openState}
-            popoverElRef={popoverElRef}
-            store={store}
-          />
-        </Suspense>
+        {children}
       </Popover>
-    </WebContentCounterContext>
+    </>
   );
 }
 
@@ -895,17 +818,20 @@ function HoldMenuContent({
     return null;
   }
 
+  // The boundary sits outside the popover so it only mounts once its content is complete.
   return (
-    <HoldMenuContentOpen
-      align={align}
-      className={className}
-      openState={openState}
-      store={store}
-      style={style}
-      testID={testID}
-    >
-      {children}
-    </HoldMenuContentOpen>
+    <Suspense fallback={null} key={openState.seq}>
+      <HoldMenuContentOpen
+        align={align}
+        className={className}
+        openState={openState}
+        store={store}
+        style={style}
+        testID={testID}
+      >
+        {children}
+      </HoldMenuContentOpen>
+    </Suspense>
   );
 }
 HoldMenuContent.displayName = "HoldMenu.Content";
@@ -918,8 +844,8 @@ function HoldMenuReactions({
   style,
   children,
 }: HoldMenuReactionsProps): ReactNode {
-  const store = useContext(WebRootContext);
-  const labelledBy = accessibilityLabel === undefined ? store?.getTriggerId() : undefined;
+  const triggerId = useContext(TriggerIdContext);
+  const labelledBy = accessibilityLabel === undefined ? triggerId : undefined;
   return (
     <Toolbar
       {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
@@ -944,8 +870,6 @@ function HoldMenuReaction({
   style,
 }: HoldMenuReactionProps): ReactNode {
   const store = useContext(WebRootContext);
-  const counter = useContext(WebContentCounterContext);
-  useLayoutEffect(() => counter?.register(), [counter]);
   return (
     <button
       aria-label={accessibilityLabel ?? emoji}
@@ -978,11 +902,8 @@ function HoldMenuMoreReactions({
   style,
 }: HoldMenuMoreReactionsProps): ReactNode {
   const store = useContext(WebRootContext);
-  const counter = useContext(WebContentCounterContext);
-  const enabled = typeof onPress === "function";
-  useLayoutEffect(() => (enabled ? counter?.register() : undefined), [counter, enabled]);
   // On Web, MoreReactions renders only when an app-owned `onPress` handler is provided.
-  if (!enabled) {
+  if (typeof onPress !== "function") {
     return null;
   }
   return (
@@ -1019,7 +940,8 @@ function HoldMenuActions({
     store ? store.getState : returnClosedState,
     returnClosedState,
   );
-  const labelledBy = accessibilityLabel === undefined ? store?.getTriggerId() : undefined;
+  const triggerId = useContext(TriggerIdContext);
+  const labelledBy = accessibilityLabel === undefined ? triggerId : undefined;
   return (
     <Menu
       {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
@@ -1058,8 +980,6 @@ function HoldMenuItem({
   children,
 }: HoldMenuItemProps): ReactNode {
   const store = useContext(WebRootContext);
-  const counter = useContext(WebContentCounterContext);
-  useLayoutEffect(() => counter?.register(), [counter]);
   return (
     <MenuItem
       {...(className !== undefined ? { className } : {})}

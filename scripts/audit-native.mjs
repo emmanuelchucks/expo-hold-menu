@@ -5,6 +5,7 @@
  * 1. Zero private Apple or Android OS APIs, KVC, dynamic selectors, reflection, or method swizzling.
  * 2. Zero NSClassFromString / Class.forName lookups.
  * 3. Zero Swift force-unwraps (`!`, `as!`, `try!`) and zero Kotlin `!!`.
+ * 4. Zero React, React Native or react-native-web internals in the TypeScript sources.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -12,6 +13,7 @@ import { join, relative } from "node:path";
 const root = process.cwd();
 const iosDir = join(root, "packages/expo-hold-menu/ios");
 const androidDir = join(root, "packages/expo-hold-menu/android/src");
+const srcDir = join(root, "packages/expo-hold-menu/src");
 
 function walk(dir, ext) {
   const out = [];
@@ -119,12 +121,23 @@ const kotlinRules = [
   },
 ];
 
+const tsRules = [
+  {
+    id: "no-js-internals",
+    pattern:
+      /\$\$css|__SECRET_INTERNALS|__CLIENT_INTERNALS|_reactInternals|_internalFiberInstanceHandleDEV|react-native\/Libraries\/|react-native-web\/dist\//,
+    scanNoComments: true,
+    message: "React, React Native and react-native-web internals are forbidden",
+  },
+];
+
 for (const f of walk(iosDir, ".swift")) checkFile(f, swiftRules);
+for (const f of [...walk(srcDir, ".ts"), ...walk(srcDir, ".tsx")]) checkFile(f, tsRules);
 for (const f of walk(androidDir, ".kt")) checkFile(f, kotlinRules);
 
 if (failures.length > 0) {
-  console.error("Native audit failed:\n" + failures.map((f) => `  - ${f}`).join("\n"));
+  console.error("Audit failed:\n" + failures.map((f) => `  - ${f}`).join("\n"));
   process.exit(1);
 }
 
-console.log("Native audit passed (zero private OS APIs, zero reflection/KVC, zero force-unwraps).");
+console.log("Audit passed (zero private OS APIs or JS internals, zero reflection/KVC, zero force-unwraps).");

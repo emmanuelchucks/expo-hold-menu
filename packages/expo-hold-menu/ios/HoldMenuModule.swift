@@ -15,8 +15,12 @@ public class HoldMenuModule: Module {
     }.runOnQueue(.main)
 
     View(HoldMenuView.self) {
-      Events("onHoldStart", "onOpen", "onPick", "onClose")
+      ViewName("HoldMenuView")
+      Events("onHoldStart", "onOpen", "onClose")
 
+      Prop("menuId") { (view, id: String) in
+        view.menuId = id
+      }
       Prop("recyclingKey") { (view, key: String?) in
         view.recyclingKey = key ?? ""
       }
@@ -31,17 +35,64 @@ public class HoldMenuModule: Module {
       AsyncFunction("close") { (view: HoldMenuView) -> Bool in
         MainActor.assumeIsolated { view.closeProgrammatically() }
       }.runOnQueue(.main)
+    }
 
-      AsyncFunction("present") { (view: HoldMenuView, payload: HoldMenuPayloadRecord) in
-        MainActor.assumeIsolated { view.present(payload: payload) }
-      }.runOnQueue(.main)
+    View(HoldMenuContentView.self) {
+      ViewName("HoldMenuContentView")
+      Prop("menuId") { (view, id: String) in view.menuId = id }
+      Prop("token") { (view, token: Double) in view.token = token }
+      Prop("align") { (view, align: String?) in view.align = align ?? "start" }
+      Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
+    }
 
-      AsyncFunction("cancelHold") { (view: HoldMenuView, token: Double) in
-        guard token.isFinite, token > 0, let safeToken = UInt64(exactly: token.rounded(.towardZero)) else {
-          return
-        }
-        MainActor.assumeIsolated { view.cancelHold(token: safeToken) }
-      }.runOnQueue(.main)
+    View(HoldMenuReactionsView.self) {
+      ViewName("HoldMenuReactionsView")
+      Prop("label") { (view, label: String?) in view.label = label }
+    }
+
+    View(HoldMenuReactionView.self) {
+      ViewName("HoldMenuReactionView")
+      Events("onSelect")
+      Prop("emoji") { (view, emoji: String) in view.emoji = emoji }
+      Prop("selected") { (view, selected: Bool?) in view.selected = selected ?? false }
+      Prop("label") { (view, label: String?) in view.label = label }
+      Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
+    }
+
+    View(HoldMenuMoreReactionsView.self) {
+      ViewName("HoldMenuMoreReactionsView")
+      Events("onSelect", "onPress")
+      Prop("label") { (view, label: String) in view.label = label }
+      Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
+      Prop("systemPicker") { (view, on: Bool?) in view.systemPicker = on ?? false }
+      Prop("customPicker") { (view, on: Bool?) in view.customPicker = on ?? false }
+    }
+
+    View(HoldMenuActionsView.self) {
+      ViewName("HoldMenuActionsView")
+      Prop("label") { (view, label: String?) in view.label = label }
+    }
+
+    View(HoldMenuGroupView.self) {
+      ViewName("HoldMenuGroupView")
+    }
+
+    View(HoldMenuItemView.self) {
+      ViewName("HoldMenuItemView")
+      Events("onSelect")
+      Prop("destructive") { (view, on: Bool?) in view.destructive = on ?? false }
+      Prop("itemDisabled") { (view, on: Bool?) in view.itemDisabled = on ?? false }
+      Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
+    }
+
+    View(HoldMenuItemTitleView.self) {
+      ViewName("HoldMenuItemTitleView")
+      Prop("text") { (view, text: String?) in view.text = text ?? "" }
+    }
+
+    View(HoldMenuItemIconView.self) {
+      ViewName("HoldMenuItemIconView")
+      Prop("sf") { (view, name: String?) in view.sfSymbol = name }
     }
   }
 }

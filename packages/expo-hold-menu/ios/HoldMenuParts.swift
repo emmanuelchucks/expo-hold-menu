@@ -1,0 +1,194 @@
+import ExpoModulesCore
+import UIKit
+
+/// Base for the menu's part views (`<HoldMenu.Content>`, `<HoldMenu.Item>`, …).
+/// They carry props and events only: hidden, zero-sized, and read by the trigger when it presents.
+class HoldMenuPartView: ExpoView {
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    isHidden = true
+    isUserInteractionEnabled = false
+    isAccessibilityElement = false
+    accessibilityElementsHidden = true
+  }
+
+  func parts<T: HoldMenuPartView>(_ type: T.Type) -> [T] {
+    subviews.compactMap { $0 as? T }
+  }
+}
+
+final class HoldMenuContentView: HoldMenuPartView {
+  var menuId = ""
+  var token: Double = 0
+  var align = "start"
+  var rowTestID: String?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window != nil else { return }
+    // Fabric mounts a new subtree bottom-up, so every part is already inside this view.
+    // The hop lets the rest of the mount transaction finish before the trigger reads it.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.window != nil else { return }
+      HoldMenuRegistry.shared.trigger(for: self.menuId)?.contentArrived(self)
+    }
+  }
+}
+
+final class HoldMenuReactionsView: HoldMenuPartView {
+  var label: String?
+}
+
+final class HoldMenuReactionView: HoldMenuPartView {
+  let onSelect = EventDispatcher()
+  var emoji = ""
+  var selected = false
+  var label: String?
+  var rowTestID: String?
+}
+
+final class HoldMenuMoreReactionsView: HoldMenuPartView {
+  let onSelect = EventDispatcher()
+  let onPress = EventDispatcher()
+  var label = ""
+  var rowTestID: String?
+  var systemPicker = false
+  var customPicker = false
+}
+
+final class HoldMenuActionsView: HoldMenuPartView {
+  var label: String?
+}
+
+final class HoldMenuGroupView: HoldMenuPartView {}
+
+final class HoldMenuItemView: HoldMenuPartView {
+  let onSelect = EventDispatcher()
+  var destructive = false
+  var itemDisabled = false
+  var rowTestID: String?
+}
+
+final class HoldMenuItemTitleView: HoldMenuPartView {
+  var text = ""
+}
+
+final class HoldMenuItemIconView: HoldMenuPartView {
+  var sfSymbol: String?
+}
+
+/// Links each `<HoldMenu.Content>` to its `<HoldMenu.Trigger>` by the id `<HoldMenu.Root>` gives both,
+/// since the two are siblings in the React tree rather than parent and child.
+@MainActor
+final class HoldMenuRegistry {
+  static let shared = HoldMenuRegistry()
+  private let triggers = NSMapTable<NSString, HoldMenuView>.strongToWeakObjects()
+
+  func register(_ trigger: HoldMenuView, id: String) {
+    guard !id.isEmpty else { return }
+    triggers.setObject(trigger, forKey: id as NSString)
+  }
+
+  func unregister(_ trigger: HoldMenuView, id: String) {
+    guard !id.isEmpty, triggers.object(forKey: id as NSString) === trigger else { return }
+    triggers.removeObject(forKey: id as NSString)
+  }
+
+  func trigger(for id: String) -> HoldMenuView? {
+    id.isEmpty ? nil : triggers.object(forKey: id as NSString)
+  }
+}
+
+/// The part views behind a presented offer, so a pick reaches the part that was chosen.
+struct HoldMenuSources {
+  var actions: [HoldMenuItemView] = []
+  var reactions: [HoldMenuReactionView] = []
+  var more: HoldMenuMoreReactionsView?
+
+  func deliver(_ pick: HoldMenuPick) {
+    switch pick {
+    case .action(let index):
+      if actions.indices.contains(index) { actions[index].onSelect([:]) }
+    case .reaction(let index):
+      if reactions.indices.contains(index) { reactions[index].onSelect([:]) }
+    case .emoji(let emoji):
+      more?.onSelect(["emoji": emoji])
+    case .more:
+      more?.onPress([:])
+    }
+  }
+}
+
+extension HoldMenuOffer {
+  static func from(content: HoldMenuContentView, rtl: Bool) -> (HoldMenuOffer, HoldMenuSources) {
+    var sources = HoldMenuSources()
+
+    func action(_ item: HoldMenuItemView) -> Action {
+      let index = sources.actions.count
+      sources.actions.append(item)
+      return Action(
+        index: index,
+        title: item.parts(HoldMenuItemTitleView.self).first?.text ?? "",
+        iosIcon: item.parts(HoldMenuItemIconView.self).first?.sfSymbol,
+        destructive: item.destructive,
+        disabled: item.itemDisabled,
+        testID: item.rowTestID
+      )
+    }
+
+    let actionsView = content.parts(HoldMenuActionsView.self).first
+    var groups: [Group] = []
+    var loose: [Action] = []
+    for child in actionsView?.subviews ?? [] {
+      if let item = child as? HoldMenuItemView {
+        loose.append(action(item))
+      } else if let group = child as? HoldMenuGroupView {
+        if !loose.isEmpty {
+          groups.append(Group(items: loose))
+          loose = []
+        }
+        let items = group.parts(HoldMenuItemView.self).map(action)
+        if !items.isEmpty { groups.append(Group(items: items)) }
+      }
+    }
+    if !loose.isEmpty { groups.append(Group(items: loose)) }
+
+    var reactions: Reactions?
+    if let bar = content.parts(HoldMenuReactionsView.self).first {
+      let items = bar.parts(HoldMenuReactionView.self).enumerated().map { index, view in
+        sources.reactions.append(view)
+        return Reaction(
+          index: index,
+          emoji: view.emoji,
+          selected: view.selected,
+          accessibilityLabel: view.label?.isEmpty == false ? (view.label ?? view.emoji) : view.emoji,
+          testID: view.rowTestID
+        )
+      }
+      let more = bar.parts(HoldMenuMoreReactionsView.self).first
+      sources.more = more
+      let moreMode: Reactions.MoreMode =
+        more.map { $0.systemPicker ? .native : ($0.customPicker ? .callback : .none) } ?? .none
+      if !items.isEmpty || moreMode != .none {
+        reactions = Reactions(
+          items: items,
+          accessibilityLabel: bar.label,
+          moreMode: moreMode,
+          hasMoreFallback: more.map { $0.systemPicker && $0.customPicker } ?? false,
+          moreAccessibilityLabel: more?.label,
+          moreTestID: more?.rowTestID
+        )
+      }
+    }
+
+    let offer = HoldMenuOffer(
+      alignRight: (content.align == "end") != rtl,
+      rtl: rtl,
+      testID: content.rowTestID,
+      actionsAccessibilityLabel: actionsView?.label,
+      groups: groups,
+      reactions: reactions
+    )
+    return (offer, sources)
+  }
+}
