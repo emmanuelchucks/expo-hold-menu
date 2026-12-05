@@ -1,12 +1,28 @@
 # expo-hold-menu
 
-> Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo — zero private OS APIs.
+> Standalone native long-press hold menu (lifted preview + reaction bar + action list) for React Native, Expo, and Web. UIKit + Liquid Glass on iOS, Jetpack Compose + Material 3 on Android, React Aria on Web. Zero private OS APIs, zero providers, single entry point.
 
-## Key Files
-- [README.md](./README.md): Installation, quick start (data-driven `getMenu`, compound `HoldMenu.Root`, primitives, hooks, Android Gradle overrides).
-- [skills/expo-hold-menu/SKILL.md](./skills/expo-hold-menu/SKILL.md): Concise integration guide, pitfalls, and deterministic test IDs for coding agents.
-- [packages/expo-hold-menu/src/types.ts](./packages/expo-hold-menu/src/types.ts): Complete public TypeScript types.
-- [packages/expo-hold-menu/src/index.ts](./packages/expo-hold-menu/src/index.ts): Top-level exports (`HoldMenu`, `HoldMenuProvider`, `HoldMenuPressable`, `HoldSurface`, hooks, controllers).
-- [packages/expo-hold-menu/src/primitives.ts](./packages/expo-hold-menu/src/primitives.ts): Tier 2 headless & controller primitives.
-- [packages/expo-hold-menu/src/keyboard-controller.ts](./packages/expo-hold-menu/src/keyboard-controller.ts): Optional `react-native-keyboard-controller` adapter subpath.
-- [packages/expo-hold-menu/src/layout.ts](./packages/expo-hold-menu/src/layout.ts): Pure placement and slide-scrubber engine (`unstable_` exports).
+## Install
+
+`pnpm add expo-hold-menu`
+
+Peer requirements: `react >= 19.2.0`, `react-native >= 0.82.0`, `expo >= 55.0.0`, `expo-modules-core`. Native requires a development build.
+
+## Exports (`expo-hold-menu`)
+
+- `HoldMenu`: compound namespace (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
+- `useHoldMenu()`: `{ isOpen: boolean, open: (opts?: { anchorRef?: RefObject<Element | null> }) => Promise<boolean> }`
+- `dismissHoldMenu()`: `Promise<boolean>`
+
+## Key Behaviors
+
+- `<HoldMenu.Content>` mounts children only while holding/open; wrapper components using hooks (`useTranslation`, context) work directly inside it.
+- Pass `recyclingKey={item.id}` on `<HoldMenu.Root>` in recycling lists (LegendList, FlashList).
+- `<HoldMenu.MoreReactions accessibilityLabel="..." onSelect={...} onPress={...} />`: `onSelect` uses native iOS emoji keyboard / Android `EmojiPickerView`; `onPress` handles Web and iOS fallback (or overrides everywhere when passed alone).
+- Native appearance follows host window/Activity (including `Appearance.setColorScheme`). Web ships zero-specificity `:where([data-hold-menu-*])` CSS defaults following `prefers-color-scheme`; pass `className`/`style` to customize.
+- Keyboard dismissal at hold start, iOS `+` root-snapshot shield, Android `<Modal>` + sheet-first Back, and accessibility focus restore are handled natively.
+
+## Documentation
+
+- README: ./README.md
+- Agent Skill: ./skills/expo-hold-menu/SKILL.md

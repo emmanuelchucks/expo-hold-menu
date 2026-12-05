@@ -3,183 +3,66 @@ import UIKit
 
 // MARK: - Serializable Records
 
-struct HoldMenuColorSetRecord: Record {
-  @Field var surface: UIColor?
-  @Field var surfaceBorder: UIColor?
-  @Field var text: UIColor?
-  @Field var secondaryText: UIColor?
-  @Field var destructive: UIColor?
-  @Field var highlight: UIColor?
-  @Field var reactionSelected: UIColor?
-  @Field var separator: UIColor?
-  @Field var scrim: UIColor?
-}
-
-struct HoldMenuThemeRecord: Record {
-  @Field var colorScheme: String = "system"
-  @Field var lightColors: HoldMenuColorSetRecord?
-  @Field var darkColors: HoldMenuColorSetRecord?
-  @Field var backdropKind: String = "platform"
-  @Field var iosBlurStyle: String = "systemUltraThinMaterial"
-  @Field var panelRadius: Double?
-  @Field var barRadius: Double?
-  @Field var fontFamily: String?
-  @Field var titleSize: Double?
-  @Field var subtitleSize: Double?
-  @Field var emojiSize: Double?
-  @Field var maxFontSizeMultiplier: Double = 2.0
-  @Field var hapticsEnabled: Bool = true
-}
-
 struct HoldMenuActionItemRecord: Record {
-  @Field var id: String = ""
   @Field var title: String = ""
-  @Field var subtitle: String?
   @Field var iosIcon: String?
   @Field var destructive: Bool = false
   @Field var disabled: Bool = false
-  @Field var checked: Bool = false
+  @Field var testID: String?
 }
 
-struct HoldMenuSectionRecord: Record {
-  @Field var id: String = ""
-  @Field var title: String?
+struct HoldMenuGroupRecord: Record {
   @Field var items: [HoldMenuActionItemRecord] = []
 }
 
-struct HoldMenuReactionsRecord: Record {
-  @Field var emojis: [String] = []
-  @Field var selected: [String] = []
-  /// "native" | "callback" | "none"
-  @Field var moreButton: String = "none"
-  @Field var hasMoreCallback: Bool = false
+struct HoldMenuReactionItemRecord: Record {
+  @Field var emoji: String = ""
+  @Field var selected: Bool = false
+  @Field var accessibilityLabel: String?
+  @Field var testID: String?
 }
 
-struct HoldMenuLabelsRecord: Record {
-  @Field var closeMenu: String = "Close menu"
-  @Field var moreEmoji: String = "More emoji"
-  @Field var reactWithPrefix: String = "React with"
-  @Field var reactionLabels: [String] = []
+struct HoldMenuReactionsRecord: Record {
+  @Field var items: [HoldMenuReactionItemRecord] = []
+  @Field var accessibilityLabel: String?
+  /// "native" | "callback" | "none"
+  @Field var moreMode: String = "none"
+  @Field var hasMoreFallback: Bool = false
+  @Field var moreAccessibilityLabel: String?
+  @Field var moreTestID: String?
 }
 
 struct HoldMenuPayloadRecord: Record {
   @Field var token: Double = 0
-  @Field var sections: [HoldMenuSectionRecord] = []
+  @Field var align: String = "start"
+  @Field var testID: String?
+  @Field var actionsAccessibilityLabel: String?
+  @Field var groups: [HoldMenuGroupRecord] = []
   @Field var reactions: HoldMenuReactionsRecord?
-  @Field var theme: HoldMenuThemeRecord?
-  @Field var labels: HoldMenuLabelsRecord?
 }
 
 // MARK: - Resolved Runtime Models
 
-struct HoldMenuResolvedColors {
-  let isDark: Bool
-  let surface: UIColor?
-  let surfaceBorder: UIColor?
-  let text: UIColor
-  let secondaryText: UIColor
-  let destructive: UIColor
-  let highlight: UIColor
-  let reactionSelected: UIColor
-  let separator: UIColor
-  let scrim: UIColor
-
-  static func resolve(record: HoldMenuThemeRecord?, traitCollection: UITraitCollection) -> HoldMenuResolvedColors {
-    let isDark: Bool
-    switch record?.colorScheme {
-    case "dark": isDark = true
-    case "light": isDark = false
-    default: isDark = traitCollection.userInterfaceStyle == .dark
-    }
-    let set = isDark ? record?.darkColors : record?.lightColors
-    return HoldMenuResolvedColors(
-      isDark: isDark,
-      surface: set?.surface,
-      surfaceBorder: set?.surfaceBorder,
-      text: set?.text ?? .label,
-      secondaryText: set?.secondaryText ?? .secondaryLabel,
-      destructive: set?.destructive ?? .systemRed,
-      highlight: set?.highlight ?? UIColor.label.withAlphaComponent(0.11),
-      reactionSelected: set?.reactionSelected ?? UIColor.label.withAlphaComponent(0.14),
-      separator: set?.separator ?? .separator,
-      scrim: set?.scrim ?? UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.18)
-    )
-  }
-}
-
-struct HoldMenuResolvedTheme {
-  let interfaceStyle: UIUserInterfaceStyle
-  let backdropKind: String
-  let blurStyle: UIBlurEffect.Style
-  let panelRadiusOverride: CGFloat?
-  let barRadiusOverride: CGFloat?
-  let fontFamily: String?
-  let titleSize: CGFloat
-  let subtitleSize: CGFloat
-  let emojiSize: CGFloat
-  let maxFontSizeMultiplier: CGFloat
-  let hapticsEnabled: Bool
-  let openDuration: TimeInterval
-  let closeDuration: TimeInterval
-  let touchDuration: TimeInterval
-  let rawRecord: HoldMenuThemeRecord?
-
-  static let `default` = HoldMenuResolvedTheme(record: nil)
-
-  init(record: HoldMenuThemeRecord?) {
-    self.rawRecord = record
-    switch record?.colorScheme {
-    case "light": interfaceStyle = .light
-    case "dark": interfaceStyle = .dark
-    default: interfaceStyle = .unspecified
-    }
-    backdropKind = record?.backdropKind ?? "platform"
-    blurStyle = Self.blurStyles[record?.iosBlurStyle ?? ""] ?? .systemUltraThinMaterial
-    panelRadiusOverride = record?.panelRadius.map { CGFloat($0) }
-    barRadiusOverride = record?.barRadius.map { CGFloat($0) }
-    fontFamily = record?.fontFamily
-    titleSize = CGFloat(record?.titleSize ?? 17)
-    subtitleSize = CGFloat(record?.subtitleSize ?? 13)
-    emojiSize = CGFloat(record?.emojiSize ?? 28)
-    maxFontSizeMultiplier = CGFloat(max(1.0, record?.maxFontSizeMultiplier ?? 2.0))
-    hapticsEnabled = record?.hapticsEnabled ?? true
-    openDuration = 0.30
-    closeDuration = 0.20
-    touchDuration = 0.12
-  }
-
-  func scaledFont(baseSize: CGFloat, weight: UIFont.Weight) -> UIFont {
-    let rawScaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: baseSize)
-    let capped = min(rawScaled, baseSize * maxFontSizeMultiplier)
-    if let family = fontFamily, !family.isEmpty, let custom = UIFont(name: family, size: capped) {
-      return custom
-    }
-    return .systemFont(ofSize: capped, weight: weight)
-  }
-
-  private static let blurStyles: [String: UIBlurEffect.Style] = [
-    "systemUltraThinMaterial": .systemUltraThinMaterial,
-    "systemThinMaterial": .systemThinMaterial,
-    "systemMaterial": .systemMaterial,
-    "systemThickMaterial": .systemThickMaterial,
-  ]
-}
-
 struct HoldMenuOffer {
   struct Action {
-    let id: String
+    let index: Int
     let title: String
-    let subtitle: String?
     let iosIcon: String?
     let destructive: Bool
     let disabled: Bool
-    let checked: Bool
+    let testID: String?
   }
 
-  struct Section {
-    let id: String
-    let title: String?
+  struct Group {
     let items: [Action]
+  }
+
+  struct Reaction {
+    let index: Int
+    let emoji: String
+    let selected: Bool
+    let accessibilityLabel: String
+    let testID: String?
   }
 
   struct Reactions {
@@ -188,103 +71,93 @@ struct HoldMenuOffer {
       case callback
       case none
     }
-    let emojis: [String]
-    let selected: Set<String>
-    let moreButton: MoreMode
-    let hasMoreCallback: Bool
-  }
-
-  struct Labels {
-    let closeMenu: String
-    let moreEmoji: String
-    let reactWithPrefix: String
-    let reactionLabels: [String]
-
-    func reactLabel(for emoji: String, at index: Int) -> String {
-      if index >= 0 && index < reactionLabels.count, !reactionLabels[index].isEmpty {
-        return reactionLabels[index]
-      }
-      return "\(reactWithPrefix) \(emoji)"
-    }
-
-    static let `default` = Labels(
-      closeMenu: "Close menu",
-      moreEmoji: "More emoji",
-      reactWithPrefix: "React with",
-      reactionLabels: []
-    )
+    let items: [Reaction]
+    let accessibilityLabel: String?
+    let moreMode: MoreMode
+    let hasMoreFallback: Bool
+    let moreAccessibilityLabel: String?
+    let moreTestID: String?
   }
 
   let alignRight: Bool
   let rtl: Bool
-  let sections: [Section]
+  let testID: String?
+  let actionsAccessibilityLabel: String?
+  let groups: [Group]
   let reactions: Reactions?
-  let theme: HoldMenuResolvedTheme
-  let labels: Labels
 
   var hasActions: Bool {
-    sections.contains { !$0.items.isEmpty }
+    groups.contains { !$0.items.isEmpty }
   }
 
   var hasReactions: Bool {
     guard let reactions else { return false }
-    return !reactions.emojis.isEmpty || reactions.moreButton != .none
+    return !reactions.items.isEmpty || reactions.moreMode != .none
   }
 
   var isEmpty: Bool {
     !hasActions && !hasReactions
   }
 
-  static func from(payload: HoldMenuPayloadRecord, alignRight: Bool, rtl: Bool) -> HoldMenuOffer {
-    let sections = payload.sections.compactMap { section -> Section? in
-      let items = section.items.map { item in
-        Action(
-          id: item.id,
+  static func from(payload: HoldMenuPayloadRecord, rtl: Bool) -> HoldMenuOffer {
+    var actionIndex = 0
+    let groups: [Group] = payload.groups.compactMap { group in
+      let items: [Action] = group.items.map { item in
+        let idx = actionIndex
+        actionIndex += 1
+        return Action(
+          index: idx,
           title: item.title,
-          subtitle: item.subtitle,
           iosIcon: item.iosIcon,
           destructive: item.destructive,
           disabled: item.disabled,
-          checked: item.checked
+          testID: item.testID
         )
       }
-      return items.isEmpty ? nil : Section(id: section.id, title: section.title, items: items)
+      return items.isEmpty ? nil : Group(items: items)
     }
-    let reactions = payload.reactions.map { r in
-      Reactions(
-        emojis: r.emojis,
-        selected: Set(r.selected),
-        moreButton: Reactions.MoreMode(rawValue: r.moreButton) ?? .none,
-        hasMoreCallback: r.hasMoreCallback
+
+    let reactions: Reactions? = payload.reactions.map { r in
+      let items = r.items.enumerated().map { idx, item in
+        Reaction(
+          index: idx,
+          emoji: item.emoji,
+          selected: item.selected,
+          accessibilityLabel: item.accessibilityLabel?.isEmpty == false ? (item.accessibilityLabel ?? item.emoji) : item.emoji,
+          testID: item.testID
+        )
+      }
+      return Reactions(
+        items: items,
+        accessibilityLabel: r.accessibilityLabel,
+        moreMode: Reactions.MoreMode(rawValue: r.moreMode) ?? .none,
+        hasMoreFallback: r.hasMoreFallback,
+        moreAccessibilityLabel: r.moreAccessibilityLabel,
+        moreTestID: r.moreTestID
       )
     }
-    let labels = payload.labels.map {
-      Labels(
-        closeMenu: $0.closeMenu,
-        moreEmoji: $0.moreEmoji,
-        reactWithPrefix: $0.reactWithPrefix,
-        reactionLabels: $0.reactionLabels
-      )
-    } ?? .default
+
+    let alignRight = (payload.align == "end") != rtl
     return HoldMenuOffer(
       alignRight: alignRight,
       rtl: rtl,
-      sections: sections,
-      reactions: reactions,
-      theme: HoldMenuResolvedTheme(record: payload.theme),
-      labels: labels
+      testID: payload.testID,
+      actionsAccessibilityLabel: payload.actionsAccessibilityLabel,
+      groups: groups,
+      reactions: reactions
     )
+  }
+
+  static func scaledFont(baseSize: CGFloat, weight: UIFont.Weight) -> UIFont {
+    let rawScaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: baseSize)
+    let capped = min(rawScaled, baseSize * 2.0)
+    return .systemFont(ofSize: capped, weight: weight)
   }
 }
 
 enum HoldMenuPick: Equatable {
+  case reaction(Int)
   case emoji(String)
-  case action(String)
+  case action(Int)
   case more
-}
-
-/// Dev-only test hooks for timing mid-open dismissals.
-@MainActor
-enum HoldMenuDebugHooks {
-  static var closeNextAfter: TimeInterval?
 }

@@ -2,52 +2,71 @@ import ExpoModulesCore
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Native iOS wrapper around the wrapped item (powers both <HoldMenu> and <HoldSurface>).
-/// Owns long-press & secondary-click recognition, press-shrink, full ancestor gesture cancellation,
-/// React Native touch cancellation, two-gate readiness, bounded strip snapshots, and overlay lifecycle.
+/// Process-wide tracker for iOS software keyboard visibility so holds can dismiss an open
+/// keyboard and wait for its settle before capturing the bubble snapshot.
+@MainActor
+final class HoldMenuKeyboardTracker {
+  static let shared = HoldMenuKeyboardTracker()
+
+  private(set) var isVisible = false
+
+  private init() {
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(keyboardWillShow),
+      name: UIResponder.keyboardWillShowNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(keyboardDidHide),
+      name: UIResponder.keyboardDidHideNotification,
+      object: nil
+    )
+  }
+
+  @objc private func keyboardWillShow() {
+    isVisible = true
+  }
+
+  @objc private func keyboardDidHide() {
+    isVisible = false
+  }
+}
+
+/// Native iOS wrapper around the trigger element.
+/// Owns long-press & secondary-click recognition, size-clamped press shrink, touch/gesture
+/// cancellation (without private APIs or class-name lookups), keyboard dismissal before lift,
+/// bounded strip snapshots, native VoiceOver focus restore, and overlay lifecycle.
 final class HoldMenuView: ExpoView {
-  private static let atRestCap: TimeInterval = 0.15
-  private static let lazyMenuTimeout: TimeInterval = 1.0
-  private static let pressedScale: CGFloat = 0.96
-  private static var warnedMissingTouchHandler = false
+  private static let keyboardDismissCap: TimeInterval = 0.6
+  private static let presentTimeout: TimeInterval = 1.0
 
   let onHoldStart = EventDispatcher()
   let onOpen = EventDispatcher()
   let onPick = EventDispatcher()
   let onClose = EventDispatcher()
-  let onEmojiKeyboard = EventDispatcher()
-  let onFingerMove = EventDispatcher()
-  let onFingerRelease = EventDispatcher()
 
-  var itemKey: String = "" {
+  var recyclingKey: String = "" {
     didSet {
-      guard oldValue != itemKey else { return }
+      guard oldValue != recyclingKey else { return }
       handleRecycle()
     }
   }
-  var alignRight: Bool = false
-  var rtl: Bool = false
   var disabled: Bool = false {
     didSet {
       hold.isEnabled = !disabled
       secondaryClick.isEnabled = !disabled
     }
   }
-  var lazyMenu: Bool = false
-  var headless: Bool = false
-  var hideSourceWhileHeld: Bool = false
-  var trackFinger: Bool = false
-  var hapticsEnabled: Bool = true
-  var canPauseKeyboard: Bool = false
-  var declarativePayload: HoldMenuPayloadRecord?
 
   private let content = UIView()
   private let inner = UIView()
   private let hold = HoldRecognizer()
-  private let secondaryClick = UITapGestureRecognizer()
+  private let secondaryClick = SecondaryClickRecognizer()
   private var stage: Stage = .resting
   private var coordinatorToken: UInt64?
-  private var activeItemKey: String = ""
+  private var keyboardHideObserver: NSObjectProtocol?
 
   private enum Stage {
     case resting
@@ -55,16 +74,16 @@ final class HoldMenuView: ExpoView {
       holdToken: UInt64,
       finger: CGPoint?,
       payload: HoldMenuPayloadRecord?,
-      atRestReady: Bool,
-      atRestCap: DispatchWorkItem?,
+      keyboardReady: Bool,
+      keyboardCap: DispatchWorkItem?,
       hardTimeout: DispatchWorkItem
     )
-    case headlessActive(holdToken: UInt64, finger: CGPoint?)
     case open(holdToken: UInt64, overlay: HoldMenuOverlay)
   }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
+    _ = HoldMenuKeyboardTracker.shared
     addSubview(content)
     content.addSubview(inner)
 
@@ -77,10 +96,16 @@ final class HoldMenuView: ExpoView {
     secondaryClick.addTarget(self, action: #selector(clicked))
     secondaryClick.buttonMaskRequired = .secondary
     secondaryClick.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+    secondaryClick.onSecondaryTouchDown = { [weak self] recognizers in
+      self?.cancelCompetingRecognizers(touchRecognizers: recognizers)
+    }
     addGestureRecognizer(secondaryClick)
   }
 
   deinit {
+    if let observer = keyboardHideObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
     let token = coordinatorToken
     if let token {
       Task { @MainActor in
@@ -107,7 +132,14 @@ final class HoldMenuView: ExpoView {
   override func willMove(toWindow newWindow: UIWindow?) {
     super.willMove(toWindow: newWindow)
     guard newWindow == nil else { return }
-    teardownImmediately(reason: "cancelled")
+    teardownImmediately()
+  }
+
+  private func clearKeyboardObserver() {
+    if let observer = keyboardHideObserver {
+      NotificationCenter.default.removeObserver(observer)
+      keyboardHideObserver = nil
+    }
   }
 
   private func handleRecycle() {
@@ -116,43 +148,40 @@ final class HoldMenuView: ExpoView {
       content.layer.removeAllAnimations()
       content.transform = .identity
       content.isHidden = false
-    case .waiting(_, _, _, _, let atRestCap, let hardTimeout):
-      atRestCap?.cancel()
+    case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
+      keyboardCap?.cancel()
       hardTimeout.cancel()
-      resetToResting(reason: "cancelled")
-    case .headlessActive:
-      resetToResting(reason: "cancelled")
+      clearKeyboardObserver()
+      resetToResting(emitClose: true)
     case .open(_, let overlay):
       overlay.close(picked: nil, fade: true)
     }
   }
 
-  private func teardownImmediately(reason: String) {
+  private func teardownImmediately() {
+    clearKeyboardObserver()
     switch stage {
     case .resting:
       releaseCoordinator()
       return
-    case .waiting(_, _, _, _, let atRestCap, let hardTimeout):
-      atRestCap?.cancel()
+    case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
+      keyboardCap?.cancel()
       hardTimeout.cancel()
-    case .headlessActive:
-      break
     case .open(_, let overlay):
       overlay.removeNow()
     }
-    resetToResting(reason: reason)
+    resetToResting(emitClose: true)
   }
 
-  private func resetToResting(reason: String?) {
+  private func resetToResting(emitClose: Bool) {
+    clearKeyboardObserver()
     content.layer.removeAllAnimations()
     content.transform = .identity
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
-    let closingKey = activeItemKey.isEmpty ? itemKey : activeItemKey
-    activeItemKey = ""
-    if let reason {
-      onClose(["itemKey": closingKey, "reason": reason])
+    if emitClose {
+      onClose([:])
     }
   }
 
@@ -176,13 +205,16 @@ final class HoldMenuView: ExpoView {
     return clip.isNull || clip.isEmpty ? hostView.bounds : clip
   }
 
-  private func squeezeTransform(scale: CGFloat) -> CGAffineTransform {
-    guard bounds.height > 0, let window else {
-      return CGAffineTransform(scaleX: scale, y: scale)
+  private func squeezeTransform() -> CGAffineTransform {
+    guard bounds.width > 0, bounds.height > 0, let window else {
+      return CGAffineTransform(scaleX: 0.96, y: 0.96)
     }
     let hostView = resolveHostView(in: window)
     let clipInSelf = convert(computeSourceClipRect(in: hostView), from: hostView)
     let visible = bounds.intersection(clipInSelf)
+    let visibleSize = visible.isNull || visible.isEmpty ? bounds.size : visible.size
+    let longestVisibleSide = max(1, max(visibleSize.width, visibleSize.height))
+    let scale = 1 - min(0.04, 12 / longestVisibleSide)
     let pivotY = visible.isNull || visible.isEmpty ? bounds.midY : visible.midY
     let dy = pivotY - bounds.midY
     return CGAffineTransform(translationX: 0, y: dy)
@@ -199,7 +231,7 @@ final class HoldMenuView: ExpoView {
       initialSpringVelocity: 0,
       options: [.allowUserInteraction, .beginFromCurrentState]
     ) {
-      self.content.transform = down ? self.squeezeTransform(scale: Self.pressedScale) : .identity
+      self.content.transform = down ? self.squeezeTransform() : .identity
     }
   }
 
@@ -207,29 +239,20 @@ final class HoldMenuView: ExpoView {
     let point = recognizer.location(in: nil)
     switch (recognizer.state, stage) {
     case (.began, _):
-      _ = begin(finger: point)
-    case (.changed, .waiting(let token, .some(_), let payload, let atRestReady, let cap, let timeout)):
+      _ = begin(finger: point, touchRecognizers: hold.activeTouchRecognizers)
+    case (.changed, .waiting(let token, .some(_), let payload, let keyboardReady, let cap, let timeout)):
       stage = .waiting(
         holdToken: token, finger: point, payload: payload,
-        atRestReady: atRestReady, atRestCap: cap, hardTimeout: timeout
+        keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
       )
-    case (.changed, .headlessActive(let token, _)):
-      stage = .headlessActive(holdToken: token, finger: point)
-      if trackFinger { onFingerMove(["x": point.x, "y": point.y]) }
     case (.changed, .open(_, let overlay)):
       overlay.track(recognizer.location(in: overlay))
-    case (.ended, .waiting(let token, _, let payload, let atRestReady, let cap, let timeout)),
-      (.cancelled, .waiting(let token, _, let payload, let atRestReady, let cap, let timeout)):
+    case (.ended, .waiting(let token, _, let payload, let keyboardReady, let cap, let timeout)),
+      (.cancelled, .waiting(let token, _, let payload, let keyboardReady, let cap, let timeout)):
       stage = .waiting(
         holdToken: token, finger: nil, payload: payload,
-        atRestReady: atRestReady, atRestCap: cap, hardTimeout: timeout
+        keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
       )
-    case (.ended, .headlessActive):
-      onFingerRelease(["x": point.x, "y": point.y])
-      resetToResting(reason: "dismissed")
-    case (.cancelled, .headlessActive), (.failed, .headlessActive):
-      onFingerRelease(["x": NSNull(), "y": NSNull()])
-      resetToResting(reason: "cancelled")
     case (.ended, .open(_, let overlay)):
       overlay.letGo(at: recognizer.location(in: overlay))
     case (.cancelled, .open(_, let overlay)), (.failed, .open(_, let overlay)):
@@ -240,13 +263,13 @@ final class HoldMenuView: ExpoView {
   }
 
   @objc private func clicked() {
-    _ = begin(finger: nil)
+    _ = begin(finger: nil, touchRecognizers: secondaryClick.activeTouchRecognizers)
   }
 
-  // MARK: - Public Imperative & Prop Entrypoints
+  // MARK: - Public Imperative Entrypoints
 
   func openProgrammatically() -> Bool {
-    begin(finger: nil)
+    begin(finger: nil, touchRecognizers: [])
   }
 
   func closeProgrammatically() -> Bool {
@@ -256,10 +279,7 @@ final class HoldMenuView: ExpoView {
     case .waiting(_, _, _, _, let cap, let timeout):
       cap?.cancel()
       timeout.cancel()
-      resetToResting(reason: "dismissed")
-      return true
-    case .headlessActive:
-      resetToResting(reason: "dismissed")
+      resetToResting(emitClose: true)
       return true
     case .open(_, let overlay):
       overlay.close(picked: nil)
@@ -267,135 +287,91 @@ final class HoldMenuView: ExpoView {
     }
   }
 
-  func cancelHold() {
-    switch stage {
-    case .waiting(_, _, _, _, let cap, let timeout):
-      cap?.cancel()
-      timeout.cancel()
-      resetToResting(reason: "cancelled")
-    case .headlessActive:
-      resetToResting(reason: "cancelled")
-    case .resting, .open:
-      break
-    }
-  }
-
-  func typeEmoji() {
-    if case .open(_, let overlay) = stage {
-      overlay.typeEmoji()
-    }
-  }
-
-  func setAtRest(_ atRest: Bool) {
-    guard atRest,
-      case .waiting(let token, let finger, let payload, false, let cap, let timeout) = stage
+  func cancelHold(token: UInt64) {
+    guard case .waiting(let activeToken, _, _, _, let cap, let timeout) = stage,
+      token == 0 || activeToken == token
     else { return }
     cap?.cancel()
-    stage = .waiting(
-      holdToken: token, finger: finger, payload: payload,
-      atRestReady: true, atRestCap: nil, hardTimeout: timeout
-    )
-    if payload != nil {
-      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
-    }
+    timeout.cancel()
+    resetToResting(emitClose: true)
   }
 
-  func setMenuPayload(_ payload: HoldMenuPayloadRecord) {
-    guard case .waiting(let token, let finger, _, let atRestReady, let existingCap, let timeout) = stage
+  func present(payload: HoldMenuPayloadRecord) {
+    guard case .waiting(let token, let finger, _, let keyboardReady, let cap, let timeout) = stage
     else { return }
-    // Verify payload belongs to this hold (or accepts declarative payload with token == 0).
     if payload.token != 0 && UInt64(payload.token) != token { return }
-    if atRestReady {
-      existingCap?.cancel()
-      stage = .waiting(
-        holdToken: token, finger: finger, payload: payload,
-        atRestReady: true, atRestCap: nil, hardTimeout: timeout
-      )
+    stage = .waiting(
+      holdToken: token, finger: finger, payload: payload,
+      keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
+    )
+    if keyboardReady {
       DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
-    } else {
-      let cap = existingCap ?? DispatchWorkItem { [weak self] in
-        self?.presentIfReady(expectedToken: token)
-      }
-      stage = .waiting(
-        holdToken: token, finger: finger, payload: payload,
-        atRestReady: false, atRestCap: cap, hardTimeout: timeout
-      )
-      if existingCap == nil {
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.atRestCap, execute: cap)
-      }
     }
   }
 
   // MARK: - Hold Lifecycle
 
-  private func begin(finger: CGPoint?) -> Bool {
+  private func begin(finger: CGPoint?, touchRecognizers: [UIGestureRecognizer]) -> Bool {
     guard !disabled, case .resting = stage, let window else { return false }
     guard let token = HoldMenuCoordinator.shared.tryAcquire(owner: self) else { return false }
     coordinatorToken = token
-    activeItemKey = itemKey
 
-    cancelReactNativeTouch()
-    cancelAncestorRecognizers()
-    if finger != nil && hapticsEnabled {
-      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    }
+    cancelCompetingRecognizers(touchRecognizers: touchRecognizers)
 
-    let frame = convert(bounds, to: window)
-    if headless {
-      stage = .headlessActive(holdToken: token, finger: finger)
-      if hideSourceWhileHeld { content.isHidden = true }
-      onHoldStart([
-        "itemKey": itemKey,
-        "token": Double(token),
-        "frame": [
-          "x": Double(frame.minX),
-          "y": Double(frame.minY),
-          "width": Double(frame.width),
-          "height": Double(frame.height),
-        ],
-      ])
-      return true
-    }
-
-    let initialPayload = lazyMenu ? nil : declarativePayload
     let hardTimeout = DispatchWorkItem { [weak self] in
       guard let self, case .waiting(let activeToken, _, _, _, _, _) = self.stage, activeToken == token else {
         return
       }
-      #if DEBUG
-      NSLog("[expo-hold-menu] getMenu() did not resolve within 1.0s for itemKey='\(self.itemKey)'; aborting hold.")
-      #endif
-      self.resetToResting(reason: "cancelled")
+      self.resetToResting(emitClose: true)
     }
 
-    var atRestCap: DispatchWorkItem?
-    if initialPayload != nil {
-      let cap = DispatchWorkItem { [weak self] in self?.presentIfReady(expectedToken: token) }
-      atRestCap = cap
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.atRestCap, execute: cap)
+    var keyboardReady = true
+    var keyboardCap: DispatchWorkItem?
+    if HoldMenuKeyboardTracker.shared.isVisible {
+      keyboardReady = false
+      window.endEditing(true)
+      let cap = DispatchWorkItem { [weak self] in
+        self?.markKeyboardReady(expectedToken: token)
+      }
+      keyboardCap = cap
+      keyboardHideObserver = NotificationCenter.default.addObserver(
+        forName: UIResponder.keyboardDidHideNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.markKeyboardReady(expectedToken: token)
+        }
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.keyboardDismissCap, execute: cap)
     }
 
     stage = .waiting(
       holdToken: token,
       finger: finger,
-      payload: initialPayload,
-      atRestReady: false,
-      atRestCap: atRestCap,
+      payload: nil,
+      keyboardReady: keyboardReady,
+      keyboardCap: keyboardCap,
       hardTimeout: hardTimeout
     )
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.lazyMenuTimeout, execute: hardTimeout)
-
-    onHoldStart([
-      "itemKey": itemKey,
-      "token": Double(token),
-      "frame": [
-        "x": Double(frame.minX),
-        "y": Double(frame.minY),
-        "width": Double(frame.width),
-        "height": Double(frame.height),
-      ],
-    ])
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.presentTimeout, execute: hardTimeout)
+    onHoldStart(["token": Double(token)])
     return true
+  }
+
+  private func markKeyboardReady(expectedToken: UInt64) {
+    guard case .waiting(let token, let finger, let payload, false, let cap, let timeout) = stage,
+      token == expectedToken
+    else { return }
+    cap?.cancel()
+    clearKeyboardObserver()
+    stage = .waiting(
+      holdToken: token, finger: finger, payload: payload,
+      keyboardReady: true, keyboardCap: nil, hardTimeout: timeout
+    )
+    if payload != nil {
+      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
+    }
   }
 
   private func resolveHostView(in window: UIWindow) -> UIView {
@@ -413,24 +389,31 @@ final class HoldMenuView: ExpoView {
   }
 
   private func presentIfReady(expectedToken: UInt64) {
-    guard case .waiting(let token, let finger, let payload, _, let cap, let timeout) = stage,
+    guard case .waiting(let token, let finger, let payload, true, let cap, let timeout) = stage,
       token == expectedToken,
       let payload
     else { return }
     cap?.cancel()
     timeout.cancel()
+    clearKeyboardObserver()
 
     guard let window else {
-      resetToResting(reason: "cancelled")
+      resetToResting(emitClose: true)
       return
     }
     let hostView = resolveHostView(in: window)
-
-    let offer = HoldMenuOffer.from(payload: payload, alignRight: alignRight, rtl: rtl)
+    let rtl = UIView.userInterfaceLayoutDirection(for: semanticContentAttribute) == .rightToLeft
+    let offer = HoldMenuOffer.from(payload: payload, rtl: rtl)
     if offer.isEmpty {
-      resetToResting(reason: "cancelled")
+      resetToResting(emitClose: true)
       return
     }
+
+    if finger != nil {
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    let previousFocus = UIAccessibility.focusedElement(using: nil)
 
     let shownTransform = content.layer.presentation()?.affineTransform() ?? .identity
     content.layer.removeAllAnimations()
@@ -440,8 +423,6 @@ final class HoldMenuView: ExpoView {
     let sourceClip = computeSourceClipRect(in: hostView)
     let fingerInHost = finger.map { window.convert($0, to: hostView) }
     let stripLimit = floor(4096 / max(1, window.screen.scale))
-    // Cap capture only at truly extreme heights (> 4 strips, ~8,192 pt at 2x) while always covering
-    // at least everything currently visible on screen plus the top slice needed by `cut`.
     let neededHeight = max(
       ceil(hostView.bounds.height / CGFloat(HoldMenuLayoutOptions.default.minScale)),
       max(0, -frame.minY) + hostView.bounds.height
@@ -455,19 +436,22 @@ final class HoldMenuView: ExpoView {
       maxHeight: maxCaptureHeight,
       window: window
     ) else {
-      resetToResting(reason: "cancelled")
+      resetToResting(emitClose: true)
       return
     }
 
     let overlay = HoldMenuOverlay(
       hostView: hostView,
       window: window,
+      sourceTraitCollection: traitCollection,
       picture: picture,
       from: frame,
       sourceClip: sourceClip,
       shownTransform: shownTransform,
       offer: offer,
-      finger: fingerInHost
+      finger: fingerInHost,
+      previousAccessibilityElement: previousFocus,
+      sourceAccessibilityElement: self
     )
     overlay.restingFrame = { [weak self, weak hostView] in
       guard let self, let hostView else { return nil }
@@ -477,57 +461,38 @@ final class HoldMenuView: ExpoView {
       guard let self, let hostView else { return nil }
       return self.computeSourceClipRect(in: hostView)
     }
-    overlay.onFading = { [weak self] in self?.content.isHidden = false }
-    overlay.onLanded = { [weak self] in self?.content.isHidden = false }
+    overlay.onRevealSource = { [weak self] in self?.content.isHidden = false }
     overlay.onClosed = { [weak self] picked in self?.overlayClosed(picked) }
-    if canPauseKeyboard {
-      overlay.onWantsEmojiKeyboard = { [weak self] in
-        guard let self else { return }
-        self.onEmojiKeyboard(["itemKey": self.itemKey])
-      }
-    }
 
     hostView.addSubview(overlay)
     content.isHidden = true
     content.transform = .identity
     stage = .open(holdToken: token, overlay: overlay)
     overlay.open()
-    onOpen(["itemKey": itemKey])
-
-    if let after = HoldMenuDebugHooks.closeNextAfter {
-      HoldMenuDebugHooks.closeNextAfter = nil
-      DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak overlay] in
-        overlay?.close(picked: nil)
-      }
-    }
+    onOpen([:])
   }
 
   private func overlayClosed(_ picked: HoldMenuPick?) {
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
-    let closingKey = activeItemKey.isEmpty ? itemKey : activeItemKey
-    activeItemKey = ""
     switch picked {
+    case .reaction(let index):
+      onPick(["kind": "reaction", "index": index])
     case .emoji(let emoji):
-      onPick(["itemKey": closingKey, "kind": "emoji", "emoji": emoji])
-      onClose(["itemKey": closingKey, "reason": "picked"])
-    case .action(let id):
-      onPick(["itemKey": closingKey, "kind": "action", "id": id])
-      onClose(["itemKey": closingKey, "reason": "picked"])
+      onPick(["kind": "emoji", "emoji": emoji])
+    case .action(let index):
+      onPick(["kind": "action", "index": index])
     case .more:
-      onPick(["itemKey": closingKey, "kind": "more"])
-      onClose(["itemKey": closingKey, "reason": "picked"])
+      onPick(["kind": "more"])
     case nil:
-      onClose(["itemKey": closingKey, "reason": "dismissed"])
+      break
     }
+    onClose([:])
   }
 
   // MARK: - Bounded Strip Snapshot
 
-  /// Captures `view` in vertical strips of at most 4,096 px (safely under UIKit's 8,192 px blanking limit).
-  /// For ultra-tall items (`maxHeight` set), captures only the top slice needed by `cut` to bound memory.
-  /// Also accounts for single-flipped ancestor transforms (e.g. hand-inverted containers).
   private static func capturePicture(
     of view: UIView,
     scale: CGFloat,
@@ -568,7 +533,6 @@ final class HoldMenuView: ExpoView {
       result = container
     }
 
-    // Check if the net transform to the window flips vertically (odd number of scaleY: -1 ancestors).
     let p0 = view.convert(CGPoint(x: 0, y: 0), to: window)
     let p1 = view.convert(CGPoint(x: 0, y: 10), to: window)
     if p1.y < p0.y {
@@ -577,62 +541,53 @@ final class HoldMenuView: ExpoView {
     return result
   }
 
-  // MARK: - Ancestor Gesture & React Native Touch Cancellation
+  // MARK: - Competing Gesture & Touch Cancellation (zero class-name lookups)
 
-  /// Cancels all currently enabled ancestor gesture recognizers other than ours (covering scroll pans,
-  /// RNGH Swipeable, bottom-sheet pans, and iOS 26 interactive pop gestures) and restores only the
-  /// exact ones we disabled, so intentionally disabled app gestures stay disabled.
-  private func cancelAncestorRecognizers() {
+  /// Cancels every enabled recognizer attached to the active touches (covering React Native's
+  /// surface touch handler AND inner RNGH taps inside the bubble) plus ancestor recognizers
+  /// (scroll pans, swipeables, interactive pop), restoring only the exact ones we disabled.
+  private func cancelCompetingRecognizers(touchRecognizers: [UIGestureRecognizer]) {
+    var seen = Set<ObjectIdentifier>()
     var disabledByUs: [UIGestureRecognizer] = []
+
+    func cancelIfNeeded(_ recognizer: UIGestureRecognizer) {
+      guard recognizer !== hold, recognizer !== secondaryClick, recognizer.isEnabled else { return }
+      let oid = ObjectIdentifier(recognizer)
+      guard seen.insert(oid).inserted else { return }
+      recognizer.isEnabled = false
+      disabledByUs.append(recognizer)
+    }
+
+    for recognizer in touchRecognizers {
+      cancelIfNeeded(recognizer)
+    }
+
     var current = superview
     while let view = current {
       if let recognizers = view.gestureRecognizers {
-        for recognizer in recognizers where recognizer !== hold && recognizer !== secondaryClick && recognizer.isEnabled {
-          recognizer.isEnabled = false
-          disabledByUs.append(recognizer)
+        for recognizer in recognizers {
+          cancelIfNeeded(recognizer)
         }
       }
       current = view.superview
     }
+
     for recognizer in disabledByUs {
       recognizer.isEnabled = true
     }
   }
-
-  /// Cancels React Native's in-flight JS touch on the nearest surface so inner pressables never fire
-  /// on finger lift. Uses React Native's own RCTSurfaceTouchHandler class (same documented pattern as
-  /// expo-router's LinkPreviewNativeView and react-native-gesture-handler).
-  private func cancelReactNativeTouch() {
-    guard let handlerClass = NSClassFromString("RCTSurfaceTouchHandler") else {
-      #if DEBUG
-      if !Self.warnedMissingTouchHandler {
-        Self.warnedMissingTouchHandler = true
-        NSLog("[expo-hold-menu] RCTSurfaceTouchHandler not found; inner pressables may fire on release.")
-      }
-      #endif
-      return
-    }
-    var view: UIView? = self
-    while let current = view {
-      if let handler = current.gestureRecognizers?.first(where: { $0.isKind(of: handlerClass) }) {
-        if handler.isEnabled {
-          handler.isEnabled = false
-          handler.isEnabled = true
-        }
-        return
-      }
-      view = current.superview
-    }
-  }
 }
 
-/// Long-press recognizer with a 150 ms rest-before-shrink delay so taps and scroll starts never shrink.
+/// Long-press recognizer with a 150 ms rest-before-shrink delay so taps and scroll starts never shrink,
+/// capturing all sibling recognizers attached to the active touches for clean cancellation.
 private final class HoldRecognizer: UILongPressGestureRecognizer {
   var pressed: ((Bool) -> Void)?
   static let restBeforeShrink: TimeInterval = 0.15
+  private(set) var activeTouchRecognizers: [UIGestureRecognizer] = []
   private var shrink: DispatchWorkItem?
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    activeTouchRecognizers = touches.flatMap { $0.gestureRecognizers ?? [] }
     super.touchesBegan(touches, with: event)
     guard state == .possible else { return }
     let work = DispatchWorkItem { [weak self] in
@@ -647,6 +602,28 @@ private final class HoldRecognizer: UILongPressGestureRecognizer {
     super.reset()
     shrink?.cancel()
     shrink = nil
+    activeTouchRecognizers = []
     pressed?(false)
+  }
+}
+
+/// Secondary-click recognizer that cancels competing touch/press recognizers at touch-down so
+/// inner Pressables never fire on trackpad or mouse right-click.
+private final class SecondaryClickRecognizer: UITapGestureRecognizer {
+  var onSecondaryTouchDown: (([UIGestureRecognizer]) -> Void)?
+  private(set) var activeTouchRecognizers: [UIGestureRecognizer] = []
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if event.buttonMask.contains(.secondary) {
+      let recognizers = touches.flatMap { $0.gestureRecognizers ?? [] }
+      activeTouchRecognizers = recognizers
+      onSecondaryTouchDown?(recognizers)
+    }
+    super.touchesBegan(touches, with: event)
+  }
+
+  override func reset() {
+    super.reset()
+    activeTouchRecognizers = []
   }
 }

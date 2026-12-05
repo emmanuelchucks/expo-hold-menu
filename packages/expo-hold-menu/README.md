@@ -1,170 +1,140 @@
 # expo-hold-menu
 
-Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo — lifted frozen preview, reaction bar, sectioned action menu, and continuous hold-to-slide gesture, with **zero private platform APIs**.
+A standalone native long-press hold menu for React Native and Expo — lifted item preview, reaction bar, and action list on **iOS** (UIKit + Liquid Glass on iOS 26+), **Android** (Jetpack Compose + Material 3 / Material You), and **Web** (React Aria), using zero private OS APIs.
+
+Built for chat apps and rich lists where the menu needs to feel indistinguishable from the platform: single-clock springs, interactive slide-to-select with stretch physics, native keyboard dismissal and emoji picking, and recycling-list safety out of the box.
 
 ## Why I built this
 
-Modern chat apps share a specific long-press interaction: the message shrinks under your thumb, lifts smoothly out of the list over a blurred backdrop with a floating reaction pill and an action list, and lets you slide directly from the hold onto a reaction or action without lifting your finger.
+Every existing React Native hold-menu library I tried broke on at least one of: private UIKit APIs, frozen or janky open animations, tall messages overflowing the screen, Recycler/LegendList/FlashList recycling mid-hold, or React Native keyboard avoidance fighting the `+` emoji keyboard. `expo-hold-menu` owns the full gesture, snapshot, layout, keyboard handoff, and animation pipeline natively on iOS and Android, and renders real React Aria primitives on Web.
 
-Existing React Native context menu libraries either wrap `UIContextMenuInteraction` (which does not support an auxiliary reaction bar with continuous hold-to-slide without private view-hierarchy hacks), draw the whole overlay in JS (which fights scroll views, modals, and keyboard transitions), or skip Android Material 3 and Web. `expo-hold-menu` keeps every gesture, lift, blur, spring, and hit-test native using only documented public APIs.
-
-## Platform Support
-
-- **iOS 16.4+** (UIKit): Native `UIGlassEffect` Liquid Glass on iOS 26+ when built with Xcode 26 / Swift 6.2+ (honoring `UIDesignRequiresCompatibility`), smooth pre-26 blur fallback on iOS 16.4–25 or older toolchains, rubber-band stretch funnel, magnetic emoji bounce with neighbor nudge, native `+` emoji keyboard, VoiceOver modal focus trap, and dynamic type scaling.
-- **Android API 24+** (Jetpack Compose + Material 3): Hardware-accelerated `RenderEffect` blur on Android 12+ (API 31+) with scrim fallback on API 24–30, `HardwareRenderer` bounded strip capture on API 29+ (`PixelCopy` on API 26–28, software `Canvas` fallback on API 24–25 and modal dialogs), Material 3 dynamic color (API 31+) with neutral light/dark fallbacks, 15 built-in vector icons (plus custom icon font ligatures and Android drawables), Jetpack `EmojiPickerView` inside a draggable Material 3 bottom sheet, RN `<Modal>` Dialog window hosting, and hardware Back interception.
-- **Web** (React Aria): Accessible `Popover` + `Toolbar` + `Menu` triggered by right-click, `Shift+F10` / `ContextMenu` key, or mobile-web touch long-press, with RTL flipping and zero mobile bundle cost.
-- **Zero private OS APIs:** Enforced by `pnpm audit:native` in CI (`.github/workflows/ci.yml`) — no `NSSelectorFromString`, no `_` UIKit selectors, no Kotlin reflection on hidden Android APIs, no force-unwraps.
-
-## Installation
+## Install
 
 ```bash
 pnpm add expo-hold-menu
 ```
 
-Rebuild your native development client (`npx expo run:ios` / `npx expo run:android`). In Expo Go (where the native module is not linked), `<HoldMenu>` safely renders its children directly and logs a single dev warning.
+Requires a development build (not Expo Go) on iOS and Android, plus React 19.2+ / React Native 0.82+ / Expo SDK 55+ (tested on Expo SDK 58 / React Native 0.88 / React 19.3).
 
-### Optional: `react-native-keyboard-controller`
+No provider, no config plugin, no theme setup, and no extra peer dependencies are required.
 
-If your chat screen uses `react-native-keyboard-controller`, wrap your app with `<HoldMenuProvider>` and pass `useKeyboardControllerAdapter()` so the keyboard dismisses cleanly on hold and `KeyboardProvider` pauses while the iOS `+` emoji keyboard is open:
+## Usage
 
-```tsx
-import { HoldMenuProvider } from "expo-hold-menu";
-import { useKeyboardControllerAdapter } from "expo-hold-menu/keyboard-controller";
-
-function ChatProvider({ children }: { children: React.ReactNode }) {
-  const keyboardAdapter = useKeyboardControllerAdapter();
-  return <HoldMenuProvider keyboardAdapter={keyboardAdapter}>{children}</HoldMenuProvider>;
-}
-```
-
-## Quick Start
-
-### Data-driven (recommended for chat lists)
-
-Use `getMenu` in virtualized lists (`FlatList`, `FlashList`, `LegendList`) so menus are built lazily only when the user actually long-presses a row. Return `null` to opt a row out dynamically. `getMenu()` is synchronous and must resolve within 1 s (native cancels the hold if JS stalls past 1 s).
+Compose the menu with granular compound parts. `<HoldMenu.Content>` mounts its children **only while the menu is open**, so resting list rows pay zero render cost and wrapper components with hooks (like `useTranslation()` or live permission checks) work naturally.
 
 ```tsx
-import { HoldMenu, HoldMenuPressable } from "expo-hold-menu";
+import { HoldMenu } from "expo-hold-menu";
 
-function MessageRow({ message, onReact, onReply, onDelete, onTap }: Props) {
+function MessageRow({ message, onReact, onReply, onCopy, onDelete }) {
   return (
-    <HoldMenu
-      itemKey={message.id}
-      alignment={message.mine ? "trailing" : "leading"}
-      getMenu={() => ({
-        reactions: {
-          emojis: ["👍", "❤️", "😂", "😮", "😢", "🙏"],
-          selected: message.myReactions,
-          moreButton: "native",
-          onSelect: ({ emoji }) => onReact(message.id, emoji),
-        },
-        actions: [
-          {
-            id: "primary",
-            items: [
-              {
-                id: "reply",
-                title: "Reply",
-                icon: { ios: "arrowshape.turn.up.left", android: "reply", web: "↩" },
-                onPress: () => onReply(message.id),
-              },
-            ],
-          },
-          {
-            id: "danger",
-            items: [
-              {
-                id: "delete",
-                title: "Delete",
-                role: "destructive",
-                icon: { ios: "trash", android: "delete", web: "🗑" },
-                onPress: () => onDelete(message.id),
-              },
-            ],
-          },
-        ],
-      })}
-    >
-      <HoldMenuPressable onPress={() => onTap(message.id)}>
+    <HoldMenu.Root recyclingKey={message.id}>
+      <HoldMenu.Trigger>
         <MessageBubble message={message} />
-      </HoldMenuPressable>
-    </HoldMenu>
+      </HoldMenu.Trigger>
+
+      <HoldMenu.Content align={message.mine ? "end" : "start"}>
+        <HoldMenu.Reactions>
+          {["👍", "❤️", "😂", "😮", "😢", "🙏"].map((emoji) => (
+            <HoldMenu.Reaction
+              key={emoji}
+              emoji={emoji}
+              selected={message.reactions[emoji]}
+              onSelect={() => onReact(message.id, emoji)}
+            />
+          ))}
+          <HoldMenu.MoreReactions
+            accessibilityLabel="More emoji"
+            onSelect={(emoji) => onReact(message.id, emoji)}
+            onPress={() => openCustomEmojiPicker(message.id)}
+          />
+        </HoldMenu.Reactions>
+
+        <HoldMenu.Actions>
+          <HoldMenu.Group>
+            <HoldMenu.Item onSelect={() => onReply(message)}>
+              <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+              <HoldMenu.ItemIcon
+                ios="arrowshape.turn.up.left"
+                android={{ fontFamily: "MaterialSymbols", glyph: "reply", autoMirrored: true }}
+              >
+                <ReplySvg />
+              </HoldMenu.ItemIcon>
+            </HoldMenu.Item>
+            <HoldMenu.Item onSelect={() => onCopy(message)}>
+              <HoldMenu.ItemTitle>Copy</HoldMenu.ItemTitle>
+              <HoldMenu.ItemIcon
+                ios="doc.on.doc"
+                android={{ fontFamily: "MaterialSymbols", glyph: "content_copy" }}
+              >
+                <CopySvg />
+              </HoldMenu.ItemIcon>
+            </HoldMenu.Item>
+          </HoldMenu.Group>
+
+          <HoldMenu.Group>
+            <HoldMenu.Item destructive onSelect={() => onDelete(message.id)}>
+              <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
+              <HoldMenu.ItemIcon
+                ios="trash"
+                android={{ fontFamily: "MaterialSymbols", glyph: "delete" }}
+              >
+                <TrashSvg />
+              </HoldMenu.ItemIcon>
+            </HoldMenu.Item>
+          </HoldMenu.Group>
+        </HoldMenu.Actions>
+      </HoldMenu.Content>
+    </HoldMenu.Root>
   );
 }
 ```
 
-### Compound JSX (`HoldMenu.Root`)
+## API
 
-For static cards or detail screens where JSX composition reads cleaner. Only `<HoldMenu.Trigger>` mounts at rest; reactions and actions compile lazily on hold start.
+Single entry point: `expo-hold-menu`.
 
-```tsx
-<HoldMenu.Root itemKey={card.id}>
-  <HoldMenu.Trigger>
-    <CardView card={card} />
-  </HoldMenu.Trigger>
-  <HoldMenu.Reactions
-    emojis={["👍", "❤️", "🔥"]}
-    onSelect={({ emoji }) => onReact(card.id, emoji)}
-  />
-  <HoldMenu.Actions>
-    <HoldMenu.Item
-      id="share"
-      title="Share"
-      icon={{ ios: "square.and.arrow.up", android: "share" }}
-      onPress={() => onShare(card.id)}
-    />
-    <HoldMenu.Section id="manage" title="Manage">
-      <HoldMenu.Item
-        id="delete"
-        title="Delete"
-        role="destructive"
-        icon={{ ios: "trash", android: "delete" }}
-        onPress={() => onDelete(card.id)}
-      />
-    </HoldMenu.Section>
-  </HoldMenu.Actions>
-</HoldMenu.Root>
-```
+### Exports
 
-## Platform Notes
+- `HoldMenu` — compound namespace (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
+- `useHoldMenu()` — returns `{ isOpen, open }` inside a `HoldMenu.Root`
+- `dismissHoldMenu()` — dismisses whichever menu is currently open
 
-- **`moreButton: "native"`:**
-  - **iOS:** Raises the system emoji keyboard directly; if no emoji keyboard is enabled or a hardware keyboard is connected, falls back to `onMorePress` (or hides `+` when `onMorePress` is omitted).
-  - **Android:** Opens a draggable Material 3 bottom sheet hosting Jetpack `EmojiPickerView` and lifts the bubble and reaction bar cleanly above it.
-  - **Web:** Renders `+` when `onMorePress` is provided.
-- **Theming, Lifecycle & i18n (`<HoldMenuProvider>` / `<HoldMenu theme={...}>`):**
-  - `backdrop`: `{ kind: "platform" | "blur" | "scrim" | "none", iosBlurStyle?, androidBlurRadius? }` — `"platform"` uses a clean dim scrim on iOS 26+ Liquid Glass (matching Apple Messages and Photos so glass refracts sharp underlying content), `UIBlurEffect` on pre-26 iOS, `RenderEffect` blur on Android 12+, and scrim on Android < 12; pass `"blur"` to force blur on iOS 26+.
-  - `typography`: defaults differ naturally by platform (iOS: `titleSize: 17`, `emojiSize: 28`; Android: `titleSize: 16`, `emojiSize: 26`).
-  - `labels`: localize `closeMenu`, `moreEmoji`, `reactWith(emoji)`, and `moreAction` across all platforms.
-  - `returnFocusRef`: ref or getter (`() => ref`) restoring screen-reader focus on close.
-  - `dismissAllHoldMenus()`: imperative escape hatch closing whichever native menu is currently open.
-  - **Callback contract:** `reactions.onSelect`, `action.onPress`, and `reactions.onMorePress` fire after the overlay finishes closing and immediately before `onClose("picked")` across iOS, Android, and Web.
-  - **Press feedback:** Keep non-tappable chat bubbles free of `pressed` opacity dims so `<HoldMenu>`'s native `0.96×` squeeze owns the hold feel; use `<HoldMenuPressable>` for genuinely tappable inner controls.
+### Parts
 
-## Primitives & Hooks
+| Part | Props | Notes |
+| --- | --- | --- |
+| `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. Changing `recyclingKey` while pressing or open cancels with a fade. |
+| `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `className?`, `children: ReactNode \| (({ isOpen, open }) => ReactNode)` | Native touch/press container. `disabled` disables press shrink, haptic, and open. |
+| `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while open. Empty content cancels silently. |
+| `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Overflow drops trailing unselected reactions first. |
+| `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | Defaults accessibility label to `emoji`. |
+| `HoldMenu.MoreReactions` | `onSelect?(emoji)`, `onPress?()` (at least one), `accessibilityLabel`, `testID?`, `className?`, `style?` | See platform matrix below. |
+| `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Direct `Item` children coalesce into one group. |
+| `HoldMenu.Group` | `className?`, `style?` | Platform draws the separator between groups. |
+| `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` fires after the menu closes and any keyboard is down. |
+| `HoldMenu.ItemTitle` | `children`, `className?`, `style?` | Required inside `Item`. |
+| `HoldMenu.ItemIcon` | `ios?` (SF Symbol), `android?: { fontFamily, glyph, autoMirrored? }`, `children?` (Web node), `className?`, `style?` | Platform-native icon per OS. |
 
-- **`<HoldSurface>`** (`expo-hold-menu/primitives`): Headless native long-press, press-shrink, ancestor gesture cancellation, `hideSourceWhileHeld`, and opt-in `trackFinger` geometry without prescribing the overlay UI. Ends on finger lift with `"dismissed"` (designed for peek-while-held interactions or custom portals).
-- **`useHoldMenuController()` + `<HoldMenuControllerScope>`**: Scoped programmatic control (`controller.open(itemKey)`, `controller.close()`, `controller.getState()`, `controller.subscribe(...)`).
-- **`useHoldMenuState()`**: Returns `{ isHolding, isOpen, open }` for the enclosing `<HoldMenu>`.
-- **`useHoldMenuAccessibilityAction(label?)`**: Returns `accessibilityActions` and `onAccessibilityAction` props to attach a VoiceOver/TalkBack custom action to an inner focusable element.
-- **`expo-hold-menu/layout`**: Pure TypeScript placement and slide-scrubber engine (`unstable_computeHoldMenuPlacement`, `unstable_createSlideScrubber`) mirrored in Swift and Kotlin.
+On Web, every menu part accepts `className` and `style`. Default styles are injected with zero-specificity `:where([data-hold-menu-*])` selectors following `prefers-color-scheme`, so Tailwind or plain CSS classes override them without `!important`. On iOS and Android, `className` and `style` on menu parts are ignored — the platform renders the menu and inherits appearance from the host window/Activity (including `Appearance.setColorScheme`).
 
-## Android Gradle Version Overrides
+### `HoldMenu.MoreReactions` behavior
 
-`expo-hold-menu` pins a stable Compose/Material 3 floor (`1.8.3` / `1.4.0` / `emoji2-emojipicker:1.5.0`) compatible with Expo SDK 53+. Host apps can override upward in their root `android/build.gradle`:
+| Handlers passed | iOS (emoji keyboard available) | iOS (no emoji keyboard / hardware keyboard) | Android | Web |
+| --- | --- | --- | --- | --- |
+| `onSelect` only | System emoji keyboard | Hidden | Native `EmojiPickerView` sheet | Hidden |
+| `onPress` only | `onPress` | `onPress` | `onPress` | `onPress` |
+| Both `onSelect` & `onPress` | System emoji keyboard | `onPress` | Native `EmojiPickerView` sheet | `onPress` |
 
-```groovy
-ext {
-  holdMenuComposeVersion = '1.9.0'
-  holdMenuMaterial3Version = '1.4.0'
-  holdMenuEmojiPickerVersion = '1.5.0'
-}
-```
+### Programmatic anchoring on Web (`open({ anchorRef })`)
 
-## Coding Agent Skill
+For desktop hover pills (like Slack/Discord/WhatsApp Web), call `useHoldMenu().open({ anchorRef })` with a ref to the pill button. On native, `anchorRef` is ignored and the menu lifts the trigger.
 
-This repository ships an agent skill at [`skills/expo-hold-menu/SKILL.md`](https://github.com/emmanuelchucks/expo-hold-menu/blob/main/skills/expo-hold-menu/SKILL.md) and a compact index at [`llms.txt`](https://github.com/emmanuelchucks/expo-hold-menu/blob/main/llms.txt).
+## Platform behavior
+
+- **iOS:** 0.4 s / 10 pt hold, 150 ms rest-before-shrink delay (size-clamped on tall bubbles), secondary-click touch-down cancellation, haptic on lift, interactive slide-to-select with stretch physics, iOS 26+ Liquid Glass (`UIGlassEffect`) with dim scrim and pre-26 `UIBlurEffect`, native keyboard dismissal before capture, native root-snapshot shield during `+` emoji keyboard, VoiceOver escape and focus restore.
+- **Android:** System long-press timeout and touch slop, TalkBack `ACTION_LONG_CLICK`, inner container so user `style.transform` never conflicts, native `OnBackPressedCallback` (works inside RN `<Modal>` and dismisses the emoji sheet before the menu), Material 3 scrim (32%) + Material You dynamic colors on Android 12+, bounded `HardwareRenderer` strip capture + `SurfaceView` `PixelCopy` compositing, native IME dismissal before capture.
+- **Web:** Right-click (`contextmenu`) anchored at pointer, `Shift+F10` / `ContextMenu` keyboard trigger focusing the first item, React Aria `useLongPress` with 150 ms rest-before-shrink on touch, zero-specificity `:where()` CSS defaults.
 
 ## License
 
-MIT © Emmanuel Chucks
+MIT

@@ -2,39 +2,45 @@ import GameController
 import UIKit
 
 private enum HoldMenuItem: Equatable {
-  case emoji(String)
+  case reaction(Int, String)
   case anyEmoji
-  case action(String)
+  case action(Int)
 
   var id: String {
     switch self {
-    case .emoji(let emoji): return "emoji:\(emoji)"
+    case .reaction(let index, _): return "reaction:\(index)"
     case .anyEmoji: return "any-emoji"
-    case .action(let id): return "action:\(id)"
+    case .action(let index): return "action:\(index)"
     }
   }
 }
 
 /// Native UIKit overlay for expo-hold-menu on iOS.
-/// Runs blur/glass, lift shadow, copy flight, bar/panel springs, magnetic emoji bounce,
-/// interactive stretch, and dismiss on a single main-thread UIKit clock.
+/// Runs platform backdrop (scrim on iOS 26+ Liquid Glass, systemUltraThinMaterial blur pre-26),
+/// lift shadow, copy flight, bar/panel springs, magnetic emoji bounce, interactive stretch,
+/// root-snapshot "+" emoji keyboard shield, and native VoiceOver focus restore on one UIKit clock.
 final class HoldMenuOverlay: UIView {
-  var onLanded: (() -> Void)?
+  var onRevealSource: (() -> Void)?
   var onClosed: ((HoldMenuPick?) -> Void)?
-  var onFading: (() -> Void)?
   var restingFrame: (() -> CGRect?)?
   var restingClip: (() -> CGRect?)?
-  var onWantsEmojiKeyboard: (() -> Void)?
 
   private let offer: HoldMenuOffer
-  private let theme: HoldMenuResolvedTheme
-  private let colors: HoldMenuResolvedColors
+  private let isDark: Bool
   private let picture: UIView
   private let from: CGRect
   private let sourceClip: CGRect
   private let shownTransform: CGAffineTransform
   private let openedSize: CGSize
+  private weak var hostView: UIView?
   private weak var hostWindow: UIWindow?
+  private weak var previousAccessibilityElement: AnyObject?
+  private weak var sourceAccessibilityElement: UIView?
+
+  private var rootShield: UIView?
+  private var preKeyboardRestingFrame: CGRect?
+  private var preKeyboardRestingClip: CGRect?
+  private var keyboardHideFallback: DispatchWorkItem?
 
   private let blur = UIVisualEffectView(effect: nil)
   private let scrim = UIView()
@@ -42,6 +48,7 @@ final class HoldMenuOverlay: UIView {
   private let clip = ClipView()
   private let bar = UIView()
   private let barMaterial = UIVisualEffectView(effect: nil)
+  private let barGlyphs = PassThroughView()
   private let panel = UIView()
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
@@ -50,7 +57,7 @@ final class HoldMenuOverlay: UIView {
   private var windowMask: WindowMask?
   private let anyEmoji = EmojiField(frame: .zero)
 
-  private var cells: [(item: HoldMenuItem, view: UIControl, glyph: UIView)] = []
+  private var cells: [(item: HoldMenuItem, view: UIControl, glyphHolder: UIView, glyph: UIView, selected: Bool)] = []
   private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = []
   private var placement = HoldMenuPlacement.unplaced
   private var slide: HoldMenuSlide?
@@ -95,36 +102,43 @@ final class HoldMenuOverlay: UIView {
   private var stage: UIView { clip }
   private var still: Bool { UIAccessibility.isReduceMotionEnabled }
 
+  private var highlightColor: UIColor { UIColor.label.withAlphaComponent(0.11) }
+  private var reactionSelectedColor: UIColor { UIColor.label.withAlphaComponent(0.14) }
+  private var scrimColor: UIColor { UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.18) }
+
   init(
     hostView: UIView,
     window: UIWindow,
+    sourceTraitCollection: UITraitCollection,
     picture: UIView,
     from: CGRect,
     sourceClip: CGRect,
     shownTransform: CGAffineTransform,
     offer: HoldMenuOffer,
-    finger: CGPoint?
+    finger: CGPoint?,
+    previousAccessibilityElement: Any?,
+    sourceAccessibilityElement: UIView
   ) {
+    self.hostView = hostView
     self.hostWindow = window
     self.picture = picture
     self.from = from
     self.sourceClip = sourceClip
     self.shownTransform = shownTransform
     self.offer = offer
-    self.theme = offer.theme
-    self.colors = HoldMenuResolvedColors.resolve(
-      record: offer.theme.rawRecord,
-      traitCollection: hostView.traitCollection
-    )
+    self.isDark = sourceTraitCollection.userInterfaceStyle == .dark
     self.openedSize = hostView.bounds.size
     self.slide = finger.map { HoldMenuSlide(start: menuPoint($0)) }
     self.fingerStart = finger
+    self.previousAccessibilityElement = previousAccessibilityElement as AnyObject?
+    self.sourceAccessibilityElement = sourceAccessibilityElement
 
     super.init(frame: hostView.bounds)
     autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    overrideUserInterfaceStyle = theme.interfaceStyle
+    overrideUserInterfaceStyle = sourceTraitCollection.userInterfaceStyle
     semanticContentAttribute = offer.rtl ? .forceRightToLeft : .forceLeftToRight
     accessibilityViewIsModal = true
+    accessibilityIdentifier = offer.testID
 
     blur.frame = bounds
     blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -132,17 +146,14 @@ final class HoldMenuOverlay: UIView {
 
     scrim.frame = bounds
     scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    scrim.backgroundColor = colors.scrim
+    scrim.backgroundColor = scrimColor
     scrim.alpha = 0
     scrim.isUserInteractionEnabled = false
     addSubview(scrim)
 
     dismiss.frame = bounds
     dismiss.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    dismiss.isAccessibilityElement = true
-    dismiss.accessibilityLabel = offer.labels.closeMenu
-    dismiss.accessibilityIdentifier = "holdmenu.backdrop"
-    dismiss.accessibilityTraits = .button
+    dismiss.isAccessibilityElement = false
     dismiss.addAction(UIAction { [weak self] _ in self?.close(picked: nil) }, for: .touchUpInside)
     addSubview(dismiss)
 
@@ -184,9 +195,6 @@ final class HoldMenuOverlay: UIView {
       panel.frame = cgRect(placedActions)
       panelMaterial.frame = panel.bounds
       panelMaterial.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      if let customSurface = colors.surface {
-        panelMaterial.backgroundColor = customSurface
-      }
       panel.insertSubview(panelMaterial, at: 0)
       rowList.frame = panel.bounds
       rowList.contentSize = naturalPanel
@@ -196,8 +204,6 @@ final class HoldMenuOverlay: UIView {
       stays.addSubview(panel)
     }
 
-    // Soft lift shadow behind `copyClipHost` so the visible window mask never clips its blur.
-    // On iOS 26+ Liquid Glass, keep it whisper-light so it never muddies the refracting glass below.
     copyLiftShadow.isUserInteractionEnabled = false
     copyLiftShadow.bounds = CGRect(origin: .zero, size: from.size)
     copyLiftShadow.center = convert(CGPoint(x: from.midX, y: from.midY), to: stage)
@@ -240,10 +246,12 @@ final class HoldMenuOverlay: UIView {
       )
       barMaterial.frame = bar.bounds
       barMaterial.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      if let customSurface = colors.surface {
-        barMaterial.backgroundColor = customSurface
-      }
       bar.insertSubview(barMaterial, at: 0)
+      barGlyphs.frame = bar.bounds
+      barGlyphs.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      barGlyphs.clipsToBounds = false
+      barGlyphs.isUserInteractionEnabled = false
+      bar.addSubview(barGlyphs)
       lifted.addSubview(bar)
     }
 
@@ -291,6 +299,11 @@ final class HoldMenuOverlay: UIView {
   private static let barHeight: CGFloat = 52
   private static let cell: CGFloat = 44
   private static let barPadding: CGFloat = 6
+  private static let emojiSize: CGFloat = 28
+  private static let titleSize: CGFloat = 17
+  private static let openDuration: TimeInterval = 0.30
+  private static let closeDuration: TimeInterval = 0.20
+  private static let touchDuration: TimeInterval = 0.12
   private static let focusScale: CGFloat = 1.45
   private static let focusRise: CGFloat = 16
   private static let neighborNudge: CGFloat = 5
@@ -307,20 +320,20 @@ final class HoldMenuOverlay: UIView {
     let highlightInset: CGFloat
   }
 
-  /// Honors Info.plist `UIDesignRequiresCompatibility` so apps opting out of Liquid Glass get pre-26 material.
-  private static var hasGlass: Bool {
+  /// Cached once per process; honors Info.plist `UIDesignRequiresCompatibility`.
+  private static let hasGlass: Bool = {
     let optedOut = Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool ?? false
     guard !optedOut else { return false }
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) { return true }
     #endif
     return false
-  }
+  }()
 
   private var panelLook: PanelLook {
     if Self.hasGlass {
       return PanelLook(
-        radius: theme.panelRadiusOverride ?? 33,
+        radius: 33,
         sideMargin: 24,
         icon: 22,
         iconLeading: true,
@@ -328,7 +341,7 @@ final class HoldMenuOverlay: UIView {
       )
     }
     return PanelLook(
-      radius: theme.panelRadiusOverride ?? 14,
+      radius: 14,
       sideMargin: 16,
       icon: 20,
       iconLeading: false,
@@ -336,8 +349,7 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
-  private var surfaceEffect: UIVisualEffect? {
-    if colors.surface != nil { return nil }
+  private var surfaceEffect: UIVisualEffect {
     #if compiler(>=6.2)
     if Self.hasGlass, #available(iOS 26.0, *) {
       let glass = UIGlassEffect(style: .regular)
@@ -348,21 +360,20 @@ final class HoldMenuOverlay: UIView {
     return UIBlurEffect(style: .systemThickMaterial)
   }
 
-  /// True if the system has an emoji software keyboard enabled and no hardware keyboard is attached.
   private static var canUseNativeEmojiKeyboard: Bool {
     guard GCKeyboard.coalesced == nil else { return false }
     return UITextInputMode.activeInputModes.contains { $0.primaryLanguage == "emoji" }
   }
 
   private func effectiveMoreMode(for reactions: HoldMenuOffer.Reactions) -> HoldMenuOffer.Reactions.MoreMode {
-    switch reactions.moreButton {
+    switch reactions.moreMode {
     case .none:
       return .none
     case .callback:
       return .callback
     case .native:
       if Self.canUseNativeEmojiKeyboard { return .native }
-      return reactions.hasMoreCallback ? .callback : .none
+      return reactions.hasMoreFallback ? .callback : .none
     }
   }
 
@@ -375,75 +386,82 @@ final class HoldMenuOverlay: UIView {
     let totalSlots = max(1, Int((width - 2 * Self.barPadding) / Self.cell))
     let emojiRoom = hasMore ? max(0, totalSlots - 1) : totalSlots
 
-    var kept = reactions.emojis
+    var kept = reactions.items
     while kept.count > emojiRoom {
-      if let dropIndex = kept.lastIndex(where: { !reactions.selected.contains($0) }) {
+      if let dropIndex = kept.lastIndex(where: { !$0.selected }) {
         kept.remove(at: dropIndex)
       } else {
         kept.removeLast()
       }
     }
 
-    var items = kept.map(HoldMenuItem.emoji)
-    if hasMore { items.append(.anyEmoji) }
-    guard !items.isEmpty else { return nil }
+    enum Slot {
+      case reaction(HoldMenuOffer.Reaction)
+      case more
+    }
+    var slots: [Slot] = kept.map { .reaction($0) }
+    if hasMore { slots.append(.more) }
+    guard !slots.isEmpty else { return nil }
 
-    // Reading order mirrors in RTL.
-    let ordered = offer.rtl ? Array(items.reversed()) : items
+    let ordered = offer.rtl ? Array(slots.reversed()) : slots
 
-    for (index, item) in ordered.enumerated() {
-      let control = UIControl(
-        frame: CGRect(
-          x: Self.barPadding + CGFloat(index) * Self.cell,
-          y: (Self.barHeight - Self.cell) / 2,
-          width: Self.cell,
-          height: Self.cell
-        )
+    for (index, slot) in ordered.enumerated() {
+      let slotFrame = CGRect(
+        x: Self.barPadding + CGFloat(index) * Self.cell,
+        y: (Self.barHeight - Self.cell) / 2,
+        width: Self.cell,
+        height: Self.cell
       )
+      // Place interactive tap target inside `barMaterial.contentView` so iOS 26+ interactive
+      // UIGlassEffect responds natively to direct taps, while rendering the glyph in the
+      // unclipped `barGlyphs` sibling layer so 1.45x lift never clips against the capsule.
+      let control = UIControl(frame: slotFrame)
       control.layer.cornerRadius = Self.cell / 2
       control.isAccessibilityElement = true
       control.accessibilityTraits = .button
 
+      let glyphHolder = UIView(frame: slotFrame)
+      glyphHolder.isUserInteractionEnabled = false
+      glyphHolder.clipsToBounds = false
+
+      let item: HoldMenuItem
       let glyph: UIView
-      switch item {
-      case .emoji(let emoji):
-        let label = UILabel(frame: control.bounds)
-        label.text = emoji
-        label.font = .systemFont(ofSize: theme.emojiSize)
+      let isSelected: Bool
+
+      switch slot {
+      case .reaction(let reaction):
+        item = .reaction(reaction.index, reaction.emoji)
+        isSelected = reaction.selected
+        let label = UILabel(frame: glyphHolder.bounds)
+        label.text = reaction.emoji
+        label.font = .systemFont(ofSize: Self.emojiSize)
         label.textAlignment = .center
-        control.addSubview(label)
+        glyphHolder.addSubview(label)
         glyph = label
-        let origIdx = reactions.emojis.firstIndex(of: emoji) ?? -1
-        control.accessibilityLabel = offer.labels.reactLabel(for: emoji, at: origIdx)
-        control.accessibilityIdentifier = "holdmenu.reaction.\(emoji)"
-        if reactions.selected.contains(emoji) {
-          control.backgroundColor = colors.reactionSelected
+        control.accessibilityLabel = reaction.accessibilityLabel
+        control.accessibilityIdentifier = reaction.testID
+        if reaction.selected {
+          control.backgroundColor = reactionSelectedColor
           control.accessibilityTraits.insert(.selected)
         }
-      case .anyEmoji:
+      case .more:
+        item = .anyEmoji
+        isSelected = false
         let plus = UIImageView(image: UIImage(systemName: "plus"))
-        plus.tintColor = colors.secondaryText
+        plus.tintColor = .secondaryLabel
         plus.contentMode = .center
         plus.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-        plus.frame = control.bounds
-        control.addSubview(plus)
+        plus.frame = glyphHolder.bounds
+        glyphHolder.addSubview(plus)
         glyph = plus
-        control.accessibilityLabel = offer.labels.moreEmoji
-        control.accessibilityIdentifier = "holdmenu.more"
-      case .action:
-        continue
+        control.accessibilityLabel = reactions.moreAccessibilityLabel
+        control.accessibilityIdentifier = reactions.moreTestID
       }
 
       control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
-      if Self.hasGlass {
-        control.addAction(UIAction { [weak self] _ in self?.pulseGlassBar(pressed: true) }, for: .touchDown)
-        control.addAction(
-          UIAction { [weak self] _ in self?.pulseGlassBar(pressed: false) },
-          for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
-        )
-      }
-      bar.addSubview(control)
-      cells.append((item, control, glyph))
+      barMaterial.contentView.addSubview(control)
+      barGlyphs.addSubview(glyphHolder)
+      cells.append((item, control, glyphHolder, glyph, isSelected))
     }
 
     return CGSize(
@@ -455,19 +473,14 @@ final class HoldMenuOverlay: UIView {
   private func buildPanel(width: CGFloat) -> CGSize? {
     guard offer.hasActions else { return nil }
     let look = panelLook
-    let titleFont = theme.scaledFont(baseSize: theme.titleSize, weight: .regular)
-    let subtitleFont = theme.scaledFont(baseSize: theme.subtitleSize, weight: .regular)
-    let sectionFont = theme.scaledFont(baseSize: min(13, theme.subtitleSize), weight: .semibold)
+    let titleFont = HoldMenuOffer.scaledFont(baseSize: Self.titleSize, weight: .regular)
     let chrome = 2 * look.sideMargin + look.icon + look.sideMargin / 2
 
     var widest = Self.panelWidth
-    for section in offer.sections {
-      for action in section.items {
+    for group in offer.groups {
+      for action in group.items {
         let tWidth = (action.title as NSString).size(withAttributes: [.font: titleFont]).width
-        let sWidth = action.subtitle.map {
-          ($0 as NSString).size(withAttributes: [.font: subtitleFont]).width
-        } ?? 0
-        widest = max(widest, ceil(max(tWidth, sWidth)) + chrome)
+        widest = max(widest, ceil(tWidth) + chrome)
       }
     }
     let panelWidth = min(widest, width)
@@ -477,40 +490,26 @@ final class HoldMenuOverlay: UIView {
     let inset = look.highlightInset
     var y = inset
 
-    for (sectionIndex, section) in offer.sections.enumerated() {
-      if sectionIndex > 0 {
+    for (groupIndex, group) in offer.groups.enumerated() {
+      if groupIndex > 0 {
         let sepHeight: CGFloat = 1.0 / max(1.0, hostWindow?.screen.scale ?? 2.0)
         let sep = UIView(
           frame: CGRect(x: look.sideMargin, y: y + 4, width: panelWidth - 2 * look.sideMargin, height: sepHeight)
         )
-        sep.backgroundColor = colors.separator
+        sep.backgroundColor = .separator
         rowList.addSubview(sep)
         y += 9
       }
 
-      if let heading = section.title, !heading.isEmpty {
-        let header = UILabel()
-        header.text = heading
-        header.font = sectionFont
-        header.textColor = colors.secondaryText
-        header.textAlignment = offer.rtl ? .right : .left
-        header.accessibilityTraits.insert(.header)
-        header.numberOfLines = 0
-        let h = ceil(header.sizeThatFits(CGSize(width: panelWidth - 2 * look.sideMargin, height: .greatestFiniteMagnitude)).height)
-        header.frame = CGRect(x: look.sideMargin, y: y + 4, width: panelWidth - 2 * look.sideMargin, height: h)
-        rowList.addSubview(header)
-        y += h + 8
-      }
-
-      for action in section.items {
+      for action in group.items {
         let control = UIControl()
         let tint: UIColor
         if action.disabled {
-          tint = colors.secondaryText.withAlphaComponent(0.72)
+          tint = UIColor.secondaryLabel.withAlphaComponent(0.72)
         } else if action.destructive {
-          tint = colors.destructive
+          tint = .systemRed
         } else {
-          tint = colors.text
+          tint = .label
         }
 
         let title = UILabel()
@@ -521,21 +520,7 @@ final class HoldMenuOverlay: UIView {
         title.textAlignment = offer.rtl ? .right : .left
         let titleH = ceil(title.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
 
-        var subtitleLabel: UILabel?
-        var subtitleH: CGFloat = 0
-        if let sub = action.subtitle, !sub.isEmpty {
-          let label = UILabel()
-          label.text = sub
-          label.font = subtitleFont
-          label.numberOfLines = 0
-          label.textColor = action.disabled ? tint : colors.secondaryText
-          label.textAlignment = offer.rtl ? .right : .left
-          subtitleH = ceil(label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
-          subtitleLabel = label
-        }
-
-        let contentH = titleH + (subtitleH > 0 ? subtitleH + 2 : 0)
-        let height = max(Self.rowHeight, contentH + 20)
+        let height = max(Self.rowHeight, titleH + 20)
         control.frame = CGRect(x: inset, y: y, width: panelWidth - 2 * inset, height: height)
 
         let iconOnLeft = look.iconLeading != offer.rtl
@@ -546,17 +531,10 @@ final class HoldMenuOverlay: UIView {
           ? iconX + look.icon + look.sideMargin / 2
           : look.sideMargin - inset
 
-        let textTop = (height - contentH) / 2
-        title.frame = CGRect(x: titleX, y: textTop, width: textWidth, height: titleH)
+        title.frame = CGRect(x: titleX, y: (height - titleH) / 2, width: textWidth, height: titleH)
         control.addSubview(title)
 
-        if let subtitleLabel {
-          subtitleLabel.frame = CGRect(x: titleX, y: textTop + titleH + 2, width: textWidth, height: subtitleH)
-          control.addSubview(subtitleLabel)
-        }
-
-        let symbolName = action.checked ? "checkmark" : action.iosIcon
-        if let symbolName, !symbolName.isEmpty, let image = UIImage(systemName: symbolName) {
+        if let symbolName = action.iosIcon, !symbolName.isEmpty, let image = UIImage(systemName: symbolName) {
           let icon = UIImageView(image: image)
           icon.tintColor = tint
           icon.contentMode = .scaleAspectFit
@@ -566,16 +544,15 @@ final class HoldMenuOverlay: UIView {
         }
 
         control.isAccessibilityElement = true
-        control.accessibilityLabel = action.subtitle.map { "\(action.title), \($0)" } ?? action.title
-        control.accessibilityIdentifier = "holdmenu.action.\(action.id)"
+        control.accessibilityLabel = action.title
+        control.accessibilityIdentifier = action.testID
         var traits: UIAccessibilityTraits = .button
         if action.disabled { traits.insert(.notEnabled) }
-        if action.checked { traits.insert(.selected) }
         control.accessibilityTraits = traits
         control.isEnabled = !action.disabled
         control.layer.cornerRadius = inset > 0 ? Self.rowHeight / 2 : 0
 
-        let item = HoldMenuItem.action(action.id)
+        let item = HoldMenuItem.action(action.index)
         if !action.disabled {
           control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
         }
@@ -590,14 +567,12 @@ final class HoldMenuOverlay: UIView {
 
   private func roundSurfaces() {
     let look = panelLook
-    let barRadius = theme.barRadiusOverride ?? (bar.bounds.height / 2)
+    let barRadius = bar.bounds.height / 2
 
     #if compiler(>=6.2)
-    if Self.hasGlass, #available(iOS 26.0, *), colors.surface == nil {
+    if Self.hasGlass, #available(iOS 26.0, *) {
       if offer.hasReactions {
-        barMaterial.cornerConfiguration = theme.barRadiusOverride.map {
-          .uniformCorners(radius: UICornerRadius(floatLiteral: Double($0)))
-        } ?? .capsule()
+        barMaterial.cornerConfiguration = .capsule()
       }
       if offer.hasActions {
         panelMaterial.cornerConfiguration = .uniformCorners(
@@ -611,28 +586,20 @@ final class HoldMenuOverlay: UIView {
     if offer.hasReactions {
       barMaterial.layer.cornerRadius = barRadius
       barMaterial.clipsToBounds = true
-      applyBorderIfNeeded(barMaterial)
+      applyDarkHairlineIfNeeded(barMaterial)
       shade(bar, radius: barRadius)
     }
     if offer.hasActions {
       panelMaterial.layer.cornerRadius = look.radius
       panelMaterial.clipsToBounds = true
-      applyBorderIfNeeded(panelMaterial)
+      applyDarkHairlineIfNeeded(panelMaterial)
       shade(panel, radius: look.radius)
     }
   }
 
-  private func applyBorderIfNeeded(_ view: UIView) {
-    let border: UIColor?
-    if let custom = colors.surfaceBorder {
-      border = custom
-    } else if !Self.hasGlass && colors.isDark {
-      border = UIColor.white.withAlphaComponent(0.12)
-    } else {
-      border = nil
-    }
-    guard let border else { return }
-    view.layer.borderColor = border.cgColor
+  private func applyDarkHairlineIfNeeded(_ view: UIView) {
+    guard !Self.hasGlass && isDark else { return }
+    view.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
     view.layer.borderWidth = 1.0 / max(1.0, hostWindow?.screen.scale ?? 2.0)
   }
 
@@ -641,7 +608,7 @@ final class HoldMenuOverlay: UIView {
     let shadow = CALayer()
     shadow.frame = view.bounds
     shadow.shadowColor = UIColor.black.cgColor
-    shadow.shadowOpacity = colors.isDark ? 0.28 : 0.13
+    shadow.shadowOpacity = isDark ? 0.28 : 0.13
     shadow.shadowRadius = 18
     shadow.shadowOffset = CGSize(width: 0, height: 6)
     shadow.shadowPath = shape.cgPath
@@ -652,18 +619,6 @@ final class HoldMenuOverlay: UIView {
     mask.fillRule = .evenOdd
     shadow.mask = mask
     view.layer.insertSublayer(shadow, at: 0)
-  }
-
-  /// Elastic glass swell when tapping the reaction pill directly on iOS 26+ Liquid Glass
-  /// (cells sit outside `barMaterial.contentView` so focused emoji can lift 16 pt unclipped).
-  private func pulseGlassBar(pressed: Bool) {
-    guard Self.hasGlass, !still, !phase.isClosingOrClosed else { return }
-    let target = pressed
-      ? CGAffineTransform(scaleX: 1.022, y: 1.04)
-      : .identity
-    glassSpring(duration: pressed ? 0.22 : 0.36, bounce: pressed ? 0.12 : 0.36) {
-      self.barMaterial.transform = target
-    }
   }
 
   // MARK: - Motion
@@ -684,7 +639,6 @@ final class HoldMenuOverlay: UIView {
     if placement.arrangement == .cut {
       return CGRect(x: clipRect.minX, y: visible.minY, width: clipRect.width, height: visible.height)
     }
-    // Keep clipped edges pixel-exact while giving unclipped rounded edges 2 pt of AA breathing room.
     let top = frame.minY < clipRect.minY ? clipRect.minY : frame.minY - 2
     let bottom = frame.maxY > clipRect.maxY ? clipRect.maxY : frame.maxY + 2
     return CGRect(x: clipRect.minX, y: top, width: clipRect.width, height: max(0, bottom - top))
@@ -714,27 +668,17 @@ final class HoldMenuOverlay: UIView {
     return CGPoint(x: x, y: y)
   }
 
-  private func shrunk(
-    _ view: UIView,
-    scaleX: CGFloat,
-    scaleY: CGFloat,
-    copy: CGRect,
-    clip clipRect: CGRect
-  ) -> CGAffineTransform {
+  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
     let corner = anchor(of: resting(view), on: target)
     let moved = anchor(of: resting(view), on: visibleEdgeRect(of: copy, clip: clipRect))
     let dx = corner.x - view.center.x
     let dy = corner.y - view.center.y
     let grow = CGAffineTransform(translationX: dx, y: dy)
-      .scaledBy(x: scaleX, y: scaleY)
+      .scaledBy(x: scale, y: scale)
       .translatedBy(x: -dx, y: -dy)
     return grow.concatenating(
       CGAffineTransform(translationX: moved.x - corner.x, y: moved.y - corner.y)
     )
-  }
-
-  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
-    shrunk(view, scaleX: scale, scaleY: scale, copy: copy, clip: clipRect)
   }
 
   private func spring(
@@ -788,9 +732,9 @@ final class HoldMenuOverlay: UIView {
   private var liftShadowOpacity: Float {
     guard placement.arrangement != .cut else { return 0 }
     if Self.hasGlass {
-      return colors.isDark ? 0.16 : 0.06
+      return isDark ? 0.16 : 0.06
     }
-    return colors.isDark ? 0.22 : 0.10
+    return isDark ? 0.22 : 0.10
   }
 
   func open() {
@@ -809,44 +753,44 @@ final class HoldMenuOverlay: UIView {
       copyLiftShadow.transform = restTransform
     } else {
       if offer.hasReactions {
-        bar.transform = glass
-          ? shrunk(bar, scaleX: 0.22, scaleY: 0.14, copy: start, clip: initialClip)
-          : shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
+        bar.transform = shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
       }
       if offer.hasActions {
-        panel.transform = glass
-          ? shrunk(panel, scaleX: 0.22, scaleY: 0.14, copy: start, clip: initialClip)
-          : shrunk(panel, scale: 0.2, copy: start, clip: initialClip)
+        panel.transform = shrunk(panel, scale: 0.2, copy: start, clip: initialClip)
       }
     }
 
-    let step = glass ? 0.014 : theme.openDuration / 22
+    let step = glass ? 0.014 : Self.openDuration / 22
     for (index, cell) in cells.enumerated() {
       cell.view.alpha = 0
+      cell.glyphHolder.alpha = 0
       if !still {
-        cell.view.transform = CGAffineTransform(translationX: 0, y: glass ? 10 : 12).scaledBy(x: 0.65, y: 0.65)
+        let initialT = CGAffineTransform(translationX: 0, y: glass ? 10 : 12).scaledBy(x: 0.65, y: 0.65)
+        cell.view.transform = initialT
+        cell.glyphHolder.transform = initialT
+      }
+      let reveal: () -> Void = {
+        cell.view.alpha = 1
+        cell.view.transform = .identity
+        cell.glyphHolder.alpha = 1
+        cell.glyphHolder.transform = .identity
       }
       if glass {
-        glassSpring(duration: 0.36, bounce: 0.32, delay: step * Double(index)) {
-          cell.view.alpha = 1
-          cell.view.transform = .identity
-        }
+        glassSpring(duration: 0.36, bounce: 0.32, delay: step * Double(index), reveal)
       } else {
         UIView.animate(
-          withDuration: theme.openDuration * 0.72,
+          withDuration: Self.openDuration * 0.72,
           delay: step * Double(1 + index),
           usingSpringWithDamping: 0.78,
           initialSpringVelocity: 0.2,
-          options: [.allowUserInteraction]
-        ) {
-          cell.view.alpha = 1
-          cell.view.transform = .identity
-        }
+          options: [.allowUserInteraction],
+          animations: reveal
+        )
       }
     }
 
     rows.forEach { $0.view.alpha = 0 }
-    if theme.hapticsEnabled { tick.prepare() }
+    tick.prepare()
 
     let copyChanges: () -> Void = {
       self.picture.transform = self.restTransform
@@ -861,21 +805,15 @@ final class HoldMenuOverlay: UIView {
     if glass {
       glassSpring(duration: 0.38, bounce: 0.10, copyChanges)
     } else {
-      spring(theme.openDuration, damping: 1, copyChanges)
+      spring(Self.openDuration, damping: 1, copyChanges)
     }
 
-    // On iOS 26+ Liquid Glass, "platform" uses a clean translucent dim scrim (matching Apple Messages
-    // and Photos context menus) so UIGlassEffect refracts sharp underlying content. Pre-26 uses blur.
-    let usesBlur = theme.backdropKind == "blur" || (theme.backdropKind == "platform" && !glass)
-    let usesScrim = theme.backdropKind == "scrim" || (theme.backdropKind == "platform" && glass)
     let menuChanges: () -> Void = {
-      if usesBlur {
-        self.blur.effect = UIBlurEffect(style: self.theme.blurStyle)
-      }
-      if usesScrim {
-        self.scrim.alpha = 1
-      } else if usesBlur {
+      if !glass {
+        self.blur.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         self.scrim.alpha = 0.12
+      } else {
+        self.scrim.alpha = 1
       }
       if self.offer.hasReactions {
         self.barMaterial.effect = self.surfaceEffect
@@ -899,7 +837,7 @@ final class HoldMenuOverlay: UIView {
     if glass {
       glassSpring(duration: 0.44, bounce: 0.26, menuChanges, completion: menuCompletion)
     } else {
-      spring(theme.openDuration, damping: 0.82, menuChanges, completion: menuCompletion)
+      spring(Self.openDuration, damping: 0.82, menuChanges, completion: menuCompletion)
     }
   }
 
@@ -913,32 +851,39 @@ final class HoldMenuOverlay: UIView {
     }
     phase = .closing(picked: picked, keyboardShown: keyboardShown, animationDone: false)
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
+    if keyboardShown {
+      let fallback = DispatchWorkItem { [weak self] in
+        guard let self, case .closing(let picked, true, let animationDone) = self.phase else { return }
+        self.phase = .closing(picked: picked, keyboardShown: false, animationDone: animationDone)
+        self.handBackIfReady()
+      }
+      keyboardHideFallback = fallback
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: fallback)
+    }
 
     resetStretchState()
 
-    let back = (fade || still) ? nil : restingFrame?().map { convert($0, to: stage) }
-    let closeClip = restingClip?().map { convert($0, to: stage) } ?? convert(sourceClip, to: stage)
+    // If the "+" emoji keyboard was opened, fly home to the pre-keyboard frame frozen inside `rootShield`.
+    let rawResting = preKeyboardRestingFrame ?? restingFrame?()
+    let rawClip = preKeyboardRestingClip ?? restingClip?()
+    let back = (fade || still) ? nil : rawResting.map { convert($0, to: stage) }
+    let closeClip = rawClip.map { convert($0, to: stage) } ?? convert(sourceClip, to: stage)
     let backWindow = back.flatMap { listWindow(frame: $0, clip: closeClip) }
     let canFlyBack = back != nil && backWindow != nil && !still
     let copyEnd = canFlyBack ? (back ?? target) : target
-    if !canFlyBack { onFading?() }
+    if !canFlyBack && rootShield == nil { onRevealSource?() }
 
     let glass = Self.hasGlass
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
       self.lifted.transform = .identity
       self.stays.transform = .identity
-      self.barMaterial.transform = .identity
       if !self.still {
         if self.offer.hasActions {
-          self.panel.transform = glass
-            ? self.shrunk(self.panel, scaleX: 0.22, scaleY: 0.14, copy: copyEnd, clip: closeClip)
-            : self.shrunk(self.panel, scale: 0.2, copy: copyEnd, clip: closeClip)
+          self.panel.transform = self.shrunk(self.panel, scale: 0.2, copy: copyEnd, clip: closeClip)
         }
         if self.offer.hasReactions {
-          self.bar.transform = glass
-            ? self.shrunk(self.bar, scaleX: 0.22, scaleY: 0.14, copy: copyEnd, clip: closeClip)
-            : self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
+          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
         }
       }
       self.panelMaterial.effect = nil
@@ -961,8 +906,6 @@ final class HoldMenuOverlay: UIView {
       }
     }
     let closeCompletion: (Bool) -> Void = { _ in
-      self.removeFromSuperview()
-      self.onLanded?()
       if case .closing(let picked, let kbdShown, _) = self.phase {
         self.phase = .closing(picked: picked, keyboardShown: kbdShown, animationDone: true)
       }
@@ -971,20 +914,34 @@ final class HoldMenuOverlay: UIView {
     if glass {
       glassSpring(duration: 0.28, bounce: 0, closeChanges, completion: closeCompletion)
     } else {
-      spring(theme.closeDuration, damping: 1, closeChanges, completion: closeCompletion)
+      spring(Self.closeDuration, damping: 1, closeChanges, completion: closeCompletion)
     }
   }
 
   private func handBackIfReady() {
     guard case .closing(let picked, false, true) = phase else { return }
+    keyboardHideFallback?.cancel()
+    keyboardHideFallback = nil
     phase = .closed
+    // Reveal the live source and remove the overlay (along with any root shield) in the same commit.
+    onRevealSource?()
+    rootShield?.removeFromSuperview()
+    rootShield = nil
+    removeFromSuperview()
+    if let restoreTarget = previousAccessibilityElement ?? sourceAccessibilityElement {
+      UIAccessibility.post(notification: .screenChanged, argument: restoreTarget)
+    }
     onClosed?(picked)
   }
 
   func removeNow() {
+    keyboardHideFallback?.cancel()
+    keyboardHideFallback = nil
     stopStretch()
     phase = .closed
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
+    rootShield?.removeFromSuperview()
+    rootShield = nil
     layer.removeAllAnimations()
     removeFromSuperview()
   }
@@ -1005,15 +962,15 @@ final class HoldMenuOverlay: UIView {
       if effectiveMoreMode(for: reactions) == .native {
         startTypingEmoji()
       } else {
-        if directTap && theme.hapticsEnabled { tick.selectionChanged() }
+        if directTap { tick.selectionChanged() }
         close(picked: .more)
       }
-    case .emoji(let emoji):
-      if directTap && theme.hapticsEnabled { tick.selectionChanged() }
-      close(picked: .emoji(emoji))
-    case .action(let id):
-      if directTap && theme.hapticsEnabled { tick.selectionChanged() }
-      close(picked: .action(id))
+    case .reaction(let index, _):
+      if directTap { tick.selectionChanged() }
+      close(picked: .reaction(index))
+    case .action(let index):
+      if directTap { tick.selectionChanged() }
+      close(picked: .action(index))
     }
   }
 
@@ -1055,12 +1012,11 @@ final class HoldMenuOverlay: UIView {
     guard changed else { return }
     highlight(slide.over)
     guard slide.over != nil else { return }
-    if highlightedOnce && theme.hapticsEnabled { tick.selectionChanged() }
+    if highlightedOnce { tick.selectionChanged() }
     highlightedOnce = true
   }
 
   private func stretch(toward point: CGPoint) {
-    // Stretch is enabled in LTR; RTL stretch funnel deferred until empirically measured on RTL iOS.
     guard !still, !offer.rtl, let down = fingerStart else { return }
     if stretchOrigin == nil {
       stretchOrigin = HoldMenuStretch.origin(
@@ -1089,7 +1045,6 @@ final class HoldMenuOverlay: UIView {
       bar: reach
     )
     if shape.holds(point) { enteredSurface = true }
-    // Relax stretch back to rest while scrubbing over surfaces so no stale offset survives into "+".
     let move: CGVector = shape.holds(point)
       ? .zero
       : shape.kept(
@@ -1114,11 +1069,9 @@ final class HoldMenuOverlay: UIView {
     }
     let time = CGFloat(link.targetTimestamp - (stretchSteppedTo ?? link.timestamp))
     stretchSteppedTo = link.targetTimestamp
-    let omega = Self.hasGlass ? HoldMenuSpring.liquidGlassOmega : HoldMenuSpring.omega
-    let damping = Self.hasGlass ? HoldMenuSpring.liquidGlassDamping : HoldMenuSpring.damping
-    stretchX.step(toward: stretchAim.move.dx, by: time, omega: omega, damping: damping)
-    stretchY.step(toward: stretchAim.move.dy, by: time, omega: omega, damping: damping)
-    stretchScale.step(toward: stretchAim.scale, by: time, omega: omega, damping: damping)
+    stretchX.step(toward: stretchAim.move.dx, by: time)
+    stretchY.step(toward: stretchAim.move.dy, by: time)
+    stretchScale.step(toward: stretchAim.scale, by: time)
 
     let settled = stretchReleaseAt == nil
       && stretchX.settled(at: stretchAim.move.dx, within: 0.02)
@@ -1135,20 +1088,13 @@ final class HoldMenuOverlay: UIView {
 
   private func drawStretch() {
     follows.transform = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
-    let glass = Self.hasGlass
-    let squash = glass
-      ? HoldMenuStretch.glassSquash(for: CGVector(dx: stretchX.value, dy: stretchY.value))
-      : CGSize(width: 1, height: 1)
-    if glass && offer.hasReactions {
-      barMaterial.transform = CGAffineTransform(scaleX: squash.width, y: squash.height)
-    }
     guard offer.hasActions else { return }
     let corner = HoldMenuStretch.anchor(copy: target, actions: resting(panel), alignRight: offer.alignRight)
     let dx = corner.x - stays.bounds.midX
     let dy = corner.y - stays.bounds.midY
     let scale = stretchScale.value
     stays.transform = CGAffineTransform(translationX: dx, y: dy)
-      .scaledBy(x: scale * squash.width, y: scale * squash.height)
+      .scaledBy(x: scale, y: scale)
       .translatedBy(x: -dx, y: -dy)
   }
 
@@ -1204,10 +1150,8 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  /// Magnetic emoji bounce with subtle neighbor breathing room, plus action row highlight.
   private func highlight(_ id: String?) {
     let focusedIndex = cells.firstIndex { $0.item.id == id && $0.item != .anyEmoji }
-    let selectedSet = offer.reactions?.selected ?? []
 
     for (index, entry) in cells.enumerated() {
       let focused = entry.item.id == id
@@ -1215,7 +1159,6 @@ final class HoldMenuOverlay: UIView {
       var slotTransform: CGAffineTransform = .identity
       var glyphTransform: CGAffineTransform = .identity
       if lifts {
-        // Lift and scale only the glyph so a selected reaction's pill stays seated in the bar.
         glyphTransform = CGAffineTransform(translationX: 0, y: -Self.focusRise)
           .scaledBy(x: Self.focusScale, y: Self.focusScale)
       } else if !still, let focusedIndex {
@@ -1227,23 +1170,18 @@ final class HoldMenuOverlay: UIView {
         }
       }
 
-      spring(theme.touchDuration, damping: lifts ? 0.72 : 0.92) {
+      spring(Self.touchDuration, damping: lifts ? 0.72 : 0.92) {
         entry.view.transform = slotTransform
+        entry.glyphHolder.transform = slotTransform
         entry.glyph.transform = glyphTransform
       }
-      let marked: Bool
-      if case .emoji(let emoji) = entry.item {
-        marked = selectedSet.contains(emoji)
-      } else {
-        marked = false
-      }
-      entry.view.backgroundColor = marked
-        ? colors.reactionSelected
-        : (focused && !lifts ? colors.highlight : .clear)
+      entry.view.backgroundColor = entry.selected
+        ? reactionSelectedColor
+        : (focused && !lifts ? highlightColor : .clear)
     }
 
     for entry in rows where !entry.disabled {
-      entry.view.backgroundColor = entry.item.id == id ? colors.highlight : .clear
+      entry.view.backgroundColor = entry.item.id == id ? highlightColor : .clear
     }
   }
 
@@ -1252,20 +1190,31 @@ final class HoldMenuOverlay: UIView {
     return true
   }
 
-  // MARK: - Native "+" Emoji Keyboard
+  // MARK: - Native "+" Emoji Keyboard with Root-Snapshot Shield
+
+  private func installRootShieldIfNeeded() {
+    guard rootShield == nil, let hostView else { return }
+    // Capture the underlying root view behind our overlay before the keyboard rises so
+    // KeyboardAvoidingView or react-native-keyboard-controller shifts stay completely hidden.
+    if let underlying = hostView.subviews.first(where: { $0 !== self }),
+      let snap = underlying.snapshotView(afterScreenUpdates: false)
+    {
+      snap.frame = bounds
+      snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      snap.isUserInteractionEnabled = false
+      insertSubview(snap, at: 0)
+      rootShield = snap
+    }
+  }
 
   private func startTypingEmoji() {
     guard case .open = phase else { return }
     phase = .typingEmoji(keyboardShown: false)
+    preKeyboardRestingFrame = restingFrame?()
+    preKeyboardRestingClip = restingClip?()
+    installRootShieldIfNeeded()
     spring(0.18, damping: 1) { self.panel.alpha = 0 }
     panel.isUserInteractionEnabled = false
-    guard let onWantsEmojiKeyboard else { return typeEmoji() }
-    onWantsEmojiKeyboard()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.typeEmoji() }
-  }
-
-  func typeEmoji() {
-    guard phase.isTypingEmoji, !anyEmoji.isFirstResponder else { return }
     anyEmoji.becomeFirstResponder()
   }
 
@@ -1328,7 +1277,6 @@ final class HoldMenuOverlay: UIView {
 
 // MARK: - Helpers
 
-/// Requests the emoji software input mode when present in activeInputModes.
 private final class EmojiField: UITextField {
   override var textInputMode: UITextInputMode? {
     UITextInputMode.activeInputModes.first { $0.primaryLanguage == "emoji" } ?? super.textInputMode
@@ -1336,7 +1284,6 @@ private final class EmojiField: UITextField {
 }
 
 private extension String {
-  /// Returns the last character if it is an emoji grapheme cluster; rejects plain letters/digits.
   var lastSingleEmoji: String? {
     guard let ch = last else { return nil }
     let scalars = ch.unicodeScalars
@@ -1386,10 +1333,6 @@ private final class ClipView: UIView {
   }
 }
 
-/// Single visible-window mask in `stage` coordinates: clips overflowing tall/scrolled copies to
-/// `W_list = frame ∩ scrollClip` at rest in the list and animates linearly to `W_rest = placement.copy`
-/// on the same single spring as the flight. For `.cut`, fades the bottom 32 pt band smoothly from
-/// opaque (at the list edge) to transparent (at rest).
 private final class WindowMask: UIView {
   private let solid = UIView()
   private let gradient = GradientView()

@@ -4,12 +4,13 @@
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
+    "build": "pnpm --filter expo-hold-menu build",
     "typecheck": "pnpm --filter expo-hold-menu typecheck && pnpm --filter example typecheck",
     "lint": "eslint packages/expo-hold-menu/src apps/example/src tests scripts",
     "audit:native": "node scripts/audit-native.mjs",
     "test": "vitest run",
     "test:placement": "vitest run tests/placement/placement.test.ts",
-    "check": "pnpm audit:native && pnpm typecheck && pnpm lint && pnpm test"
+    "check": "pnpm audit:native && pnpm build && pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

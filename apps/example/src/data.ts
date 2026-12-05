@@ -1,5 +1,3 @@
-import type { HoldMenuTheme } from "expo-hold-menu";
-
 export interface ChatMessage {
   id: string;
   mine: boolean;
@@ -8,7 +6,6 @@ export interface ChatMessage {
   time: string;
   reactions: Record<string, boolean>;
   pinned?: boolean;
-  edited?: boolean;
   canEdit?: boolean;
   collapsible?: boolean;
 }
@@ -107,65 +104,21 @@ export const INITIAL_MESSAGES: ChatMessage[] = [
 ];
 
 export const QUICK_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
-
-export const CUSTOM_THEMES: Record<string, { label: string; theme: HoldMenuTheme }> = {
-  system: {
-    label: "System",
-    theme: {
-      colorScheme: "system",
-      androidDynamicColor: false,
-      backdrop: { kind: "platform" },
-    },
-  },
-  dynamic: {
-    label: "Material You",
-    theme: {
-      colorScheme: "system",
-      androidDynamicColor: true,
-      backdrop: { kind: "platform" },
-    },
-  },
-  midnight: {
-    label: "Midnight Violet",
-    theme: {
-      colorScheme: "dark",
-      androidDynamicColor: false,
-      backdrop: { kind: "blur", androidBlurRadius: 28 },
-      radii: { panel: 18, bar: 28 },
-      colors: {
-        dark: {
-          surface: "#1E1B2E",
-          surfaceBorder: "#3A3356",
-          text: "#F5F3FF",
-          secondaryText: "#A79DC7",
-          destructive: "#FB7185",
-          highlight: "rgba(167, 139, 250, 0.22)",
-          reactionSelected: "rgba(139, 92, 246, 0.36)",
-          separator: "rgba(167, 139, 250, 0.16)",
-        },
-      },
-    },
-  },
-  espresso: {
-    label: "Warm Paper",
-    theme: {
-      colorScheme: "light",
-      androidDynamicColor: false,
-      backdrop: { kind: "scrim" },
-      radii: { panel: 14, bar: 24 },
-      colors: {
-        light: {
-          surface: "#FDF8F3",
-          surfaceBorder: "#E7DACB",
-          text: "#2C1E14",
-          secondaryText: "#7C6757",
-          destructive: "#C83E2B",
-          highlight: "rgba(140, 88, 48, 0.10)",
-          reactionSelected: "rgba(196, 114, 48, 0.22)",
-          separator: "rgba(140, 88, 48, 0.14)",
-          scrim: "rgba(28, 18, 10, 0.34)",
-        },
-      },
-    },
-  },
-};
+export const EXTRA_EMOJIS = [
+  "🔥",
+  "🎉",
+  "👏",
+  "🙌",
+  "💯",
+  "✨",
+  "🚀",
+  "🫡",
+  "🤝",
+  "🥳",
+  "🤯",
+  "🫶",
+  "👀",
+  "☕",
+  "🌴",
+  "📸",
+] as const;

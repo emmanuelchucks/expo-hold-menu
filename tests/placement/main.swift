@@ -122,26 +122,13 @@ func runStretch(_ parts: [Substring]) -> String {
     )
     let v = s.kept(CGVector(dx: nums[14], dy: nums[15]), clipTop: CGFloat(nums[16]))
     return "\(fmt(Double(v.dx))) \(fmt(Double(v.dy)))"
-  case "squash":
-    let sq = HoldMenuStretch.glassSquash(for: CGVector(dx: nums[0], dy: nums[1]))
-    return "\(fmt(Double(sq.width))) \(fmt(Double(sq.height)))"
   case "spring":
     var sp = HoldMenuSpring(value: CGFloat(nums[0]))
     let aim = CGFloat(nums[1])
     let dt = CGFloat(nums[2])
     let count = Int(nums[3])
-    let glass = nums.count > 4 && nums[4] != 0
     for _ in 0..<count {
-      if glass {
-        sp.step(
-          toward: aim,
-          by: dt,
-          omega: HoldMenuSpring.liquidGlassOmega,
-          damping: HoldMenuSpring.liquidGlassDamping
-        )
-      } else {
-        sp.step(toward: aim, by: dt)
-      }
+      sp.step(toward: aim, by: dt)
     }
     return "\(fmt(Double(sp.value))) \(sp.settled(at: aim, within: 0.02) ? "1" : "0")"
   default:

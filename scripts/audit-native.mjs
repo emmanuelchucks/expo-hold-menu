@@ -2,8 +2,8 @@
 /**
  * Static native audit guardrail for expo-hold-menu.
  * Enforces:
- * 1. Zero private Apple or Android OS APIs, reflection, or method swizzling.
- * 2. Only the single documented React Native RCTSurfaceTouchHandler lookup on iOS.
+ * 1. Zero private Apple or Android OS APIs, KVC, dynamic selectors, reflection, or method swizzling.
+ * 2. Zero NSClassFromString / Class.forName lookups.
  * 3. Zero Swift force-unwraps (`!`, `as!`, `try!`) and zero Kotlin `!!`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -70,7 +70,8 @@ const sharedRules = [
   },
   {
     id: "no-reflection",
-    pattern: /\b(getDeclaredMethod|getDeclaredField|setAccessible|method_exchangeImplementations)\b/,
+    pattern:
+      /\b(getDeclaredMethod|getDeclaredField|getMethod|getField|setAccessible|Class\.forName|method_exchangeImplementations)\b/,
     scanNoComments: true,
     message: "Reflection and method swizzling are forbidden",
   },
@@ -80,6 +81,12 @@ const sharedRules = [
     scanNoComments: true,
     message: "NSSelectorFromString private selector lookup is forbidden",
   },
+  {
+    id: "no-kvc-or-perform",
+    pattern: /\b(value\(forKey(?:Path)?\s*:|setValue\([^)]*forKey(?:Path)?\s*:|perform\s*\()/,
+    scanNoComments: true,
+    message: "KVC value(forKey:) and ObjC perform(_:) dynamic invocation are forbidden",
+  },
 ];
 
 const swiftRules = [
@@ -88,9 +95,7 @@ const swiftRules = [
     id: "no-nsclassfromstring",
     pattern: /\bNSClassFromString\b/,
     scanNoComments: true,
-    allow: (rel, line) =>
-      rel.endsWith("HoldMenuView.swift") && line.includes('"RCTSurfaceTouchHandler"'),
-    message: "NSClassFromString is allowed only for the documented RCTSurfaceTouchHandler hook in HoldMenuView.swift",
+    message: "NSClassFromString dynamic class lookup is forbidden",
   },
   {
     id: "no-swift-force-cast-try",
@@ -122,4 +127,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log("Native audit passed (zero private OS APIs, zero force-unwraps).");
+console.log("Native audit passed (zero private OS APIs, zero reflection/KVC, zero force-unwraps).");

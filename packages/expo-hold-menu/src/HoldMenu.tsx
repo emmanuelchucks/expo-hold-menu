@@ -1,561 +1,927 @@
-import type { ComponentRef, ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 import {
-  Children,
-  isValidElement,
-  useCallback,
+  createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
-  useMemo,
-  useRef,
+  useLayoutEffect,
   useState,
+  useSyncExternalStore,
 } from "react";
-import type { View } from "react-native";
+import { View } from "react-native";
 import {
-  AccessibilityInfo,
-  BackHandler,
-  findNodeHandle,
-  I18nManager,
-  Platform,
-  StyleSheet,
-  View as RNView,
-} from "react-native";
-import {
-  compileParts,
-  extractTrigger,
-  HoldMenuActions,
-  HoldMenuItem,
-  HoldMenuReactions,
-  HoldMenuSection,
-  HoldMenuTrigger,
-} from "./compound";
-import type { HoldMenuRootProps } from "./compound";
-import {
-  DEFAULT_LABELS,
-  HoldMenuControllerContext,
-  HoldMenuProviderContext,
-  RowHoldContext,
-} from "./context";
-import type { HoldMenuStage, RowHoldState } from "./context";
-import { defaultKeyboardAdapter } from "./HoldMenuProvider";
-import {
+  dismissNativeHoldMenu,
   NativeHoldMenuView,
   warnMissingNativeOnce,
 } from "./native/HoldMenuNativeView";
 import type {
+  NativeActionItemRecord,
+  NativeGroupRecord,
   NativeHoldMenuHandle,
   NativeMenuPayload,
+  NativePickEvent,
+  NativeReactionItemRecord,
+  NativeReactionsRecord,
 } from "./native/HoldMenuNativeView";
-import { mergeThemes, normalizeMenu } from "./normalize";
-import type { FrozenHoldCallbacks } from "./normalize";
 import type {
-  HoldMenuActionEntry,
-  HoldMenuCloseReason,
-  HoldMenuConfig,
-  HoldMenuFocusTarget,
-  HoldMenuHandle,
-  HoldMenuProps,
-  HoldMenuReactionsConfig,
-  HoldMenuTheme,
-  HoldMenuWrapperProps,
+  HoldMenuActionsProps,
+  HoldMenuAndroidIcon,
+  HoldMenuContentProps,
+  HoldMenuContextValue,
+  HoldMenuGroupProps,
+  HoldMenuItemIconProps,
+  HoldMenuItemProps,
+  HoldMenuItemTitleProps,
+  HoldMenuMoreReactionsProps,
+  HoldMenuOpenOptions,
+  HoldMenuReactionProps,
+  HoldMenuReactionsProps,
+  HoldMenuRootProps,
+  HoldMenuTriggerProps,
 } from "./types";
 
-interface HoldMenuCoreProps extends HoldMenuWrapperProps {
-  itemKey: string;
-  alignment?: "leading" | "trailing" | undefined;
-  disabled?: boolean | undefined;
-  theme?: Partial<HoldMenuTheme> | undefined;
-  returnFocusRef?: HoldMenuFocusTarget | undefined;
-  onHoldStart?: (() => void) | undefined;
-  onOpen?: (() => void) | undefined;
-  onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
-  ref?: Ref<HoldMenuHandle> | undefined;
-  actions?: readonly HoldMenuActionEntry[] | undefined;
-  reactions?: HoldMenuReactionsConfig | null | undefined;
-  lazyGetMenu?: (() => HoldMenuConfig | null) | undefined;
-  children: ReactNode;
+// MARK: - Per-Root External Store (zero Root re-renders on open/close)
+
+interface ActiveCallbacks {
+  actions: Array<() => void>;
+  reactions: Array<() => void>;
+  moreSelect: ((emoji: string) => void) | null;
+  morePress: (() => void) | null;
 }
 
-function warnDevTreeConflicts(node: ReactNode, itemKey: string, depth = 0): void {
-  if (!__DEV__ || depth > 4 || node === null || node === undefined || typeof node === "boolean") {
-    return;
-  }
-  Children.forEach(node, (child) => {
-    if (!isValidElement(child)) return;
-    const props = child.props as Record<string, unknown>;
-    const typeName =
-      typeof child.type === "string"
-        ? child.type
-        : (child.type as { displayName?: string; name?: string })?.displayName ??
-          (child.type as { name?: string })?.name ??
-          "";
-    if (depth === 0 && props.style !== undefined && typeof props.style !== "function") {
-      const childStyle = StyleSheet.flatten(props.style as never) as Record<string, unknown> | undefined;
-      if (childStyle) {
-        const marginKeys = [
-          "margin",
-          "marginTop",
-          "marginBottom",
-          "marginLeft",
-          "marginRight",
-          "marginHorizontal",
-          "marginVertical",
-          "marginStart",
-          "marginEnd",
-        ];
-        const found = marginKeys.find((k) => typeof childStyle[k] === "number" && (childStyle[k] as number) !== 0);
-        if (found) {
-          console.warn(
-            `[expo-hold-menu] Direct child of <HoldMenu itemKey="${itemKey}"> has outer ${found}. ` +
-              "Outer margins inside <HoldMenu> become invisible space inside the lifted frame and widen the gap to the reaction bar/menu; move them onto <HoldMenu style={...}> instead.",
-          );
-        }
-      }
-    }
-    if (props.selectable === true && (typeName === "Text" || typeName === "RCTText")) {
-      console.warn(
-        `[expo-hold-menu] <Text selectable> inside <HoldMenu itemKey="${itemKey}"> conflicts with long-press selection. ` +
-          "Disable `selectable` on text inside a hold menu trigger and expose a Copy action instead.",
-      );
-    }
-    if (typeName === "LinkPreview" || typeName === "Link.Preview") {
-      console.warn(
-        `[expo-hold-menu] <Link.Preview> inside <HoldMenu itemKey="${itemKey}"> competes for the same long-press gesture.`,
-      );
-    }
-    if (props.children !== undefined) {
-      warnDevTreeConflicts(props.children as ReactNode, itemKey, depth + 1);
-    }
-  });
+interface RootStore {
+  getHoldToken: () => number | null;
+  getIsOpen: () => boolean;
+  subscribeHold: (listener: () => void) => () => void;
+  subscribeOpen: (listener: () => void) => () => void;
+  attachNative: (handle: NativeHoldMenuHandle | null) => void;
+  setOpenChangeHandler: (handler: (open: boolean) => void) => void;
+  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
+  close: () => Promise<boolean>;
+  handleNativeHoldStart: (token: number) => void;
+  handleNativeOpen: () => void;
+  handleNativePick: (event: NativePickEvent) => void;
+  handleNativeClose: () => void;
+  present: (token: number, payload: NativeMenuPayload, callbacks: ActiveCallbacks) => void;
+  cancelHold: (token: number) => void;
+  hasHandledToken: (token: number) => boolean;
+  handleUnmountOrHide: () => void;
 }
 
-function HoldMenuCore({
-  itemKey,
-  alignment = "leading",
-  disabled = false,
-  theme,
-  returnFocusRef,
-  onHoldStart,
-  onOpen,
-  onClose,
-  ref,
-  actions,
-  reactions,
-  lazyGetMenu,
-  style,
-  children,
-  ...rest
-}: HoldMenuCoreProps): ReactNode {
-  const provider = useContext(HoldMenuProviderContext);
-  const controller = useContext(HoldMenuControllerContext);
+function createRootStore(): RootStore {
+  let holdToken: number | null = null;
+  let isOpen = false;
+  let handledToken: number | null = null;
+  let nativeHandle: NativeHoldMenuHandle | null = null;
+  let callbacks: ActiveCallbacks | null = null;
+  let onOpenChange: (open: boolean) => void = () => {};
 
-  const keyboardAdapter = provider?.keyboardAdapter ?? defaultKeyboardAdapter;
-  const labels = provider?.labels ?? DEFAULT_LABELS;
-  const androidIconFont = provider?.androidIconFont;
-  const mergedTheme = useMemo(
-    () => mergeThemes(provider?.theme, theme),
-    [provider?.theme, theme],
-  );
+  const holdListeners = new Set<() => void>();
+  const openListeners = new Set<() => void>();
 
-  const nativeRef = useRef<NativeHoldMenuHandle | null>(null);
-  const [stage, setStage] = useState<HoldMenuStage>("resting");
-  const [atRest, setAtRest] = useState(false);
-  const [lazyPayload, setLazyPayload] = useState<NativeMenuPayload | null>(null);
+  const emitHold = () => {
+    for (const listener of holdListeners) listener();
+  };
+  const emitOpen = () => {
+    for (const listener of openListeners) listener();
+  };
 
-  const stageRef = useRef<HoldMenuStage>("resting");
-  const activeTokenRef = useRef<number>(0);
-  const frozenCallbacksRef = useRef<{ token: number; callbacks: FrozenHoldCallbacks } | null>(null);
-  const emojiResumeRef = useRef<(() => void | Promise<void>) | null>(null);
-  const pendingPickRef = useRef<Promise<void> | null>(null);
-  const warnedConflictsRef = useRef<string | null>(null);
-
-  const isLazy = lazyGetMenu !== undefined;
-
-  if (__DEV__) {
-    const flattened = StyleSheet.flatten(style as never) as { transform?: unknown } | undefined;
-    if (flattened?.transform !== undefined) {
-      console.warn(
-        `[expo-hold-menu] Avoid setting style.transform on <HoldMenu itemKey="${itemKey}">; ` +
-          "the native wrapper owns the press-shrink transform.",
-      );
-    }
-    if (warnedConflictsRef.current !== itemKey) {
-      warnedConflictsRef.current = itemKey;
-      warnDevTreeConflicts(children, itemKey);
-    }
-  }
-
-  // Declarative normalization (skipped in lazy mode).
-  const declarativeNormalized = useMemo(() => {
-    if (isLazy) return null;
-    return normalizeMenu({
-      config: { actions, reactions },
-      token: 0,
-      theme: mergedTheme,
-      labels,
-      androidIconFont,
-    });
-  }, [isLazy, actions, reactions, mergedTheme, labels, androidIconFont]);
-
-  const declarativeNormalizedRef = useRef(declarativeNormalized);
-  declarativeNormalizedRef.current = declarativeNormalized;
-
-  const lazyGetMenuRef = useRef(lazyGetMenu);
-  lazyGetMenuRef.current = lazyGetMenu;
-
-  const mergedThemeRef = useRef(mergedTheme);
-  mergedThemeRef.current = mergedTheme;
-
-  const labelsRef = useRef(labels);
-  labelsRef.current = labels;
-
-  const androidIconFontRef = useRef(androidIconFont);
-  androidIconFontRef.current = androidIconFont;
-
-  const keyboardAdapterRef = useRef(keyboardAdapter);
-  keyboardAdapterRef.current = keyboardAdapter;
-
-  const updateStage = useCallback(
-    (next: HoldMenuStage) => {
-      stageRef.current = next;
-      setStage(next);
-      controller?._setStage(itemKey, next);
+  return {
+    getHoldToken: () => holdToken,
+    getIsOpen: () => isOpen,
+    subscribeHold: (listener) => {
+      holdListeners.add(listener);
+      return () => {
+        holdListeners.delete(listener);
+      };
     },
-    [controller, itemKey],
+    subscribeOpen: (listener) => {
+      openListeners.add(listener);
+      return () => {
+        openListeners.delete(listener);
+      };
+    },
+    attachNative: (handle) => {
+      nativeHandle = handle;
+    },
+    setOpenChangeHandler: (handler) => {
+      onOpenChange = handler;
+    },
+    open: async (_options?: HoldMenuOpenOptions) => {
+      if (nativeHandle === null) return false;
+      return nativeHandle.open();
+    },
+    close: async () => {
+      if (nativeHandle === null) return false;
+      return nativeHandle.close();
+    },
+    handleNativeHoldStart: (token) => {
+      holdToken = token;
+      handledToken = null;
+      callbacks = null;
+      emitHold();
+    },
+    handleNativeOpen: () => {
+      if (!isOpen) {
+        isOpen = true;
+        emitOpen();
+        onOpenChange(true);
+      }
+    },
+    handleNativePick: (event) => {
+      const current = callbacks;
+      if (current === null) return;
+      switch (event.kind) {
+        case "reaction":
+          current.reactions[event.index]?.();
+          break;
+        case "emoji":
+          current.moreSelect?.(event.emoji);
+          break;
+        case "action":
+          current.actions[event.index]?.();
+          break;
+        case "more":
+          current.morePress?.();
+          break;
+      }
+    },
+    handleNativeClose: () => {
+      const wasOpen = isOpen;
+      callbacks = null;
+      handledToken = null;
+      if (holdToken !== null) {
+        holdToken = null;
+        emitHold();
+      }
+      if (wasOpen) {
+        isOpen = false;
+        emitOpen();
+        onOpenChange(false);
+      }
+    },
+    present: (token, payload, nextCallbacks) => {
+      if (holdToken !== token) return;
+      callbacks = nextCallbacks;
+      if (handledToken === token) return;
+      handledToken = token;
+      void nativeHandle?.present(payload);
+    },
+    cancelHold: (token) => {
+      if (holdToken !== token || handledToken === token) return;
+      handledToken = token;
+      callbacks = null;
+      void nativeHandle?.cancelHold(token);
+    },
+    hasHandledToken: (token) => handledToken === token,
+    handleUnmountOrHide: () => {
+      if (holdToken !== null || isOpen) {
+        const handle = nativeHandle;
+        const wasOpen = isOpen;
+        callbacks = null;
+        handledToken = null;
+        holdToken = null;
+        isOpen = false;
+        emitHold();
+        if (wasOpen) {
+          emitOpen();
+          onOpenChange(false);
+        }
+        void handle?.close();
+      }
+    },
+  };
+}
+
+// MARK: - Collector Structures (effect-only registration, zero render-phase mutations)
+
+interface CollectedReactionEntry {
+  emoji: string;
+  selected: boolean;
+  accessibilityLabel: string | undefined;
+  testID: string | undefined;
+  onSelect: () => void;
+}
+
+interface CollectedMoreEntry {
+  hasSelect: boolean;
+  hasPress: boolean;
+  accessibilityLabel: string;
+  testID: string | undefined;
+  onSelect: ((emoji: string) => void) | null;
+  onPress: (() => void) | null;
+}
+
+interface ReactionsCollector {
+  items: CollectedReactionEntry[];
+  more: CollectedMoreEntry | null;
+  getAccessibilityLabel: () => string | undefined;
+  setAccessibilityLabel: (label: string | undefined) => void;
+  registerReaction: (entry: CollectedReactionEntry) => () => void;
+  registerMore: (entry: CollectedMoreEntry) => () => void;
+}
+
+function createReactionsCollector(): ReactionsCollector {
+  const items: CollectedReactionEntry[] = [];
+  let accessibilityLabel: string | undefined;
+  const collector: ReactionsCollector = {
+    items,
+    more: null,
+    getAccessibilityLabel: () => accessibilityLabel,
+    setAccessibilityLabel: (label) => {
+      accessibilityLabel = label;
+    },
+    registerReaction: (entry) => {
+      items.push(entry);
+      return () => {
+        const idx = items.indexOf(entry);
+        if (idx >= 0) items.splice(idx, 1);
+      };
+    },
+    registerMore: (entry) => {
+      collector.more = entry;
+      return () => {
+        if (collector.more === entry) collector.more = null;
+      };
+    },
+  };
+  return collector;
+}
+
+interface CollectedIcon {
+  ios?: string | undefined;
+  android?: HoldMenuAndroidIcon | undefined;
+}
+
+interface CollectedActionEntry {
+  title: string;
+  iosIcon: string | undefined;
+  androidFontFamily: string | undefined;
+  androidGlyph: string | undefined;
+  androidAutoMirrored: boolean | undefined;
+  destructive: boolean;
+  disabled: boolean;
+  testID: string | undefined;
+  onSelect: () => void;
+}
+
+type ActionsNode =
+  | { kind: "item"; item: CollectedActionEntry }
+  | { kind: "group"; items: CollectedActionEntry[] };
+
+interface ActionsCollector {
+  nodes: ActionsNode[];
+  getAccessibilityLabel: () => string | undefined;
+  setAccessibilityLabel: (label: string | undefined) => void;
+  registerItem: (item: CollectedActionEntry) => () => void;
+  registerGroup: (items: CollectedActionEntry[]) => () => void;
+}
+
+function createActionsCollector(): ActionsCollector {
+  const nodes: ActionsNode[] = [];
+  let accessibilityLabel: string | undefined;
+  return {
+    nodes,
+    getAccessibilityLabel: () => accessibilityLabel,
+    setAccessibilityLabel: (label) => {
+      accessibilityLabel = label;
+    },
+    registerItem: (item) => {
+      const node: ActionsNode = { kind: "item", item };
+      nodes.push(node);
+      return () => {
+        const idx = nodes.indexOf(node);
+        if (idx >= 0) nodes.splice(idx, 1);
+      };
+    },
+    registerGroup: (items) => {
+      const node: ActionsNode = { kind: "group", items };
+      nodes.push(node);
+      return () => {
+        const idx = nodes.indexOf(node);
+        if (idx >= 0) nodes.splice(idx, 1);
+      };
+    },
+  };
+}
+
+interface GroupCollector {
+  items: CollectedActionEntry[];
+  registerItem: (item: CollectedActionEntry) => () => void;
+}
+
+function createGroupCollector(): GroupCollector {
+  const items: CollectedActionEntry[] = [];
+  return {
+    items,
+    registerItem: (item) => {
+      items.push(item);
+      return () => {
+        const idx = items.indexOf(item);
+        if (idx >= 0) items.splice(idx, 1);
+      };
+    },
+  };
+}
+
+interface ItemCollector {
+  getTitle: () => string;
+  getIcon: () => CollectedIcon | null;
+  setTitle: (title: string) => void;
+  setIcon: (icon: CollectedIcon | null) => void;
+  linkEntry: (entry: CollectedActionEntry) => () => void;
+}
+
+function createItemCollector(): ItemCollector {
+  let title = "";
+  let icon: CollectedIcon | null = null;
+  let linkedEntry: CollectedActionEntry | null = null;
+  return {
+    getTitle: () => title,
+    getIcon: () => icon,
+    setTitle: (nextTitle) => {
+      title = nextTitle;
+      if (linkedEntry !== null) {
+        linkedEntry.title = nextTitle;
+      }
+    },
+    setIcon: (nextIcon) => {
+      icon = nextIcon;
+      if (linkedEntry !== null) {
+        linkedEntry.iosIcon = nextIcon?.ios;
+        linkedEntry.androidFontFamily = nextIcon?.android?.fontFamily;
+        linkedEntry.androidGlyph = nextIcon?.android?.glyph;
+        linkedEntry.androidAutoMirrored = nextIcon?.android?.autoMirrored;
+      }
+    },
+    linkEntry: (entry) => {
+      linkedEntry = entry;
+      return () => {
+        if (linkedEntry === entry) linkedEntry = null;
+      };
+    },
+  };
+}
+
+interface ContentCollector {
+  reactions: ReactionsCollector | null;
+  actions: ActionsCollector | null;
+  registerReactions: (collector: ReactionsCollector) => () => void;
+  registerActions: (collector: ActionsCollector) => () => void;
+}
+
+function createContentCollector(): ContentCollector {
+  const content: ContentCollector = {
+    reactions: null,
+    actions: null,
+    registerReactions: (reactions) => {
+      content.reactions = reactions;
+      return () => {
+        if (content.reactions === reactions) content.reactions = null;
+      };
+    },
+    registerActions: (actions) => {
+      content.actions = actions;
+      return () => {
+        if (content.actions === actions) content.actions = null;
+      };
+    },
+  };
+  return content;
+}
+
+// MARK: - Contexts
+
+interface RootContextValue {
+  store: RootStore;
+  recyclingKey: string | undefined;
+}
+
+const RootContext = createContext<RootContextValue | null>(null);
+const ContentCollectorContext = createContext<ContentCollector | null>(null);
+const ReactionsCollectorContext = createContext<ReactionsCollector | null>(null);
+const ActionsCollectorContext = createContext<ActionsCollector | null>(null);
+const GroupCollectorContext = createContext<GroupCollector | null>(null);
+const ItemCollectorContext = createContext<ItemCollector | null>(null);
+
+function extractText(node: ReactNode): string {
+  if (typeof node === "string") return node;
+  if (typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join("");
+  return "";
+}
+
+// MARK: - Public Hook & Global Dismiss
+
+export function useHoldMenu(): HoldMenuContextValue {
+  const ctx = useContext(RootContext);
+  const store = ctx?.store ?? null;
+
+  const isOpen = useSyncExternalStore(
+    store ? store.subscribeOpen : noopSubscribe,
+    store ? store.getIsOpen : returnFalse,
+    returnFalse,
   );
 
-  const resumeEmojiKeyboardIfPaused = useCallback((): void | Promise<void> => {
-    const resume = emojiResumeRef.current;
-    if (resume) {
-      emojiResumeRef.current = null;
-      return resume();
-    }
-    return undefined;
-  }, []);
+  if (store === null) {
+    return FALLBACK_CONTEXT_VALUE;
+  }
+  return { isOpen, open: store.open };
+}
 
-  // Reset transient state if this row is recycled for a new itemKey.
-  const prevItemKeyRef = useRef(itemKey);
+const noopSubscribe = () => () => {};
+const returnFalse = () => false;
+const FALLBACK_CONTEXT_VALUE: HoldMenuContextValue = {
+  isOpen: false,
+  open: async () => false,
+};
+
+export function dismissHoldMenu(): Promise<boolean> {
+  return dismissNativeHoldMenu();
+}
+
+// MARK: - Compound Parts
+
+function ContentPresenceGuard({ store }: { store: RootStore }): null {
+  const holdToken = useSyncExternalStore(store.subscribeHold, store.getHoldToken, returnNull);
+
   useEffect(() => {
-    if (prevItemKeyRef.current !== itemKey) {
-      const oldKey = prevItemKeyRef.current;
-      prevItemKeyRef.current = itemKey;
-      activeTokenRef.current = 0;
-      frozenCallbacksRef.current = null;
-      resumeEmojiKeyboardIfPaused();
-      stageRef.current = "resting";
-      setStage("resting");
-      setAtRest(false);
-      setLazyPayload(null);
-      controller?._setStage(oldKey, "resting");
+    if (holdToken !== null && !store.hasHandledToken(holdToken)) {
+      store.cancelHold(holdToken);
     }
-  }, [itemKey, controller, resumeEmojiKeyboardIfPaused]);
+  }, [holdToken, store]);
 
-  // Cleanup on unmount.
+  return null;
+}
+
+const returnNull = () => null;
+
+function HoldMenuRoot({ recyclingKey, onOpenChange, ref, children }: HoldMenuRootProps): ReactNode {
+  const [store] = useState(createRootStore);
+
+  const handleOpenChange = useEffectEvent((open: boolean) => {
+    onOpenChange?.(open);
+  });
+
+  useLayoutEffect(() => {
+    store.setOpenChangeHandler(handleOpenChange);
+  }, [store]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      open: store.open,
+      close: store.close,
+    }),
+    [store],
+  );
+
   useEffect(() => {
     return () => {
-      resumeEmojiKeyboardIfPaused();
-      controller?._setStage(prevItemKeyRef.current, "resting");
+      store.handleUnmountOrHide();
     };
-  }, [controller, resumeEmojiKeyboardIfPaused]);
-
-  // Android hardware back closes the emoji sheet or overlay first.
-  useEffect(() => {
-    if (Platform.OS !== "android" || stage !== "open") return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      void nativeRef.current?.back?.();
-      return true;
-    });
-    return () => sub.remove();
-  }, [stage]);
-
-  const openMenu = useCallback(async (): Promise<boolean> => {
-    if (disabled || NativeHoldMenuView === null) return false;
-    return (await nativeRef.current?.open()) ?? false;
-  }, [disabled]);
-
-  const closeMenu = useCallback(async (): Promise<boolean> => {
-    if (NativeHoldMenuView === null) return false;
-    return (await nativeRef.current?.close()) ?? false;
-  }, []);
-
-  const handle = useMemo<HoldMenuHandle>(
-    () => ({ open: openMenu, close: closeMenu }),
-    [openMenu, closeMenu],
-  );
-
-  useImperativeHandle(ref, () => handle, [handle]);
-
-  useEffect(() => {
-    if (!controller) return;
-    return controller._register(itemKey, handle);
-  }, [controller, itemKey, handle]);
-
-  const handleHoldStart = useCallback(
-    ({ nativeEvent }: { nativeEvent: { itemKey: string; token: number } }) => {
-      if (nativeEvent.itemKey !== itemKey) return;
-      const token = nativeEvent.token;
-      activeTokenRef.current = token;
-
-      if (isLazy) {
-        const config = lazyGetMenuRef.current?.() ?? null;
-        if (config === null) {
-          activeTokenRef.current = 0;
-          void nativeRef.current?.cancelHold();
-          return;
-        }
-        const normalized = normalizeMenu({
-          config,
-          token,
-          theme: mergedThemeRef.current,
-          labels: labelsRef.current,
-          androidIconFont: androidIconFontRef.current,
-        });
-        if (normalized.isEmpty) {
-          activeTokenRef.current = 0;
-          void nativeRef.current?.cancelHold();
-          return;
-        }
-        frozenCallbacksRef.current = { token, callbacks: normalized.callbacks };
-        setLazyPayload(normalized.payload);
-      } else {
-        const decl = declarativeNormalizedRef.current;
-        if (!decl || decl.isEmpty) {
-          activeTokenRef.current = 0;
-          void nativeRef.current?.cancelHold();
-          return;
-        }
-        frozenCallbacksRef.current = { token, callbacks: decl.callbacks };
-      }
-
-      updateStage("waiting");
-      onHoldStart?.();
-
-      const adapter = keyboardAdapterRef.current;
-      if (adapter.isVisible()) {
-        setAtRest(false);
-        void adapter.dismiss().then(() => {
-          if (activeTokenRef.current === token) {
-            setAtRest(true);
-          }
-        });
-      } else {
-        setAtRest(true);
-      }
-    },
-    [itemKey, isLazy, onHoldStart, updateStage],
-  );
-
-  const handleOpen = useCallback(
-    ({ nativeEvent }: { nativeEvent: { itemKey: string } }) => {
-      if (nativeEvent.itemKey !== itemKey) return;
-      // Pre-arm `atRest` back to false once open so a rapid close -> re-hold always transitions false -> true.
-      setAtRest(false);
-      updateStage("open");
-      onOpen?.();
-    },
-    [itemKey, onOpen, updateStage],
-  );
-
-  const handlePick = useCallback(
-    ({
-      nativeEvent,
-    }: {
-      nativeEvent:
-        | { itemKey: string; kind: "emoji"; emoji: string }
-        | { itemKey: string; kind: "action"; id: string }
-        | { itemKey: string; kind: "more" };
-    }) => {
-      const frozen = frozenCallbacksRef.current;
-      if (!frozen) return;
-      const run = () => {
-        if (nativeEvent.kind === "emoji") {
-          frozen.callbacks.onSelectEmoji?.(nativeEvent.emoji);
-        } else if (nativeEvent.kind === "action") {
-          frozen.callbacks.actions.get(nativeEvent.id)?.();
-        } else if (nativeEvent.kind === "more") {
-          frozen.callbacks.onMorePress?.();
-        }
-      };
-      // If KeyboardProvider was paused for the iOS "+" emoji keyboard, re-enable it BEFORE
-      // running the picked callback (e.g. Reply/Edit focusing the composer).
-      const resumed = resumeEmojiKeyboardIfPaused();
-      if (resumed && typeof (resumed as Promise<void>).then === "function") {
-        const pending = (resumed as Promise<void>).then(run);
-        pendingPickRef.current = pending;
-        void pending.finally(() => {
-          if (pendingPickRef.current === pending) pendingPickRef.current = null;
-        });
-      } else {
-        run();
-      }
-    },
-    [resumeEmojiKeyboardIfPaused],
-  );
-
-  const handleEmojiKeyboard = useCallback(
-    ({ nativeEvent }: { nativeEvent: { itemKey: string } }) => {
-      if (nativeEvent.itemKey !== itemKey) return;
-      const expectedToken = activeTokenRef.current;
-      const pause = keyboardAdapterRef.current.pauseForEmojiKeyboard;
-      if (!pause) {
-        void nativeRef.current?.typeEmoji?.();
-        return;
-      }
-      resumeEmojiKeyboardIfPaused();
-      void pause().then((resume) => {
-        if (stageRef.current === "open" && activeTokenRef.current === expectedToken) {
-          emojiResumeRef.current = resume;
-          void nativeRef.current?.typeEmoji?.();
-        } else {
-          resume();
-        }
-      });
-    },
-    [itemKey, resumeEmojiKeyboardIfPaused],
-  );
-
-  const handleClose = useCallback(
-    ({ nativeEvent }: { nativeEvent: { itemKey: string; reason: string } }) => {
-      if (nativeEvent.itemKey !== itemKey) return;
-      const reason: HoldMenuCloseReason =
-        nativeEvent.reason === "picked" || nativeEvent.reason === "dismissed"
-          ? nativeEvent.reason
-          : "cancelled";
-      resumeEmojiKeyboardIfPaused();
-      activeTokenRef.current = 0;
-      frozenCallbacksRef.current = null;
-      setAtRest(false);
-      setLazyPayload(null);
-      updateStage("resting");
-
-      const focusTarget =
-        typeof returnFocusRef === "function" ? returnFocusRef() : returnFocusRef?.current;
-      if (focusTarget) {
-        const a11y = AccessibilityInfo as typeof AccessibilityInfo & {
-          sendAccessibilityEvent?: (handle: ComponentRef<typeof View>, eventType: "focus") => void;
-        };
-        if (typeof a11y.sendAccessibilityEvent === "function") {
-          a11y.sendAccessibilityEvent(focusTarget, "focus");
-        } else {
-          const tag = findNodeHandle(focusTarget);
-          if (typeof tag === "number") {
-            AccessibilityInfo.setAccessibilityFocus(tag);
-          }
-        }
-      }
-
-      const pendingPick = pendingPickRef.current;
-      if (pendingPick) {
-        void pendingPick.finally(() => onClose?.(reason));
-      } else {
-        onClose?.(reason);
-      }
-    },
-    [onClose, resumeEmojiKeyboardIfPaused, returnFocusRef, updateStage],
-  );
-
-  const effectiveDisabled =
-    disabled || (!isLazy && (declarativeNormalized === null || declarativeNormalized.isEmpty));
-
-  const rowState = useMemo<RowHoldState>(
-    () => ({
-      isHolding: stage === "waiting",
-      isOpen: stage === "open",
-      open: openMenu,
-    }),
-    [stage, openMenu],
-  );
-
-  if (NativeHoldMenuView === null) {
-    warnMissingNativeOnce();
-    return (
-      <RowHoldContext.Provider value={rowState}>
-        <RNView style={style} {...rest}>
-          {children}
-        </RNView>
-      </RowHoldContext.Provider>
-    );
-  }
-
-  const rtl = I18nManager.isRTL;
-  const alignRight = rtl ? alignment === "leading" : alignment === "trailing";
+  }, [store]);
 
   return (
-    <RowHoldContext.Provider value={rowState}>
-      <NativeHoldMenuView
-        alignRight={alignRight}
-        atRest={atRest}
-        canPauseKeyboard={Boolean(keyboardAdapter.pauseForEmojiKeyboard)}
-        declarativePayload={isLazy ? null : (declarativeNormalized?.payload ?? null)}
-        disabled={effectiveDisabled}
-        hapticsEnabled={mergedTheme?.haptics?.enabled ?? true}
-        headless={false}
-        hideSourceWhileHeld={false}
-        itemKey={itemKey}
-        lazyMenu={isLazy}
-        menuPayload={lazyPayload}
-        onClose={handleClose}
-        onEmojiKeyboard={handleEmojiKeyboard}
-        onHoldStart={handleHoldStart}
-        onOpen={handleOpen}
-        onPick={handlePick}
-        ref={nativeRef}
-        rtl={rtl}
-        style={style}
-        trackFinger={false}
-        {...rest}
-      >
-        {children}
-      </NativeHoldMenuView>
-    </RowHoldContext.Provider>
-  );
-}
-
-/**
- * Layer 1A: plug-and-play native hold menu (data-driven `actions`/`reactions` or lazy `getMenu`).
- */
-function HoldMenuBase(props: HoldMenuProps): ReactNode {
-  if ("getMenu" in props && props.getMenu !== undefined) {
-    const { getMenu, ...rest } = props;
-    return <HoldMenuCore {...rest} lazyGetMenu={getMenu} />;
-  }
-  const { actions, reactions, ...rest } = props;
-  return <HoldMenuCore {...rest} actions={actions} reactions={reactions} />;
-}
-
-/**
- * Layer 1B: compound JSX hold menu. Mounts only `<HoldMenu.Trigger>` at rest and lazily compiles
- * `<HoldMenu.Reactions>`, `<HoldMenu.Actions>`, `<HoldMenu.Section>`, and `<HoldMenu.Item>` on hold start.
- */
-function HoldMenuRoot({ children, ...rest }: HoldMenuRootProps): ReactNode {
-  const childrenRef = useRef(children);
-  childrenRef.current = children;
-
-  const trigger = extractTrigger(children);
-  const compileLazy = useCallback(() => compileParts(childrenRef.current), []);
-
-  return (
-    <HoldMenuCore {...rest} lazyGetMenu={compileLazy}>
-      {trigger}
-    </HoldMenuCore>
+    <RootContext value={{ store, recyclingKey }}>
+      {children}
+      <ContentPresenceGuard store={store} />
+    </RootContext>
   );
 }
 HoldMenuRoot.displayName = "HoldMenu.Root";
 
-export type HoldMenuComponent = typeof HoldMenuBase & {
-  Root: typeof HoldMenuRoot;
-  Trigger: typeof HoldMenuTrigger;
-  Reactions: typeof HoldMenuReactions;
-  Actions: typeof HoldMenuActions;
-  Section: typeof HoldMenuSection;
-  Item: typeof HoldMenuItem;
-};
+function TriggerRenderChildren({
+  store,
+  render,
+}: {
+  store: RootStore;
+  render: (props: HoldMenuContextValue) => ReactNode;
+}): ReactNode {
+  const isOpen = useSyncExternalStore(store.subscribeOpen, store.getIsOpen, returnFalse);
+  return render({ isOpen, open: store.open });
+}
 
-export const HoldMenu: HoldMenuComponent = Object.assign(HoldMenuBase, {
+function HoldMenuTrigger({
+  disabled = false,
+  className: _className,
+  tabIndex: _tabIndex,
+  children,
+  ...viewProps
+}: HoldMenuTriggerProps): ReactNode {
+  const ctx = useContext(RootContext);
+  const store = ctx?.store ?? null;
+
+  useEffect(() => {
+    if (NativeHoldMenuView === null) {
+      warnMissingNativeOnce();
+    }
+  }, []);
+
+  const content =
+    typeof children === "function" ? (
+      store ? (
+        <TriggerRenderChildren render={children} store={store} />
+      ) : (
+        children(FALLBACK_CONTEXT_VALUE)
+      )
+    ) : (
+      children
+    );
+
+  if (NativeHoldMenuView === null || store === null) {
+    return <View {...viewProps}>{content}</View>;
+  }
+
+  return (
+    <NativeHoldMenuView
+      {...viewProps}
+      disabled={disabled}
+      onClose={() => {
+        store.handleNativeClose();
+      }}
+      onHoldStart={(event) => {
+        store.handleNativeHoldStart(event.nativeEvent.token);
+      }}
+      onOpen={() => {
+        store.handleNativeOpen();
+      }}
+      onPick={(event) => {
+        store.handleNativePick(event.nativeEvent);
+      }}
+      recyclingKey={ctx?.recyclingKey}
+      ref={(handle) => {
+        store.attachNative(handle);
+      }}
+    >
+      {content}
+    </NativeHoldMenuView>
+  );
+}
+HoldMenuTrigger.displayName = "HoldMenu.Trigger";
+
+function HoldMenuContentBody({
+  store,
+  holdToken,
+  align,
+  testID,
+  children,
+}: {
+  store: RootStore;
+  holdToken: number;
+  align: "start" | "end";
+  testID: string | undefined;
+  children: ReactNode;
+}): ReactNode {
+  const [collector] = useState(createContentCollector);
+
+  useLayoutEffect(() => {
+    const groups: NativeGroupRecord[] = [];
+    const actionCallbacks: Array<() => void> = [];
+
+    if (collector.actions !== null) {
+      let currentBareGroup: NativeActionItemRecord[] = [];
+      const flushBare = () => {
+        if (currentBareGroup.length > 0) {
+          groups.push({ items: currentBareGroup });
+          currentBareGroup = [];
+        }
+      };
+
+      const toRecord = (entry: CollectedActionEntry): NativeActionItemRecord => {
+        actionCallbacks.push(entry.onSelect);
+        return {
+          title: entry.title,
+          iosIcon: entry.iosIcon,
+          androidFontFamily: entry.androidFontFamily,
+          androidGlyph: entry.androidGlyph,
+          androidAutoMirrored: entry.androidAutoMirrored,
+          destructive: entry.destructive,
+          disabled: entry.disabled,
+          testID: entry.testID,
+        };
+      };
+
+      for (const node of collector.actions.nodes) {
+        if (node.kind === "item") {
+          currentBareGroup.push(toRecord(node.item));
+        } else {
+          flushBare();
+          if (node.items.length > 0) {
+            groups.push({ items: node.items.map(toRecord) });
+          }
+        }
+      }
+      flushBare();
+    }
+
+    let reactionsRecord: NativeReactionsRecord | null = null;
+    const reactionCallbacks: Array<() => void> = [];
+    let moreSelect: ((emoji: string) => void) | null = null;
+    let morePress: (() => void) | null = null;
+
+    if (collector.reactions !== null) {
+      const reactionItems: NativeReactionItemRecord[] = collector.reactions.items.map((entry) => {
+        reactionCallbacks.push(entry.onSelect);
+        return {
+          emoji: entry.emoji,
+          selected: entry.selected,
+          accessibilityLabel: entry.accessibilityLabel,
+          testID: entry.testID,
+        };
+      });
+
+      const more = collector.reactions.more;
+      let moreMode: NativeReactionsRecord["moreMode"] = "none";
+      if (more !== null) {
+        if (more.hasSelect) {
+          moreMode = "native";
+          moreSelect = more.onSelect;
+          morePress = more.onPress;
+        } else if (more.hasPress) {
+          moreMode = "callback";
+          morePress = more.onPress;
+        }
+      }
+
+      if (reactionItems.length > 0 || moreMode !== "none") {
+        reactionsRecord = {
+          items: reactionItems,
+          accessibilityLabel: collector.reactions.getAccessibilityLabel(),
+          moreMode,
+          hasMoreFallback: more !== null && more.hasSelect && more.hasPress,
+          moreAccessibilityLabel: more?.accessibilityLabel,
+          moreTestID: more?.testID,
+        };
+      }
+    }
+
+    if (groups.length === 0 && reactionsRecord === null) {
+      store.cancelHold(holdToken);
+      return;
+    }
+
+    const payload: NativeMenuPayload = {
+      token: holdToken,
+      align,
+      testID,
+      actionsAccessibilityLabel: collector.actions?.getAccessibilityLabel(),
+      groups,
+      reactions: reactionsRecord,
+    };
+
+    store.present(holdToken, payload, {
+      actions: actionCallbacks,
+      reactions: reactionCallbacks,
+      moreSelect,
+      morePress,
+    });
+  }, [align, collector, holdToken, store, testID]);
+
+  return <ContentCollectorContext value={collector}>{children}</ContentCollectorContext>;
+}
+
+function HoldMenuContent({
+  align = "start",
+  testID,
+  children,
+}: HoldMenuContentProps): ReactNode {
+  const ctx = useContext(RootContext);
+  const store = ctx?.store ?? null;
+
+  const holdToken = useSyncExternalStore(
+    store ? store.subscribeHold : noopSubscribe,
+    store ? store.getHoldToken : returnNull,
+    returnNull,
+  );
+
+  if (store === null || holdToken === null) {
+    return null;
+  }
+
+  return (
+    <HoldMenuContentBody
+      align={align}
+      holdToken={holdToken}
+      key={holdToken}
+      store={store}
+      testID={testID}
+    >
+      {children}
+    </HoldMenuContentBody>
+  );
+}
+HoldMenuContent.displayName = "HoldMenu.Content";
+
+function HoldMenuReactions({ accessibilityLabel, children }: HoldMenuReactionsProps): ReactNode {
+  const contentCollector = useContext(ContentCollectorContext);
+  const [collector] = useState(createReactionsCollector);
+
+  useLayoutEffect(() => {
+    collector.setAccessibilityLabel(accessibilityLabel);
+  }, [accessibilityLabel, collector]);
+
+  useLayoutEffect(() => {
+    if (contentCollector === null) return;
+    return contentCollector.registerReactions(collector);
+  }, [collector, contentCollector]);
+
+  return <ReactionsCollectorContext value={collector}>{children}</ReactionsCollectorContext>;
+}
+HoldMenuReactions.displayName = "HoldMenu.Reactions";
+
+function HoldMenuReaction({
+  emoji,
+  onSelect,
+  selected = false,
+  accessibilityLabel,
+  testID,
+}: HoldMenuReactionProps): null {
+  const reactionsCollector = useContext(ReactionsCollectorContext);
+  const handleSelect = useEffectEvent(() => {
+    onSelect();
+  });
+
+  useLayoutEffect(() => {
+    if (reactionsCollector === null) return;
+    return reactionsCollector.registerReaction({
+      emoji,
+      selected,
+      accessibilityLabel,
+      testID,
+      onSelect: handleSelect,
+    });
+  }, [accessibilityLabel, emoji, reactionsCollector, selected, testID]);
+
+  return null;
+}
+HoldMenuReaction.displayName = "HoldMenu.Reaction";
+
+function HoldMenuMoreReactions({
+  onSelect,
+  onPress,
+  accessibilityLabel,
+  testID,
+}: HoldMenuMoreReactionsProps): null {
+  const reactionsCollector = useContext(ReactionsCollectorContext);
+  const hasSelect = typeof onSelect === "function";
+  const hasPress = typeof onPress === "function";
+
+  const handleSelect = useEffectEvent((emoji: string) => {
+    onSelect?.(emoji);
+  });
+  const handlePress = useEffectEvent(() => {
+    onPress?.();
+  });
+
+  useLayoutEffect(() => {
+    if (reactionsCollector === null) return;
+    return reactionsCollector.registerMore({
+      hasSelect,
+      hasPress,
+      accessibilityLabel,
+      testID,
+      onSelect: hasSelect ? handleSelect : null,
+      onPress: hasPress ? handlePress : null,
+    });
+  }, [accessibilityLabel, hasPress, hasSelect, reactionsCollector, testID]);
+
+  return null;
+}
+HoldMenuMoreReactions.displayName = "HoldMenu.MoreReactions";
+
+function HoldMenuActions({ accessibilityLabel, children }: HoldMenuActionsProps): ReactNode {
+  const contentCollector = useContext(ContentCollectorContext);
+  const [collector] = useState(createActionsCollector);
+
+  useLayoutEffect(() => {
+    collector.setAccessibilityLabel(accessibilityLabel);
+  }, [accessibilityLabel, collector]);
+
+  useLayoutEffect(() => {
+    if (contentCollector === null) return;
+    return contentCollector.registerActions(collector);
+  }, [collector, contentCollector]);
+
+  return <ActionsCollectorContext value={collector}>{children}</ActionsCollectorContext>;
+}
+HoldMenuActions.displayName = "HoldMenu.Actions";
+
+function HoldMenuGroup({ children }: HoldMenuGroupProps): ReactNode {
+  const actionsCollector = useContext(ActionsCollectorContext);
+  const [collector] = useState(createGroupCollector);
+
+  useLayoutEffect(() => {
+    if (actionsCollector === null) return;
+    return actionsCollector.registerGroup(collector.items);
+  }, [actionsCollector, collector]);
+
+  return <GroupCollectorContext value={collector}>{children}</GroupCollectorContext>;
+}
+HoldMenuGroup.displayName = "HoldMenu.Group";
+
+function HoldMenuItem({
+  onSelect,
+  destructive = false,
+  disabled = false,
+  testID,
+  children,
+}: HoldMenuItemProps): ReactNode {
+  const groupCollector = useContext(GroupCollectorContext);
+  const actionsCollector = useContext(ActionsCollectorContext);
+  const [itemCollector] = useState(createItemCollector);
+
+  const handleSelect = useEffectEvent(() => {
+    onSelect();
+  });
+
+  useLayoutEffect(() => {
+    const icon = itemCollector.getIcon();
+    const entry: CollectedActionEntry = {
+      title: itemCollector.getTitle(),
+      iosIcon: icon?.ios,
+      androidFontFamily: icon?.android?.fontFamily,
+      androidGlyph: icon?.android?.glyph,
+      androidAutoMirrored: icon?.android?.autoMirrored,
+      destructive,
+      disabled,
+      testID,
+      onSelect: handleSelect,
+    };
+    const unlink = itemCollector.linkEntry(entry);
+
+    const unregister =
+      groupCollector !== null
+        ? groupCollector.registerItem(entry)
+        : actionsCollector !== null
+          ? actionsCollector.registerItem(entry)
+          : undefined;
+
+    return () => {
+      unlink();
+      unregister?.();
+    };
+  }, [actionsCollector, destructive, disabled, groupCollector, itemCollector, testID]);
+
+  return <ItemCollectorContext value={itemCollector}>{children}</ItemCollectorContext>;
+}
+HoldMenuItem.displayName = "HoldMenu.Item";
+
+function HoldMenuItemTitle({ children }: HoldMenuItemTitleProps): null {
+  const itemCollector = useContext(ItemCollectorContext);
+  const text = extractText(children);
+
+  useLayoutEffect(() => {
+    if (itemCollector === null) return;
+    itemCollector.setTitle(text);
+    return () => {
+      itemCollector.setTitle("");
+    };
+  }, [itemCollector, text]);
+
+  return null;
+}
+HoldMenuItemTitle.displayName = "HoldMenu.ItemTitle";
+
+function HoldMenuItemIcon({ ios, android }: HoldMenuItemIconProps): null {
+  const itemCollector = useContext(ItemCollectorContext);
+  const androidFontFamily = android?.fontFamily;
+  const androidGlyph = android?.glyph;
+  const androidAutoMirrored = android?.autoMirrored;
+
+  useLayoutEffect(() => {
+    if (itemCollector === null) return;
+    itemCollector.setIcon({
+      ios,
+      android:
+        androidFontFamily !== undefined && androidGlyph !== undefined
+          ? {
+              fontFamily: androidFontFamily,
+              glyph: androidGlyph,
+              autoMirrored: androidAutoMirrored,
+            }
+          : undefined,
+    });
+    return () => {
+      itemCollector.setIcon(null);
+    };
+  }, [androidAutoMirrored, androidFontFamily, androidGlyph, ios, itemCollector]);
+
+  return null;
+}
+HoldMenuItemIcon.displayName = "HoldMenu.ItemIcon";
+
+export const HoldMenu = {
   Root: HoldMenuRoot,
   Trigger: HoldMenuTrigger,
+  Content: HoldMenuContent,
   Reactions: HoldMenuReactions,
+  Reaction: HoldMenuReaction,
+  MoreReactions: HoldMenuMoreReactions,
   Actions: HoldMenuActions,
-  Section: HoldMenuSection,
+  Group: HoldMenuGroup,
   Item: HoldMenuItem,
-});
+  ItemTitle: HoldMenuItemTitle,
+  ItemIcon: HoldMenuItemIcon,
+} as const;

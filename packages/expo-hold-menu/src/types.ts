@@ -1,216 +1,132 @@
-import type { ComponentRef, ReactNode, Ref, RefObject } from "react";
-import type { ColorValue, StyleProp, View, ViewProps, ViewStyle } from "react-native";
+import type { CSSProperties, ReactNode, Ref, RefObject } from "react";
+import type { ViewProps } from "react-native";
 
-export interface HoldMenuColorTokens {
-  surface: ColorValue;
-  surfaceBorder: ColorValue;
-  text: ColorValue;
-  secondaryText: ColorValue;
-  destructive: ColorValue;
-  highlight: ColorValue;
-  reactionSelected: ColorValue;
-  separator: ColorValue;
-  scrim: ColorValue;
+export type HoldMenuAlign = "start" | "end";
+
+export interface HoldMenuOpenOptions {
+  /**
+   * Element to anchor the popover to on Web (for example a hover pill button).
+   * Ignored on iOS and Android, where the lifted trigger is always the anchor.
+   */
+  anchorRef?: RefObject<Element | null> | undefined;
 }
-
-export interface HoldMenuTheme {
-  colorScheme?: "system" | "light" | "dark" | undefined;
-  androidDynamicColor?: boolean | undefined;
-  colors?:
-    | {
-        light?: Partial<HoldMenuColorTokens> | undefined;
-        dark?: Partial<HoldMenuColorTokens> | undefined;
-      }
-    | undefined;
-  backdrop?:
-    | {
-        kind?: "platform" | "blur" | "scrim" | "none" | undefined;
-        iosBlurStyle?:
-          | "systemUltraThinMaterial"
-          | "systemThinMaterial"
-          | "systemMaterial"
-          | "systemThickMaterial"
-          | undefined;
-        androidBlurRadius?: number | undefined;
-      }
-    | undefined;
-  radii?:
-    | {
-        panel?: number | undefined;
-        bar?: number | undefined;
-      }
-    | undefined;
-  typography?:
-    | {
-        fontFamily?: string | undefined;
-        titleSize?: number | undefined;
-        subtitleSize?: number | undefined;
-        emojiSize?: number | undefined;
-        maxFontSizeMultiplier?: number | undefined;
-      }
-    | undefined;
-  haptics?:
-    | {
-        enabled?: boolean | undefined;
-      }
-    | undefined;
-}
-
-export type BuiltInAndroidIcon =
-  | "reply"
-  | "forward"
-  | "copy"
-  | "edit"
-  | "delete"
-  | "pin"
-  | "unpin"
-  | "share"
-  | "info"
-  | "report"
-  | "save"
-  | "select"
-  | "more"
-  | "add"
-  | "check";
-
-export type AndroidIcon =
-  | BuiltInAndroidIcon
-  | { symbol: string; fontFamily?: string; mirrorInRTL?: boolean }
-  | { drawable: string; mirrorInRTL?: boolean };
-
-export interface MenuIcon {
-  ios?: string;
-  android?: AndroidIcon;
-  web?: ReactNode;
-}
-
-export interface HoldMenuAction {
-  id: string;
-  title: string;
-  subtitle?: string | undefined;
-  icon?: MenuIcon | undefined;
-  role?: "default" | "destructive" | undefined;
-  disabled?: boolean | undefined;
-  checked?: boolean | undefined;
-  /** Invoked after the overlay closes and immediately before `onClose("picked")`. */
-  onPress: () => void;
-}
-
-export interface HoldMenuActionSection {
-  id: string;
-  title?: string | undefined;
-  items: readonly HoldMenuAction[];
-}
-
-export type HoldMenuActionEntry = HoldMenuAction | HoldMenuActionSection;
-
-export interface HoldMenuReactionSelection {
-  kind: "emoji";
-  emoji: string;
-}
-
-export interface HoldMenuReactionsConfig {
-  emojis: readonly string[];
-  selected?: readonly string[] | undefined;
-  moreButton?: "native" | "callback" | "none" | undefined;
-  /** Invoked after the overlay closes and immediately before `onClose("picked")`. */
-  onSelect: (selection: HoldMenuReactionSelection) => void;
-  /** Invoked after the overlay closes and immediately before `onClose("picked")` when `moreButton="callback"`. */
-  onMorePress?: (() => void) | undefined;
-}
-
-export interface HoldMenuConfig {
-  actions?: readonly HoldMenuActionEntry[] | undefined;
-  reactions?: HoldMenuReactionsConfig | null | undefined;
-}
-
-export type HoldMenuSource =
-  | {
-      actions?: readonly HoldMenuActionEntry[] | undefined;
-      reactions?: HoldMenuReactionsConfig | null | undefined;
-      getMenu?: never;
-    }
-  | {
-      getMenu: () => HoldMenuConfig | null;
-      actions?: never;
-      reactions?: never;
-    };
-
-export type HoldMenuWrapperProps = Omit<ViewProps, "style"> & {
-  /** Layout styling on the wrapper; avoid `transform`, which is owned by the native press-shrink. */
-  style?: StyleProp<Omit<ViewStyle, "transform">>;
-};
-
-export type HoldMenuCloseReason = "picked" | "dismissed" | "cancelled";
-
-export type HoldMenuFocusTarget =
-  | RefObject<ComponentRef<typeof View> | null>
-  | (() => ComponentRef<typeof View> | null);
-
-export type HoldMenuProps = HoldMenuWrapperProps &
-  HoldMenuSource & {
-    /** Required unique identity for list recycling safety (FlatList, FlashList, LegendList). */
-    itemKey: string;
-    /** Semantic horizontal alignment (resolved against I18nManager.isRTL). Default: "leading". */
-    alignment?: "leading" | "trailing" | undefined;
-    disabled?: boolean | undefined;
-    theme?: Partial<HoldMenuTheme> | undefined;
-    returnFocusRef?: HoldMenuFocusTarget | undefined;
-    onHoldStart?: (() => void) | undefined;
-    onOpen?: (() => void) | undefined;
-    onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
-    ref?: Ref<HoldMenuHandle> | undefined;
-    children: ReactNode;
-  };
 
 export interface HoldMenuHandle {
-  open: () => Promise<boolean>;
+  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
   close: () => Promise<boolean>;
 }
 
-export interface HoldMenuKeyboardAdapter {
-  isVisible: () => boolean;
-  dismiss: () => Promise<void>;
-  pauseForEmojiKeyboard?: (() => Promise<() => void | Promise<void>>) | undefined;
+export interface HoldMenuContextValue {
+  isOpen: boolean;
+  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
 }
 
-export interface HoldMenuLabels {
-  closeMenu: string;
-  moreEmoji: string;
-  reactWith: (emoji: string) => string;
-  moreAction: string;
+export interface HoldMenuTriggerRenderProps {
+  isOpen: boolean;
+  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
 }
 
-export interface HoldMenuProviderProps {
-  theme?: HoldMenuTheme | undefined;
-  keyboardAdapter?: HoldMenuKeyboardAdapter | undefined;
-  androidIconFont?: string | undefined;
-  labels?: Partial<HoldMenuLabels> | undefined;
+export interface HoldMenuAndroidIcon {
+  /** Registered font family name (for example loaded with expo-font). */
+  fontFamily: string;
+  /** Material Symbols ligature name or glyph string. */
+  glyph: string;
+  /** Mirror horizontally in RTL layouts (for example reply / forward arrows). */
+  autoMirrored?: boolean | undefined;
+}
+
+export interface HoldMenuWebStyleProps {
+  /** CSS class name applied on Web. Ignored on iOS and Android. */
+  className?: string | undefined;
+  /** Inline CSS style applied on Web. Ignored on iOS and Android. */
+  style?: CSSProperties | undefined;
+}
+
+export interface HoldMenuRootProps {
+  /**
+   * Optional identity key for virtualized / recycling lists (LegendList, FlashList).
+   * If this changes while pressing or open, the active menu cancels with a fade.
+   */
+  recyclingKey?: string | undefined;
+  /** Called with `true` when the menu finishes opening and `false` after it closes. */
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  /** Imperative ref with `open(options?)` and `close()`. */
+  ref?: Ref<HoldMenuHandle> | undefined;
   children: ReactNode;
 }
 
-export interface HoldSurfaceFrame {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
+  /** Disables hold gesture, press shrink, haptic, and programmatic open. */
+  disabled?: boolean | undefined;
+  /** CSS class name applied on Web. Ignored on iOS and Android. */
+  className?: string | undefined;
+  children: ReactNode | ((props: HoldMenuTriggerRenderProps) => ReactNode);
 }
 
-export interface HoldSurfaceFingerEvent {
-  x: number;
-  y: number;
-}
-
-export interface HoldSurfaceProps extends HoldMenuWrapperProps {
-  itemKey: string;
-  disabled?: boolean;
-  hideSourceWhileHeld?: boolean;
-  /** Opt-in: emits finger coordinates while held (1–2 frames JS latency). Default: false. */
-  trackFinger?: boolean;
-  onHoldStart?: (event: { itemKey: string; frame: HoldSurfaceFrame }) => void;
-  onFingerMove?: (event: HoldSurfaceFingerEvent) => void;
-  onFingerRelease?: (event: { x: number | null; y: number | null }) => void;
-  onClose?: (reason: HoldMenuCloseReason) => void;
-  ref?: Ref<HoldMenuHandle>;
+export interface HoldMenuContentProps extends HoldMenuWebStyleProps {
+  /** Horizontal alignment relative to the trigger (RTL-aware). Defaults to `"start"`. */
+  align?: HoldMenuAlign | undefined;
+  testID?: string | undefined;
   children: ReactNode;
+}
+
+export interface HoldMenuReactionsProps extends HoldMenuWebStyleProps {
+  accessibilityLabel?: string | undefined;
+  children: ReactNode;
+}
+
+export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
+  emoji: string;
+  onSelect: () => void;
+  selected?: boolean | undefined;
+  accessibilityLabel?: string | undefined;
+  testID?: string | undefined;
+}
+
+interface HoldMenuMoreReactionsBaseProps extends HoldMenuWebStyleProps {
+  /** Required localized accessibility label for the "+" button. */
+  accessibilityLabel: string;
+  testID?: string | undefined;
+}
+
+export type HoldMenuMoreReactionsProps =
+  | (HoldMenuMoreReactionsBaseProps & {
+      /** Receives an emoji picked from the native iOS emoji keyboard or Android picker sheet. */
+      onSelect: (emoji: string) => void;
+      /** Fallback on Web or iOS without an emoji keyboard; if passed alone, handles "+" everywhere. */
+      onPress?: (() => void) | undefined;
+    })
+  | (HoldMenuMoreReactionsBaseProps & {
+      onSelect?: ((emoji: string) => void) | undefined;
+      onPress: () => void;
+    });
+
+export interface HoldMenuActionsProps extends HoldMenuWebStyleProps {
+  accessibilityLabel?: string | undefined;
+  children: ReactNode;
+}
+
+export interface HoldMenuGroupProps extends HoldMenuWebStyleProps {
+  children: ReactNode;
+}
+
+export interface HoldMenuItemProps extends HoldMenuWebStyleProps {
+  onSelect: () => void;
+  destructive?: boolean | undefined;
+  disabled?: boolean | undefined;
+  testID?: string | undefined;
+  children: ReactNode;
+}
+
+export interface HoldMenuItemTitleProps extends HoldMenuWebStyleProps {
+  children: ReactNode;
+}
+
+export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
+  /** SF Symbol name on iOS. */
+  ios?: string | undefined;
+  /** Font glyph icon on Android. */
+  android?: HoldMenuAndroidIcon | undefined;
+  /** Icon node rendered on Web. */
+  children?: ReactNode | undefined;
 }

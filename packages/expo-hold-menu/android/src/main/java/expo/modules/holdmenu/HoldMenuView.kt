@@ -11,16 +11,13 @@ import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RenderEffect
 import android.graphics.RenderNode
-import android.graphics.Shader
 import android.hardware.HardwareBuffer
 import android.media.ImageReader
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.PixelCopy
@@ -28,10 +25,16 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import com.facebook.react.uimanager.ReactOverflowView
@@ -45,33 +48,33 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Native Android wrapper around the wrapped item (powers both <HoldMenu> and <HoldSurface>).
- * Derives host window/container from its own rootView (works inside RN <Modal> Dialog windows),
- * handles multi-touch cancellation, TalkBack ACTION_LONG_CLICK, full-matrix rect mapping,
- * bounded HardwareRenderer strip capture, and SurfaceView PixelCopy compositing.
+ * Native Android wrapper around the trigger element.
+ * Hosts children inside an inner container so press-shrink and source hiding never collide
+ * with user-supplied `style.transform` or `opacity`. Owns system long-press & secondary-click
+ * recognition, TalkBack ACTION_LONG_CLICK, native IME dismissal before lift, bounded
+ * HardwareRenderer strip capture, SurfaceView PixelCopy compositing, and overlay lifecycle.
  */
 class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-  var itemKey: String = ""
+  var recyclingKey: String = ""
     set(value) {
       if (field != value) handleRecycle()
       field = value
     }
-  var alignRight: Boolean = false
-  var rtl: Boolean = false
   var disabled: Boolean = false
-  var lazyMenu: Boolean = false
-  var headless: Boolean = false
-  var hideSourceWhileHeld: Boolean = false
-  var trackFinger: Boolean = false
-  var hapticsEnabled: Boolean = true
-  var declarativePayload: HoldMenuPayloadRecord? = null
 
   private val onHoldStart by EventDispatcher()
   private val onOpen by EventDispatcher()
   private val onPick by EventDispatcher()
   private val onClose by EventDispatcher()
-  private val onFingerMove by EventDispatcher()
-  private val onFingerRelease by EventDispatcher()
+
+  private val content = object : FrameLayout(context) {
+    init {
+      clipChildren = false
+      clipToPadding = false
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+  }
 
   private sealed interface Stage {
     data object Resting : Stage
@@ -80,39 +83,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       val holdToken: Long,
       var finger: Pair<Float, Float>?,
       var payload: HoldMenuPayloadRecord?,
-      var atRestReady: Boolean,
-      var atRestCap: Runnable?,
+      var keyboardReady: Boolean,
+      var keyboardCap: Runnable?,
       val hardTimeout: Runnable,
     ) : Stage
-    class HeadlessActive(val holdToken: Long, var fingerDown: Boolean) : Stage
     class Open(val holdToken: Long, val overlay: HoldMenuOverlay, var fingerDown: Boolean) : Stage
   }
 
   private var stage: Stage = Stage.Resting
   private var coordinatorToken: Long? = null
-  private var activeItemKey: String = ""
-  private var sourceHidden: Boolean = false
-  private var savedSourceAlpha: Float = 1f
-
-  private fun hideSource() {
-    if (sourceHidden) return
-    savedSourceAlpha = alpha
-    sourceHidden = true
-    alpha = 0f
-  }
-
-  private fun restoreSource() {
-    if (!sourceHidden) return
-    sourceHidden = false
-    alpha = savedSourceAlpha
-  }
-
-  private fun rawToWindowDp(rawX: Float, rawY: Float): Pair<Double, Double> {
-    val origin = IntArray(2)
-    rootView.getLocationOnScreen(origin)
-    val density = resources.displayMetrics.density.toDouble().coerceAtLeast(1.0)
-    return ((rawX - origin[0]) / density) to ((rawY - origin[1]) / density)
-  }
+  private var imeLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+  private var imeRootView: View? = null
 
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
@@ -120,10 +101,39 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   init {
     clipChildren = false
+    clipToPadding = false
     isLongClickable = true
+    super.addView(
+      content,
+      0,
+      LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+    )
   }
 
-  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+  // MARK: - GroupView Inner Container Delegation
+
+  val contentChildCount: Int get() = content.childCount
+
+  fun addContentChild(child: View, index: Int) {
+    val safeIndex = index.coerceIn(0, content.childCount)
+    content.addView(child, safeIndex)
+  }
+
+  fun getContentChildAt(index: Int): View? = content.getChildAt(index)
+
+  fun removeContentChildAt(index: Int) {
+    if (index in 0 until content.childCount) {
+      content.removeViewAt(index)
+    }
+  }
+
+  fun removeContentChild(child: View) {
+    content.removeView(child)
+  }
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    content.layout(0, 0, right - left, bottom - top)
+  }
 
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
     super.onInitializeAccessibilityNodeInfo(info)
@@ -177,29 +187,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         return true
       }
 
-      is Stage.HeadlessActive -> {
-        if (!now.fingerDown) return super.dispatchTouchEvent(event)
-        when (event.actionMasked) {
-          MotionEvent.ACTION_MOVE ->
-            if (trackFinger) {
-              val (wx, wy) = rawToWindowDp(event.rawX, event.rawY)
-              onFingerMove(mapOf("x" to wx, "y" to wy))
-            }
-          MotionEvent.ACTION_UP -> {
-            now.fingerDown = false
-            val (wx, wy) = rawToWindowDp(event.rawX, event.rawY)
-            onFingerRelease(mapOf("x" to wx, "y" to wy))
-            resetToResting("dismissed")
-          }
-          MotionEvent.ACTION_CANCEL -> {
-            now.fingerDown = false
-            onFingerRelease(emptyMap())
-            resetToResting("cancelled")
-          }
-        }
-        return true
-      }
-
       is Stage.Open -> {
         if (!now.fingerDown) return super.dispatchTouchEvent(event)
         when (event.actionMasked) {
@@ -232,8 +219,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val clip = Rect(hostRect)
     var cursor = parent
     while (cursor is ViewGroup && cursor !== hostContainer) {
-      // React Native's ReactScrollView and ReactViewGroup set clipChildren = false and clip via
-      // ReactOverflowView.overflow ("hidden" | "scroll"), so check both RN overflow and Android view clipping.
       val overflowClips = (cursor as? ReactOverflowView)?.overflow.let {
         it == "hidden" || it == "scroll"
       }
@@ -252,27 +237,45 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return clip
   }
 
+  private fun computePressedScale(frame: Rect, clip: Rect?): Float {
+    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val visW = if (clip != null) {
+      (minOf(frame.right, clip.right) - maxOf(frame.left, clip.left)).coerceAtLeast(0)
+    } else {
+      frame.width()
+    }
+    val visH = if (clip != null) {
+      (minOf(frame.bottom, clip.bottom) - maxOf(frame.top, clip.top)).coerceAtLeast(0)
+    } else {
+      frame.height()
+    }
+    val longestDp = maxOf(visW, visH, 1) / density
+    return 1f - min(0.04f, 12f / longestDp)
+  }
+
   private fun animatePress(down: Boolean) {
     if (stage !is Stage.Pressing && stage !is Stage.Resting) return
-    if (down && height > 0) {
-      pivotX = width / 2f
+    var targetScale = 1f
+    if (down && content.height > 0 && content.width > 0) {
+      content.pivotX = content.width / 2f
       val host = resolveHost()
+      val frame = computeWindowFrame()
       if (host != null) {
-        val frame = computeWindowFrame()
         val clip = computeSourceClipRect(host.container)
         val visibleTop = maxOf(frame.top, clip.top)
         val visibleBottom = minOf(frame.bottom, clip.bottom)
-        pivotY = if (visibleBottom > visibleTop) {
-          ((visibleTop + visibleBottom) / 2f - frame.top).coerceIn(0f, height.toFloat())
+        content.pivotY = if (visibleBottom > visibleTop) {
+          ((visibleTop + visibleBottom) / 2f - frame.top).coerceIn(0f, content.height.toFloat())
         } else {
-          height / 2f
+          content.height / 2f
         }
+        targetScale = computePressedScale(frame, clip)
       } else {
-        pivotY = height / 2f
+        content.pivotY = content.height / 2f
+        targetScale = computePressedScale(frame, null)
       }
     }
-    val scale = if (down) PRESSED_SCALE else 1f
-    animate().scaleX(scale).scaleY(scale).setDuration(200).start()
+    content.animate().scaleX(targetScale).scaleY(targetScale).setDuration(200).start()
   }
 
   private fun grab(event: MotionEvent) {
@@ -284,7 +287,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     cancel.recycle()
   }
 
-  // MARK: - Imperative & Prop Entrypoints
+  // MARK: - Imperative Entrypoints
 
   fun openProgrammatically(): Boolean = begin(null)
 
@@ -295,13 +298,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       true
     }
     is Stage.Waiting -> {
-      now.atRestCap?.let { removeCallbacks(it) }
+      now.keyboardCap?.let { removeCallbacks(it) }
       removeCallbacks(now.hardTimeout)
-      resetToResting("dismissed")
-      true
-    }
-    is Stage.HeadlessActive -> {
-      resetToResting("dismissed")
+      resetToResting(emitClose = true)
       true
     }
     is Stage.Open -> {
@@ -310,80 +309,69 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
-  fun back() {
-    when (val now = stage) {
-      is Stage.Open -> now.overlay.back()
-      is Stage.Waiting -> {
-        now.atRestCap?.let { removeCallbacks(it) }
-        removeCallbacks(now.hardTimeout)
-        resetToResting("dismissed")
-      }
-      is Stage.HeadlessActive -> resetToResting("dismissed")
-      is Stage.Resting, is Stage.Pressing -> Unit
-    }
-  }
-
-  fun cancelHold() {
-    when (val now = stage) {
-      is Stage.Waiting -> {
-        now.atRestCap?.let { removeCallbacks(it) }
-        removeCallbacks(now.hardTimeout)
-        resetToResting("cancelled")
-      }
-      is Stage.HeadlessActive -> resetToResting("cancelled")
-      is Stage.Resting, is Stage.Pressing, is Stage.Open -> Unit
-    }
-  }
-
-  fun setAtRest(atRest: Boolean) {
+  fun cancelHold(token: Long) {
     val waiting = stage as? Stage.Waiting ?: return
-    if (!atRest || waiting.atRestReady) return
-    waiting.atRestReady = true
-    waiting.atRestCap?.let { removeCallbacks(it) }
-    waiting.atRestCap = null
-    if (waiting.payload != null) {
-      post { presentIfReady(waiting.holdToken) }
-    }
+    if (token != 0L && waiting.holdToken != token) return
+    waiting.keyboardCap?.let { removeCallbacks(it) }
+    removeCallbacks(waiting.hardTimeout)
+    resetToResting(emitClose = true)
   }
 
-  fun setMenuPayload(payload: HoldMenuPayloadRecord) {
+  fun present(payload: HoldMenuPayloadRecord) {
     val waiting = stage as? Stage.Waiting ?: return
     if (payload.token != 0.0 && payload.token.toLong() != waiting.holdToken) return
     waiting.payload = payload
-    if (waiting.atRestReady) {
-      waiting.atRestCap?.let { removeCallbacks(it) }
-      waiting.atRestCap = null
-      post { presentIfReady(waiting.holdToken) }
-    } else if (waiting.atRestCap == null) {
-      val cap = Runnable { presentIfReady(waiting.holdToken) }
-      waiting.atRestCap = cap
-      postDelayed(cap, AT_REST_CAP_MS)
+    if (waiting.keyboardReady) {
+      postOnAnimation { presentIfReady(waiting.holdToken) }
     }
   }
 
   // MARK: - Lifecycle
 
+  private fun clearImeListener() {
+    val listener = imeLayoutListener ?: return
+    imeLayoutListener = null
+    val rv = imeRootView
+    imeRootView = null
+    if (rv != null && rv.viewTreeObserver.isAlive) {
+      rv.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+    }
+  }
+
+  private fun isImeVisible(): Boolean {
+    val insets = rootWindowInsets ?: return false
+    return WindowInsetsCompat.toWindowInsetsCompat(insets, this).isVisible(WindowInsetsCompat.Type.ime())
+  }
+
+  private fun hideIme(hostWindow: Window?) {
+    if (hostWindow != null) {
+      WindowInsetsControllerCompat(hostWindow, this).hide(WindowInsetsCompat.Type.ime())
+    }
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(windowToken, 0)
+  }
+
   private fun handleRecycle() {
     when (val now = stage) {
       is Stage.Resting -> {
-        animate().cancel()
-        scaleX = 1f
-        scaleY = 1f
-        restoreSource()
+        content.animate().cancel()
+        content.scaleX = 1f
+        content.scaleY = 1f
+        content.alpha = 1f
       }
       is Stage.Pressing -> stopPressing(now)
       is Stage.Waiting -> {
-        now.atRestCap?.let { removeCallbacks(it) }
+        now.keyboardCap?.let { removeCallbacks(it) }
         removeCallbacks(now.hardTimeout)
-        resetToResting("cancelled")
+        resetToResting(emitClose = true)
       }
-      is Stage.HeadlessActive -> resetToResting("cancelled")
       is Stage.Open -> now.overlay.close(null, fade = true)
     }
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    clearImeListener()
     when (val now = stage) {
       is Stage.Resting -> {
         releaseCoordinator()
@@ -394,26 +382,24 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         removeCallbacks(shrinkRunnable)
       }
       is Stage.Waiting -> {
-        now.atRestCap?.let { removeCallbacks(it) }
+        now.keyboardCap?.let { removeCallbacks(it) }
         removeCallbacks(now.hardTimeout)
       }
-      is Stage.HeadlessActive -> Unit
       is Stage.Open -> now.overlay.removeNow()
     }
-    resetToResting("cancelled")
+    resetToResting(emitClose = true)
   }
 
-  private fun resetToResting(reason: String?) {
-    animate().cancel()
-    scaleX = 1f
-    scaleY = 1f
-    restoreSource()
+  private fun resetToResting(emitClose: Boolean) {
+    clearImeListener()
+    content.animate().cancel()
+    content.scaleX = 1f
+    content.scaleY = 1f
+    content.alpha = 1f
     stage = Stage.Resting
     releaseCoordinator()
-    val closingKey = activeItemKey.ifEmpty { itemKey }
-    activeItemKey = ""
-    if (reason != null) {
-      onClose(mapOf("itemKey" to closingKey, "reason" to reason))
+    if (emitClose) {
+      onClose(emptyMap())
     }
   }
 
@@ -424,87 +410,102 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun begin(finger: Pair<Float, Float>?): Boolean {
-    if (disabled || stage is Stage.Waiting || stage is Stage.Open || stage is Stage.HeadlessActive || !isAttachedToWindow) {
+    if (disabled || stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
       return false
     }
     val token = HoldMenuCoordinator.tryAcquire(this) ?: return false
     coordinatorToken = token
-    activeItemKey = itemKey
 
-    if (finger != null && hapticsEnabled) {
-      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    }
-
-    val frame = computeWindowFrame()
-    val density = resources.displayMetrics.density.toDouble()
-    val framePayload = mapOf(
-      "x" to frame.left / density,
-      "y" to frame.top / density,
-      "width" to frame.width() / density,
-      "height" to frame.height() / density,
-    )
-
-    if (headless) {
-      stage = Stage.HeadlessActive(holdToken = token, fingerDown = finger != null)
-      if (hideSourceWhileHeld) hideSource()
-      onHoldStart(mapOf("itemKey" to itemKey, "token" to token.toDouble(), "frame" to framePayload))
-      return true
-    }
-
-    val initialPayload = if (lazyMenu) null else declarativePayload
     val hardTimeout = Runnable {
       val current = stage as? Stage.Waiting ?: return@Runnable
       if (current.holdToken != token) return@Runnable
-      Log.w(TAG, "getMenu() did not resolve within 1.0s for itemKey='$itemKey'; aborting hold.")
-      resetToResting("cancelled")
+      resetToResting(emitClose = true)
     }
-    val atRestCap = if (initialPayload != null) {
-      Runnable { presentIfReady(token) }.also { postDelayed(it, AT_REST_CAP_MS) }
-    } else {
-      null
+
+    var keyboardReady = true
+    var keyboardCap: Runnable? = null
+    if (isImeVisible()) {
+      keyboardReady = false
+      val host = resolveHost()
+      hideIme(host?.window)
+      val cap = Runnable { markKeyboardReady(token) }
+      keyboardCap = cap
+      postDelayed(cap, KEYBOARD_DISMISS_CAP_MS)
+
+      val rv = rootView
+      val listener = ViewTreeObserver.OnGlobalLayoutListener {
+        if (!isImeVisible()) {
+          markKeyboardReady(token)
+        }
+      }
+      imeRootView = rv
+      imeLayoutListener = listener
+      rv.viewTreeObserver.addOnGlobalLayoutListener(listener)
     }
 
     stage = Stage.Waiting(
       holdToken = token,
       finger = finger,
-      payload = initialPayload,
-      atRestReady = false,
-      atRestCap = atRestCap,
+      payload = null,
+      keyboardReady = keyboardReady,
+      keyboardCap = keyboardCap,
       hardTimeout = hardTimeout,
     )
-    postDelayed(hardTimeout, LAZY_MENU_TIMEOUT_MS)
-    onHoldStart(mapOf("itemKey" to itemKey, "token" to token.toDouble(), "frame" to framePayload))
+    postDelayed(hardTimeout, PRESENT_TIMEOUT_MS)
+    onHoldStart(mapOf("token" to token.toDouble()))
     return true
+  }
+
+  private fun markKeyboardReady(expectedToken: Long) {
+    val waiting = stage as? Stage.Waiting ?: return
+    if (waiting.holdToken != expectedToken || waiting.keyboardReady) return
+    waiting.keyboardReady = true
+    waiting.keyboardCap?.let { removeCallbacks(it) }
+    waiting.keyboardCap = null
+    clearImeListener()
+    if (waiting.payload != null) {
+      postOnAnimation { presentIfReady(expectedToken) }
+    }
   }
 
   private fun presentIfReady(expectedToken: Long) {
     val waiting = stage as? Stage.Waiting ?: return
-    if (waiting.holdToken != expectedToken) return
+    if (waiting.holdToken != expectedToken || !waiting.keyboardReady) return
     val payload = waiting.payload ?: return
-    waiting.atRestCap?.let { removeCallbacks(it) }
+    waiting.keyboardCap?.let { removeCallbacks(it) }
     removeCallbacks(waiting.hardTimeout)
+    clearImeListener()
 
     val host = resolveHost()
     if (host == null || !isAttachedToWindow) {
-      resetToResting("cancelled")
+      resetToResting(emitClose = true)
       return
     }
 
-    val offer = HoldMenuOffer.from(payload, alignRight, rtl)
+    val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+    val offer = HoldMenuOffer.from(payload, rtl)
     if (offer.isEmpty) {
-      resetToResting("cancelled")
+      resetToResting(emitClose = true)
       return
     }
 
-    val shownScale = scaleX
-    val shownPivotYFraction = if (height > 0) (pivotY / height.toFloat()).coerceIn(0f, 1f) else 0.5f
-    animate().cancel()
+    if (waiting.finger != null) {
+      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
 
-    val frame = computeUnscaledWindowFrame()
+    val previousFocus = host.container.findFocus()
+
+    val shownScale = content.scaleX
+    val shownPivotYFraction = if (content.height > 0) {
+      (content.pivotY / content.height.toFloat()).coerceIn(0f, 1f)
+    } else {
+      0.5f
+    }
+    content.animate().cancel()
+
+    val frame = computeWindowFrame()
     val sourceClip = computeSourceClipRect(host.container)
     val windowHeightPx = host.container.height.coerceAtLeast(1)
-    // Cap capture only at truly extreme heights (> 4 strips, 16,384 px) while always covering at
-    // least everything currently visible on screen plus the top slice needed by `cut`.
     val neededHeightPx = maxOf(
       ceil(windowHeightPx / HoldMenuLayoutOptions.DEFAULT.minScale).toInt(),
       maxOf(0, -frame.top) + windowHeightPx,
@@ -519,26 +520,20 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps ->
       if (stage !== waiting) return@capturePicture
       if (bitmaps.isEmpty()) {
-        resetToResting("cancelled")
+        resetToResting(emitClose = true)
         return@capturePicture
       }
-      val wantsBlur = offer.theme.backdropKind == "platform" || offer.theme.backdropKind == "blur"
-      val blurredBackdrop = if (Build.VERSION.SDK_INT >= 31 && wantsBlur) {
-        val radiusPx = offer.theme.blurRadiusDp * resources.displayMetrics.density
-        runCatching { renderBlurredBackdropApi31(host.blurTarget, radiusPx) }.getOrNull()
-      } else {
-        null
-      }
+      val themeContext = host.activity ?: host.container.context
       val overlay = HoldMenuOverlay(
         context = context,
+        themeContext = themeContext,
         hostContainer = host.container,
-        blurTarget = host.blurTarget,
+        contentRoot = host.contentRoot,
         fallbackLifecycleOwner = host.activity as? LifecycleOwner,
         fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
         from = frame,
         sourceClip = sourceClip,
         picture = bitmaps,
-        blurredBackdrop = blurredBackdrop,
         shownScale = shownScale,
         shownPivotYFraction = shownPivotYFraction,
         offer = offer,
@@ -547,66 +542,63 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         restingClip = { if (isAttachedToWindow) computeSourceClipRect(host.container) else null },
         ready = {
           if ((stage as? Stage.Open)?.holdToken == expectedToken) {
-            hideSource()
-            scaleX = 1f
-            scaleY = 1f
-            onOpen(mapOf("itemKey" to activeItemKey.ifEmpty { itemKey }))
+            content.alpha = 0f
+            content.scaleX = 1f
+            content.scaleY = 1f
+            onOpen(emptyMap())
           }
         },
-        fading = { restoreSource() },
-        closed = { picked -> overlayClosed(picked) },
+        fading = { content.alpha = 1f },
+        closed = { picked -> overlayClosed(picked, previousFocus) },
       )
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
       overlay.attach()
-
-      HoldMenuDebugHooks.closeNextAfterMs?.let { after ->
-        HoldMenuDebugHooks.closeNextAfterMs = null
-        postDelayed({ overlay.close(null) }, after)
-      }
     }
   }
 
-  private fun overlayClosed(picked: HoldMenuPick?) {
-    scaleX = 1f
-    scaleY = 1f
-    restoreSource()
+  private fun overlayClosed(picked: HoldMenuPick?, previousFocus: View?) {
+    content.scaleX = 1f
+    content.scaleY = 1f
+    content.alpha = 1f
     stage = Stage.Resting
     releaseCoordinator()
-    val closingKey = activeItemKey.ifEmpty { itemKey }
-    activeItemKey = ""
-    when (picked) {
-      is HoldMenuPick.Emoji -> {
-        onPick(mapOf("itemKey" to closingKey, "kind" to "emoji", "emoji" to picked.emoji))
-        onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
-      }
-      is HoldMenuPick.Action -> {
-        onPick(mapOf("itemKey" to closingKey, "kind" to "action", "id" to picked.id))
-        onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
-      }
-      is HoldMenuPick.More -> {
-        onPick(mapOf("itemKey" to closingKey, "kind" to "more"))
-        onClose(mapOf("itemKey" to closingKey, "reason" to "picked"))
-      }
-      null -> onClose(mapOf("itemKey" to closingKey, "reason" to "dismissed"))
+    if (previousFocus != null && previousFocus.isAttachedToWindow) {
+      previousFocus.requestFocus()
+      previousFocus.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    } else if (isAttachedToWindow) {
+      sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
     }
+    when (picked) {
+      is HoldMenuPick.Reaction -> onPick(mapOf("kind" to "reaction", "index" to picked.index))
+      is HoldMenuPick.Emoji -> onPick(mapOf("kind" to "emoji", "emoji" to picked.emoji))
+      is HoldMenuPick.Action -> onPick(mapOf("kind" to "action", "index" to picked.index))
+      is HoldMenuPick.More -> onPick(mapOf("kind" to "more"))
+      null -> Unit
+    }
+    onClose(emptyMap())
   }
 
   // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping
 
   private class HostWindow(
     val container: ViewGroup,
-    val blurTarget: View,
+    val contentRoot: View,
     val window: Window?,
     val activity: Activity?,
   )
 
   private fun resolveHost(): HostWindow? {
     val decor = rootView as? ViewGroup ?: return null
-    val content = decor.findViewById<ViewGroup>(android.R.id.content) ?: decor
-    val blurTarget = content.getChildAt(0) ?: content
+    val contentGroup = decor.findViewById<ViewGroup>(android.R.id.content) ?: decor
+    val contentRoot = contentGroup.getChildAt(0) ?: contentGroup
     val activity = appContext.currentActivity ?: findActivity(context)
     val window = if (decor === activity?.window?.decorView) activity.window else null
-    return HostWindow(container = content, blurTarget = blurTarget, window = window, activity = activity)
+    return HostWindow(
+      container = contentGroup,
+      contentRoot = contentRoot,
+      window = window,
+      activity = activity,
+    )
   }
 
   private fun findActivity(ctx: Context): Activity? {
@@ -618,24 +610,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return null
   }
 
-  /**
-   * Maps all four corners through ancestor matrices so inverted lists (scaleY = -1) and
-   * transformed containers report accurate positive-width/height window bounds.
-   */
-  private fun computeWindowFrame(): Rect = mapViewBoundsToWindow(this, includeSelfMatrix = true)
+  private fun computeWindowFrame(): Rect = mapViewBoundsToWindow(this)
 
-  /**
-   * Maps the unscaled local bounds directly through ancestor matrices without mutating `scaleX`/`scaleY`,
-   * avoiding a 0.96 -> 1.0 -> 0.96 visual pop on async capture paths.
-   */
-  private fun computeUnscaledWindowFrame(): Rect = mapViewBoundsToWindow(this, includeSelfMatrix = false)
-
-  private fun mapViewBoundsToWindow(target: View, includeSelfMatrix: Boolean = true): Rect {
+  private fun mapViewBoundsToWindow(target: View): Rect {
     val rect = RectF(0f, 0f, target.width.toFloat(), target.height.toFloat())
     val matrix = Matrix()
-    if (includeSelfMatrix) {
-      matrix.set(target.matrix)
-    }
+    matrix.set(target.matrix)
     matrix.postTranslate(target.left.toFloat(), target.top.toFloat())
     matrix.mapRect(rect)
     var current: View? = target.parent as? View
@@ -662,12 +642,14 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     hostWindow: Window?,
     done: (List<Bitmap>) -> Unit,
   ) {
-    if (width <= 0 || height <= 0) return done(emptyList())
-    val captureHeight = maxHeightPx?.let { min(height, it) } ?: height
+    val w = content.width
+    val h = content.height
+    if (w <= 0 || h <= 0) return done(emptyList())
+    val captureHeight = maxHeightPx?.let { min(h, it) } ?: h
     if (Build.VERSION.SDK_INT >= 29) {
-      val strips = runCatching { renderStripsApi29(captureHeight) }.getOrDefault(emptyList())
+      val strips = runCatching { renderStripsApi29(w, captureHeight) }.getOrDefault(emptyList())
       if (strips.isNotEmpty()) {
-        val surfaceViews = collectVisibleSurfaceViews(this)
+        val surfaceViews = collectVisibleSurfaceViews(content)
         if (surfaceViews.isEmpty()) {
           return done(strips)
         }
@@ -677,7 +659,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
     if (Build.VERSION.SDK_INT >= 26 && hostWindow != null) {
       val clippedFrame = Rect(frame.left, frame.top, frame.right, frame.top + captureHeight)
-      val bitmap = Bitmap.createBitmap(width, captureHeight, Bitmap.Config.ARGB_8888)
+      val bitmap = Bitmap.createBitmap(w, captureHeight, Bitmap.Config.ARGB_8888)
       postOnAnimation {
         PixelCopy.request(
           hostWindow,
@@ -688,7 +670,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
               done(listOf(bitmap))
             } else {
               bitmap.recycle()
-              done(drawSoftwareFallback(captureHeight))
+              done(drawSoftwareFallback(w, captureHeight))
             }
           },
           Handler(Looper.getMainLooper()),
@@ -696,49 +678,41 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       }
       return
     }
-    done(drawSoftwareFallback(captureHeight))
+    done(drawSoftwareFallback(w, captureHeight))
   }
 
-  private fun drawSoftwareFallback(captureHeight: Int): List<Bitmap> {
+  private fun drawSoftwareFallback(w: Int, captureHeight: Int): List<Bitmap> {
     return runCatching {
-      val bitmap = Bitmap.createBitmap(width, captureHeight, Bitmap.Config.ARGB_8888)
+      val bitmap = Bitmap.createBitmap(w, captureHeight, Bitmap.Config.ARGB_8888)
       val canvas = Canvas(bitmap)
-      draw(canvas)
+      content.draw(canvas)
       listOf(bitmap)
     }.getOrDefault(emptyList())
   }
 
   @androidx.annotation.RequiresApi(29)
-  private fun renderStripsApi29(captureHeight: Int): List<Bitmap> {
+  private fun renderStripsApi29(w: Int, captureHeight: Int): List<Bitmap> {
     return (0 until captureHeight step STRIP_PX).map { top ->
-      renderOneStrip(top, min(STRIP_PX, captureHeight - top)) ?: return emptyList()
+      renderOneStrip(w, top, min(STRIP_PX, captureHeight - top)) ?: return emptyList()
     }
   }
 
   @androidx.annotation.RequiresApi(29)
-  private fun renderOneStrip(
-    top: Int,
-    stripHeight: Int,
-  ): Bitmap? {
-    // Record each strip into its own fresh RenderNode rather than reusing a RenderNode across
-    // destroyed HardwareRenderer instances (which can drop subsequent strips past the first slice).
+  private fun renderOneStrip(w: Int, top: Int, stripHeight: Int): Bitmap? {
     val stripNode = RenderNode("hold-menu-strip-$top")
-    stripNode.setPosition(0, 0, width, stripHeight)
-    val canvas = stripNode.beginRecording(width, stripHeight)
+    stripNode.setPosition(0, 0, w, stripHeight)
+    val canvas = stripNode.beginRecording(w, stripHeight)
     canvas.translate(0f, -top.toFloat())
-    draw(canvas)
+    content.draw(canvas)
     stripNode.endRecording()
 
     val reader = ImageReader.newInstance(
-      width,
+      w,
       stripHeight,
       PixelFormat.RGBA_8888,
       1,
       HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
     )
-    // Use a per-strip HardwareRenderer and tear it down via destroy() without calling
-    // setSurface(null): Android 10-11 (API 29-30) libhwui dereferences nullptr inside
-    // ANativeWindow_acquire when setSurface(null) is called.
     val renderer = HardwareRenderer()
     return try {
       val surface = reader.surface
@@ -759,62 +733,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
-  @androidx.annotation.RequiresApi(31)
-  private fun renderBlurredBackdropApi31(target: View, radiusPx: Float): Bitmap? {
-    val srcW = target.width
-    val srcH = target.height
-    if (srcW <= 0 || srcH <= 0 || radiusPx < 0.5f) return null
-    val scale = 0.5f
-    val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
-    val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
-    val scaledRadius = (radiusPx * scale).coerceAtLeast(0.5f)
-
-    val node = RenderNode("hold-menu-backdrop").apply {
-      setPosition(0, 0, dstW, dstH)
-      setRenderEffect(
-        RenderEffect.createBlurEffect(scaledRadius, scaledRadius, Shader.TileMode.CLAMP),
-      )
-    }
-    val canvas = node.beginRecording(dstW, dstH)
-    canvas.scale(scale, scale)
-    rootView?.background?.draw(canvas)
-    // Exclude the lifted source item from the blurred backdrop via alpha (no visibility/focus side effects).
-    val prevAlpha = alpha
-    alpha = 0f
-    try {
-      target.draw(canvas)
-    } finally {
-      alpha = prevAlpha
-    }
-    node.endRecording()
-
-    val reader = ImageReader.newInstance(
-      dstW,
-      dstH,
-      PixelFormat.RGBA_8888,
-      1,
-      HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
-    )
-    val renderer = HardwareRenderer()
-    return try {
-      val surface = reader.surface
-      if (!surface.isValid) return null
-      renderer.setContentRoot(node)
-      renderer.setSurface(surface)
-      renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
-      reader.acquireNextImage()?.use { image ->
-        image.hardwareBuffer?.use { buffer ->
-          Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))
-            ?.copy(Bitmap.Config.ARGB_8888, false)
-        }
-      }
-    } finally {
-      renderer.destroy()
-      reader.close()
-      node.discardDisplayList()
-    }
-  }
-
   private fun collectVisibleSurfaceViews(view: View): List<SurfaceView> {
     val out = mutableListOf<SurfaceView>()
     fun walk(v: View) {
@@ -829,16 +747,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return out
   }
 
-  /**
-   * Composites any visible SurfaceView children (e.g. expo-video, Skia) into the captured strips
-   * using public PixelCopy.request(SurfaceView, ...), so video bubbles never lift blank.
-   */
   private fun compositeSurfaceViews(
     strips: List<Bitmap>,
     surfaceViews: List<SurfaceView>,
     done: (List<Bitmap>) -> Unit,
   ) {
-    val selfOrigin = IntArray(2).also { getLocationInWindow(it) }
+    val selfOrigin = IntArray(2).also { content.getLocationInWindow(it) }
     val handler = Handler(Looper.getMainLooper())
     var remaining = surfaceViews.size
     for (sv in surfaceViews) {
@@ -877,11 +791,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   companion object {
-    private const val TAG = "ExpoHoldMenu"
-    private const val PRESSED_SCALE = 0.96f
     private const val REST_BEFORE_SHRINK_MS = 150L
-    private const val AT_REST_CAP_MS = 150L
-    private const val LAZY_MENU_TIMEOUT_MS = 1000L
+    private const val KEYBOARD_DISMISS_CAP_MS = 600L
+    private const val PRESENT_TIMEOUT_MS = 1000L
     private const val STRIP_PX = 2048
     private const val MAX_CAPTURE_PX = 16384
   }

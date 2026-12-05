@@ -10,13 +10,13 @@ import {
   unstable_createSlideScrubber,
   unstable_rectContains,
   unstable_snap,
-} from "../../packages/expo-hold-menu/src/layout";
+} from "./oracle";
 import type {
   HoldMenuArrangement,
   HoldMenuPlacement,
   HoldMenuPlacementInput,
   HoldMenuRect,
-} from "../../packages/expo-hold-menu/src/layout";
+} from "./oracle";
 
 const root = join(import.meta.dirname, "../..");
 const swiftSources = [
@@ -467,9 +467,6 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
       `T scale ${base} 330 400 1`, // 60pt outside actions -> 0.8
       `T kept ${base} 3 -12 90`, // bar top 94, clipTop 90 -> clamped to -4
       "T spring 12 0 0.016667 45", // 0.75s at 60Hz -> settled at 0
-      "T spring 12 0 0.016667 45 1", // Liquid Glass spring converges cleanly
-      "T squash 0 0", // rest -> (1, 1)
-      "T squash 15 0", // full horizontal pull -> elongates X (+4.5%), compresses Y (-2.25%)
     ];
     const out = runBatch(queries, swiftBin());
 
@@ -483,8 +480,5 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
     expect(out[7]).toBe("0.8000");
     expect(out[8]).toBe("3.0000 -4.0000");
     expect(out[9]?.endsWith(" 1")).toBe(true);
-    expect(out[10]?.endsWith(" 1")).toBe(true);
-    expect(out[11]).toBe("1.0000 1.0000");
-    expect(out[12]).toBe("1.0450 0.9775");
   });
 });

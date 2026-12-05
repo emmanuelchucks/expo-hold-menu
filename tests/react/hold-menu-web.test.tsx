@@ -1,113 +1,190 @@
 // @vitest-environment jsdom
-import React from "react";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Activity, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  dismissHoldMenu,
+  HoldMenu,
+  useHoldMenu,
+} from "../../packages/expo-hold-menu/src/HoldMenu.web";
+import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
 
-vi.mock("react-native", () => ({
-  View: (props: Record<string, unknown>) => React.createElement("div", props),
-  StyleSheet: { flatten: (s: unknown) => s },
-  Platform: { OS: "web" },
-  Keyboard: { isVisible: () => false, dismiss: vi.fn() },
-}));
-
-import { HoldMenu } from "../../packages/expo-hold-menu/src/HoldMenu.web";
-
-describe("expo-hold-menu Web (React Aria)", () => {
+describe("HoldMenu (web)", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("opens on right-click, selects reaction and action, and supports Shift+F10", () => {
-    const order: string[] = [];
-    const onReact = vi.fn(() => order.push("react"));
-    const onReply = vi.fn(() => order.push("reply"));
-    const onClose = vi.fn((reason: string) => order.push(`close:${reason}`));
+  it("mounts Content only when open, injects zero-specificity :where() CSS, and forwards className", () => {
+    const mountSpy = vi.fn();
+    const onCopy = vi.fn();
+    const onHeart = vi.fn();
+    const onOpenChange = vi.fn();
+
+    function WrappedCopy() {
+      mountSpy();
+      return (
+        <HoldMenu.Item className="custom-item" onSelect={onCopy} testID="copy-item">
+          <HoldMenu.ItemTitle>Copy</HoldMenu.ItemTitle>
+        </HoldMenu.Item>
+      );
+    }
 
     const { container } = render(
-      <HoldMenu
-        actions={[
-          { id: "reply", title: "Reply", subtitle: "Quote message", onPress: onReply },
-          { id: "disabled-item", title: "Disabled", disabled: true, onPress: vi.fn() },
-        ]}
-        itemKey="web-1"
-        onClose={onClose}
-        reactions={{
-          emojis: ["👍", "❤️"],
-          selected: ["👍"],
-          moreButton: "callback",
-          onSelect: onReact,
-          onMorePress: vi.fn(),
-        }}
-      >
-        <span>Message body</span>
-      </HoldMenu>,
+      <HoldMenu.Root onOpenChange={onOpenChange}>
+        <HoldMenu.Trigger>
+          <span>Hello web</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content align="end" className="custom-popover" testID="web-menu">
+          <HoldMenu.Reactions className="custom-bar">
+            <HoldMenu.Reaction emoji="❤️" onSelect={onHeart} selected testID="rx-heart" />
+            <HoldMenu.MoreReactions accessibilityLabel="More emoji" onSelect={() => {}} />
+          </HoldMenu.Reactions>
+          <HoldMenu.Actions className="custom-actions">
+            <HoldMenu.Group>
+              <WrappedCopy />
+            </HoldMenu.Group>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
     );
 
-    const trigger = container.querySelector('[data-hold-menu-item="web-1"]') as HTMLElement;
-    expect(trigger).not.toBeNull();
+    // Zero Content fibers mounted at rest.
+    expect(mountSpy).toHaveBeenCalledTimes(0);
 
-    // Right-click opens popover with reactions + actions.
-    fireEvent.contextMenu(trigger);
-    const thumbBtn = document.querySelector('[data-hold-menu-reaction="👍"]') as HTMLButtonElement;
-    expect(thumbBtn).not.toBeNull();
-    expect(thumbBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector('[data-hold-menu-action="reply"]')).not.toBeNull();
-    expect(
-      document.querySelector('[data-hold-menu-action="disabled-item"]')?.getAttribute("aria-disabled"),
-    ).toBe("true");
+    // Stylesheet uses :where() defaults with zero public CSS variables.
+    const styleEl = document.getElementById("expo-hold-menu-styles");
+    expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
+    expect(styleEl?.textContent).not.toContain("--hold-menu-");
 
-    // Pick a reaction.
-    fireEvent.click(thumbBtn);
-    expect(onReact).toHaveBeenCalledWith({ kind: "emoji", emoji: "👍" });
-    expect(onClose).toHaveBeenCalledWith("picked");
-    expect(document.querySelector('[data-hold-menu-actions]')).toBeNull();
+    const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.contextMenu(trigger, { clientX: 120, clientY: 160, button: 2 });
 
-    // Open again via Shift+F10 keyboard shortcut and trigger an action.
-    fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
-    const replyItem = document.querySelector('[data-hold-menu-action="reply"]') as HTMLElement;
-    expect(replyItem).not.toBeNull();
-    fireEvent.click(replyItem);
-    expect(onReply).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenLastCalledWith("picked");
-    expect(order).toEqual(["react", "close:picked", "reply", "close:picked"]);
+    expect(mountSpy).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByTestId("web-menu").className).toContain("custom-popover");
+    expect(screen.getByTestId("copy-item").className).toContain("custom-item");
+
+    // MoreReactions with onSelect-only is hidden on Web (no onPress).
+    expect(document.querySelector("[data-hold-menu-more]")).toBeNull();
+
+    // Zero hard-coded English aria-labels ("Reactions", "Actions", "React with").
+    const reactionsBar = document.querySelector("[data-hold-menu-reactions]")!;
+    expect(reactionsBar.getAttribute("aria-label")).toBeNull();
+    expect(reactionsBar.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(screen.getByTestId("rx-heart").getAttribute("aria-label")).toBe("❤️");
+
+    // Clicking reaction closes menu, fires onSelect, then onOpenChange(false).
+    fireEvent.click(screen.getByTestId("rx-heart"));
+    expect(onHeart).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByTestId("web-menu")).toBeNull();
   });
 
-  it("enforces single-menu coordination across multiple web <HoldMenu.Root> items", () => {
-    const onCloseA = vi.fn();
+  it("opens via Shift+F10 and focuses first action item, and supports open({ anchorRef })", async () => {
+    const menuRef = createRef<HoldMenuHandle>();
+    const pillRef = createRef<HTMLButtonElement>();
+    const onMorePress = vi.fn();
+
+    function TriggerInner() {
+      const { isOpen, open } = useHoldMenu();
+      return (
+        <div>
+          <span data-is-open={String(isOpen)}>Bubble</span>
+          <button
+            onClick={() => void open({ anchorRef: pillRef })}
+            ref={pillRef}
+            type="button"
+          >
+            Hover pill
+          </button>
+        </div>
+      );
+    }
+
     const { container } = render(
-      <div>
-        <HoldMenu.Root itemKey="a" onClose={onCloseA}>
-          <HoldMenu.Trigger>
-            <span>Row A</span>
-          </HoldMenu.Trigger>
+      <HoldMenu.Root ref={menuRef}>
+        <HoldMenu.Trigger>
+          <TriggerInner />
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="kb-menu">
+          <HoldMenu.Reactions>
+            <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
+            <HoldMenu.MoreReactions
+              accessibilityLabel="Pick another emoji"
+              onPress={onMorePress}
+              testID="more-btn"
+            />
+          </HoldMenu.Reactions>
           <HoldMenu.Actions>
-            <HoldMenu.Item id="copy-a" onPress={vi.fn()} title="Copy A" />
+            <HoldMenu.Item onSelect={() => {}} testID="first-action">
+              <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+            </HoldMenu.Item>
           </HoldMenu.Actions>
-        </HoldMenu.Root>
-        <HoldMenu.Root itemKey="b">
-          <HoldMenu.Trigger>
-            <span>Row B</span>
-          </HoldMenu.Trigger>
-          <HoldMenu.Actions>
-            <HoldMenu.Item id="copy-b" onPress={vi.fn()} title="Copy B" />
-          </HoldMenu.Actions>
-        </HoldMenu.Root>
-      </div>,
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
     );
 
-    const triggerA = container.querySelector('[data-hold-menu-item="a"]') as HTMLElement;
-    const triggerB = container.querySelector('[data-hold-menu-item="b"]') as HTMLElement;
+    const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
 
-    act(() => {
-      fireEvent.contextMenu(triggerA);
-    });
-    expect(document.querySelector('[data-hold-menu-action="copy-a"]')).not.toBeNull();
+    expect(screen.getByTestId("kb-menu")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByTestId("first-action"));
+    expect(screen.getByTestId("more-btn")).toBeTruthy();
 
-    act(() => {
-      fireEvent.contextMenu(triggerB);
+    await act(async () => {
+      expect(await dismissHoldMenu()).toBe(true);
     });
-    expect(onCloseA).toHaveBeenCalledWith("dismissed");
-    expect(document.querySelector('[data-hold-menu-action="copy-a"]')).toBeNull();
-    expect(document.querySelector('[data-hold-menu-action="copy-b"]')).not.toBeNull();
+    expect(screen.queryByTestId("kb-menu")).toBeNull();
+
+    // Open anchored to hover pill via useHoldMenu().open({ anchorRef }).
+    fireEvent.click(screen.getByText("Hover pill"));
+    expect(screen.getByTestId("kb-menu")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("more-btn"));
+    expect(onMorePress).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", () => {
+    const onOpenChange = vi.fn();
+
+    const { rerender, container } = render(
+      <Activity mode="visible">
+        <HoldMenu.Root onOpenChange={onOpenChange}>
+          <HoldMenu.Trigger>
+            <span>Activity row</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID="act-menu">
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </Activity>,
+    );
+
+    const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+    expect(screen.getByTestId("act-menu")).toBeTruthy();
+
+    rerender(
+      <Activity mode="hidden">
+        <HoldMenu.Root onOpenChange={onOpenChange}>
+          <HoldMenu.Trigger>
+            <span>Activity row</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID="act-menu">
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </Activity>,
+    );
+
+    expect(screen.queryByTestId("act-menu")).toBeNull();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 });

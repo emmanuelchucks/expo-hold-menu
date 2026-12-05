@@ -12,10 +12,6 @@ export default defineConfig({
         import.meta.dirname,
         "tests/react/expo-modules-core-stub.ts",
       ),
-      "react-native-keyboard-controller": path.resolve(
-        import.meta.dirname,
-        "tests/react/rkc-stub.ts",
-      ),
     },
   },
   test: {

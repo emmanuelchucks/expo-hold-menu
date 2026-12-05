@@ -1,796 +1,1029 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref } from "react";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
+import type {
+  CSSProperties,
+  KeyboardEvent,
+  MouseEvent,
+  ReactNode,
+  RefObject,
 } from "react";
 import {
-  Header,
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Overlay, useLongPress } from "react-aria";
+import {
   Menu,
   MenuItem,
   MenuSection,
   Popover,
-  Separator,
+  Text,
   Toolbar,
 } from "react-aria-components";
 import { StyleSheet, View as RNView } from "react-native";
-import {
-  compileParts,
-  extractTrigger,
-  HoldMenuActions,
-  HoldMenuItem,
-  HoldMenuReactions,
-  HoldMenuSection,
-  HoldMenuTrigger,
-} from "./compound";
-import type { HoldMenuRootProps } from "./compound";
-import {
-  DEFAULT_LABELS,
-  HoldMenuControllerContext,
-  HoldMenuProviderContext,
-  RowHoldContext,
-} from "./context";
-import type { HoldMenuStage, RowHoldState } from "./context";
-import { mergeThemes, normalizeMenu } from "./normalize";
-import type { NormalizedMenu } from "./normalize";
 import type {
-  HoldMenuActionEntry,
-  HoldMenuCloseReason,
-  HoldMenuConfig,
-  HoldMenuFocusTarget,
-  HoldMenuHandle,
-  HoldMenuProps,
-  HoldMenuReactionsConfig,
-  HoldMenuTheme,
-  HoldMenuWrapperProps,
+  HoldMenuActionsProps,
+  HoldMenuContentProps,
+  HoldMenuContextValue,
+  HoldMenuGroupProps,
+  HoldMenuItemIconProps,
+  HoldMenuItemProps,
+  HoldMenuItemTitleProps,
+  HoldMenuMoreReactionsProps,
+  HoldMenuOpenOptions,
+  HoldMenuReactionProps,
+  HoldMenuReactionsProps,
+  HoldMenuRootProps,
+  HoldMenuTriggerProps,
 } from "./types";
 
 const TOUCH_LONG_PRESS_MS = 400;
-const TOUCH_MOVE_SLOP_PX = 10;
-const MIN_POPOVER_ROOM_PX = 280;
-const WEB_STYLE_TAG_ID = "expo-hold-menu-web-styles";
+const REST_BEFORE_SHRINK_MS = 150;
+const MIN_POPOVER_ROOM_PX = 240;
+const WEB_STYLE_TAG_ID = "expo-hold-menu-styles";
 
-let activeWebCloser: (() => void) | null = null;
+type OpenSource = "pointer" | "keyboard" | "programmatic";
 
-function ensureWebStyles(): void {
+type AnchorSpec =
+  | { kind: "element"; ref: RefObject<Element | null> }
+  | { kind: "point"; x: number; y: number };
+
+interface WebOpenState {
+  isOpen: boolean;
+  anchor: AnchorSpec | null;
+  source: OpenSource;
+}
+
+const CLOSED_STATE: WebOpenState = {
+  isOpen: false,
+  anchor: null,
+  source: "programmatic",
+};
+
+interface WebRootStore {
+  triggerId: string;
+  getState: () => WebOpenState;
+  getIsOpen: () => boolean;
+  subscribe: (listener: () => void) => () => void;
+  setTriggerElement: (el: HTMLDivElement | null) => void;
+  getTriggerElement: () => HTMLDivElement | null;
+  setDisabled: (disabled: boolean) => void;
+  setOpenChangeHandler: (handler: (open: boolean) => void) => void;
+  open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
+  openAt: (anchor: AnchorSpec, source: OpenSource) => boolean;
+  recordTouchOpen: () => void;
+  recordKeyboardOpen: () => void;
+  shouldSuppressContextMenu: () => boolean;
+  confirmOpen: () => void;
+  cancelEmptyOpen: () => void;
+  close: (afterClose?: () => void) => Promise<boolean>;
+  closeSync: (afterClose?: () => void) => boolean;
+  handleRecycle: () => void;
+  handleUnmountOrHide: () => void;
+}
+
+let activeWebStore: WebRootStore | null = null;
+
+function ensureDefaultStyles(): void {
   if (typeof document === "undefined") return;
   if (document.getElementById(WEB_STYLE_TAG_ID)) return;
   const styleEl = document.createElement("style");
   styleEl.id = WEB_STYLE_TAG_ID;
-  styleEl.textContent = [
-    "@keyframes expoHoldMenuPop {",
-    "  from { opacity: 0; transform: scale(0.96); }",
-    "  to { opacity: 1; transform: scale(1); }",
-    "}",
-    "[data-hold-menu-popover] {",
-    "  animation: expoHoldMenuPop 140ms cubic-bezier(0.2, 0.9, 0.3, 1);",
-    "}",
-    "@media (prefers-reduced-motion: reduce) {",
-    "  [data-hold-menu-popover] { animation: none !important; }",
-    "  [data-hold-menu-item] { transition: none !important; transform: none !important; }",
-    "}",
-  ].join("\n");
+  styleEl.textContent = `
+@keyframes expoHoldMenuPop {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+:where([data-hold-menu-trigger]) {
+  display: flex;
+  flex-direction: column;
+  -webkit-touch-callout: none;
+  transition: transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+:where([data-hold-menu-trigger][data-hold-menu-pressing]) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where([data-hold-menu-content]) {
+  z-index: 9999;
+  outline: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  animation: expoHoldMenuPop 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+:where([data-hold-menu-reactions]) {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  align-self: flex-start;
+}
+:where([data-hold-menu-content][data-align="end"] [data-hold-menu-reactions]) {
+  align-self: flex-end;
+}
+:where([data-hold-menu-reaction]) {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  line-height: 1;
+  background-color: transparent;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+:where([data-hold-menu-reaction]:hover),
+:where([data-hold-menu-reaction]:focus-visible) {
+  background-color: rgba(0, 0, 0, 0.06);
+  transform: scale(1.16);
+  outline: none;
+}
+:where([data-hold-menu-reaction][data-selected]) {
+  background-color: rgba(0, 122, 255, 0.16);
+}
+:where([data-hold-menu-more]) {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+  color: #5A5A60;
+  background-color: transparent;
+  transition: background-color 140ms ease;
+}
+:where([data-hold-menu-more]:hover),
+:where([data-hold-menu-more]:focus-visible) {
+  background-color: rgba(0, 0, 0, 0.06);
+  outline: none;
+}
+:where([data-hold-menu-actions]) {
+  min-width: 220px;
+  max-width: 300px;
+  padding: 4px 0;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  outline: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: min(60vh, 420px);
+}
+:where([data-hold-menu-group] + [data-hold-menu-group]) {
+  border-top: 1px solid rgba(0, 0, 0, 0.09);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+:where([data-hold-menu-item]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: #111113;
+  background-color: transparent;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+:where([data-hold-menu-item][data-hovered]),
+:where([data-hold-menu-item][data-focused]) {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+:where([data-hold-menu-item][data-destructive]) {
+  color: #D70015;
+}
+:where([data-hold-menu-item][data-disabled]) {
+  opacity: 0.42;
+  cursor: default;
+  background-color: transparent;
+}
+:where([data-hold-menu-item-title]) {
+  min-width: 0;
+}
+:where([data-hold-menu-item-icon]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+@media (prefers-color-scheme: dark) {
+  :where([data-hold-menu-reactions]),
+  :where([data-hold-menu-actions]) {
+    background-color: rgba(32, 32, 36, 0.96);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+  :where([data-hold-menu-reaction]:hover),
+  :where([data-hold-menu-reaction]:focus-visible),
+  :where([data-hold-menu-more]:hover),
+  :where([data-hold-menu-more]:focus-visible),
+  :where([data-hold-menu-item][data-hovered]),
+  :where([data-hold-menu-item][data-focused]) {
+    background-color: rgba(255, 255, 255, 0.10);
+  }
+  :where([data-hold-menu-reaction][data-selected]) {
+    background-color: rgba(10, 132, 255, 0.28);
+  }
+  :where([data-hold-menu-more]) {
+    color: #A1A1AA;
+  }
+  :where([data-hold-menu-group] + [data-hold-menu-group]) {
+    border-top-color: rgba(255, 255, 255, 0.12);
+  }
+  :where([data-hold-menu-item]) {
+    color: #F5F5F7;
+  }
+  :where([data-hold-menu-item][data-destructive]) {
+    color: #FF6961;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where([data-hold-menu-trigger]),
+  :where([data-hold-menu-content]),
+  :where([data-hold-menu-reaction]),
+  :where([data-hold-menu-more]) {
+    animation: none;
+    transition: none;
+  }
+}
+`;
   document.head.appendChild(styleEl);
 }
 
-function useResolvedDark(scheme: HoldMenuTheme["colorScheme"]): boolean {
-  const [systemDark, setSystemDark] = useState<boolean>(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+function resolveAnchorForElement(el: Element | null, align: "start" | "end"): AnchorSpec | null {
+  if (el === null || typeof window === "undefined") return null;
+  const rect = el.getBoundingClientRect();
+  if ((rect.width > 0 || rect.height > 0) && window.innerHeight > 0) {
+    const vh = window.innerHeight;
+    const vw = window.innerWidth;
+    const spaceBelow = vh - rect.bottom;
+    const spaceAbove = rect.top;
+    if (spaceBelow < MIN_POPOVER_ROOM_PX && spaceAbove < MIN_POPOVER_ROOM_PX) {
+      const isRtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+      const alignRight = align === "end" ? !isRtl : isRtl;
+      const rawX = alignRight ? rect.right : rect.left;
+      const x = Math.min(Math.max(rawX, 16), Math.max(16, vw - 16));
+      const visTop = Math.max(rect.top, 16);
+      const visBottom = Math.min(rect.bottom, vh - 16);
+      const y = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
+      return { kind: "point", x, y };
+    }
+  }
+  return { kind: "element", ref: { current: el } };
+}
+
+function computePressedScale(el: Element | null): number {
+  if (el === null || typeof window === "undefined") return 0.96;
+  const rect = el.getBoundingClientRect();
+  const visW = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+  const visH = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+  const longestVisible = Math.max(visW, visH, 1);
+  return 1 - Math.min(0.04, 12 / longestVisible);
+}
+
+function createWebRootStore(triggerId: string): WebRootStore {
+  let state: WebOpenState = CLOSED_STATE;
+  let announcedOpen = false;
+  let triggerElement: HTMLDivElement | null = null;
+  let disabled = false;
+  let lastTouchOpenAt = 0;
+  let lastKeyboardOpenAt = 0;
+  let onOpenChange: (open: boolean) => void = () => {};
+  const listeners = new Set<() => void>();
+
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const store: WebRootStore = {
+    triggerId,
+    getState: () => state,
+    getIsOpen: () => state.isOpen,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setTriggerElement: (el) => {
+      triggerElement = el;
+    },
+    getTriggerElement: () => triggerElement,
+    setDisabled: (nextDisabled) => {
+      disabled = nextDisabled;
+    },
+    setOpenChangeHandler: (handler) => {
+      onOpenChange = handler;
+    },
+    openAt: (anchor, source) => {
+      if (disabled) return false;
+      if (activeWebStore !== null && activeWebStore !== store) {
+        activeWebStore.closeSync();
+      }
+      activeWebStore = store;
+      announcedOpen = false;
+      state = { isOpen: true, anchor, source };
+      emit();
+      return true;
+    },
+    recordTouchOpen: () => {
+      lastTouchOpenAt = Date.now();
+    },
+    recordKeyboardOpen: () => {
+      lastKeyboardOpenAt = Date.now();
+    },
+    shouldSuppressContextMenu: () => {
+      const now = Date.now();
+      return now - lastTouchOpenAt < 600 || now - lastKeyboardOpenAt < 150;
+    },
+    open: async (options) => {
+      if (disabled) return false;
+      if (options?.anchorRef?.current) {
+        return store.openAt({ kind: "element", ref: options.anchorRef }, "programmatic");
+      }
+      const fallback = resolveAnchorForElement(triggerElement, "start");
+      if (fallback === null) {
+        if (triggerElement === null) return false;
+        return store.openAt({ kind: "element", ref: { current: triggerElement } }, "programmatic");
+      }
+      return store.openAt(fallback, "programmatic");
+    },
+    confirmOpen: () => {
+      if (state.isOpen && !announcedOpen) {
+        announcedOpen = true;
+        onOpenChange(true);
+      }
+    },
+    cancelEmptyOpen: () => {
+      if (!state.isOpen) return;
+      if (activeWebStore === store) {
+        activeWebStore = null;
+      }
+      announcedOpen = false;
+      state = CLOSED_STATE;
+      emit();
+    },
+    closeSync: (afterClose) => {
+      if (!state.isOpen) return false;
+      const wasAnnounced = announcedOpen;
+      if (activeWebStore === store) {
+        activeWebStore = null;
+      }
+      announcedOpen = false;
+      state = CLOSED_STATE;
+      emit();
+      afterClose?.();
+      if (wasAnnounced) {
+        onOpenChange(false);
+      }
+      return true;
+    },
+    close: async (afterClose) => store.closeSync(afterClose),
+    handleRecycle: () => {
+      store.closeSync();
+    },
+    handleUnmountOrHide: () => {
+      store.closeSync();
+    },
+  };
+
+  return store;
+}
+
+const WebRootContext = createContext<WebRootStore | null>(null);
+
+interface WebContentCounter {
+  register: () => () => void;
+  getCount: () => number;
+}
+
+function createWebContentCounter(): WebContentCounter {
+  let count = 0;
+  return {
+    register: () => {
+      count += 1;
+      return () => {
+        count -= 1;
+      };
+    },
+    getCount: () => count,
+  };
+}
+
+const WebContentCounterContext = createContext<WebContentCounter | null>(null);
+
+export function useHoldMenu(): HoldMenuContextValue {
+  const store = useContext(WebRootContext);
+  const isOpen = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getIsOpen : returnFalse,
+    returnFalse,
+  );
+  if (store === null) {
+    return FALLBACK_CONTEXT_VALUE;
+  }
+  return { isOpen, open: store.open };
+}
+
+const noopSubscribe = () => () => {};
+const returnFalse = () => false;
+const FALLBACK_CONTEXT_VALUE: HoldMenuContextValue = {
+  isOpen: false,
+  open: async () => false,
+};
+
+export async function dismissHoldMenu(): Promise<boolean> {
+  if (activeWebStore === null) return false;
+  return activeWebStore.close();
+}
+
+// MARK: - Compound Parts
+
+function HoldMenuRoot({ recyclingKey, onOpenChange, ref, children }: HoldMenuRootProps): ReactNode {
+  const triggerId = useId();
+  const [store] = useState(() => createWebRootStore(triggerId));
+  const prevRecyclingKeyRef = useRef(recyclingKey);
+
+  const handleOpenChange = useEffectEvent((open: boolean) => {
+    onOpenChange?.(open);
   });
 
-  useEffect(() => {
-    if (scheme === "light" || scheme === "dark") return;
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const update = () => setSystemDark(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, [scheme]);
+  useLayoutEffect(() => {
+    store.setOpenChangeHandler(handleOpenChange);
+  }, [store]);
 
-  if (scheme === "dark") return true;
-  if (scheme === "light") return false;
-  return systemDark;
-}
-
-function resolveWebColors(theme: HoldMenuTheme | undefined, dark: boolean) {
-  const defaults = dark
-    ? {
-        surface: "rgba(32, 32, 36, 0.96)",
-        surfaceBorder: "rgba(255, 255, 255, 0.14)",
-        text: "#F5F5F7",
-        secondaryText: "#A1A1AA",
-        destructive: "#FF6961",
-        highlight: "rgba(255, 255, 255, 0.10)",
-        reactionSelected: "rgba(10, 132, 255, 0.28)",
-        separator: "rgba(255, 255, 255, 0.12)",
-      }
-    : {
-        surface: "rgba(255, 255, 255, 0.96)",
-        surfaceBorder: "rgba(0, 0, 0, 0.10)",
-        text: "#111113",
-        secondaryText: "#5A5A60",
-        destructive: "#D70015",
-        highlight: "rgba(0, 0, 0, 0.06)",
-        reactionSelected: "rgba(0, 122, 255, 0.16)",
-        separator: "rgba(0, 0, 0, 0.09)",
-      };
-  const overrides = dark ? theme?.colors?.dark : theme?.colors?.light;
-  const pick = (key: keyof typeof defaults): string => {
-    const val = overrides?.[key];
-    return typeof val === "string" ? val : defaults[key];
-  };
-  return {
-    surface: pick("surface"),
-    surfaceBorder: pick("surfaceBorder"),
-    text: pick("text"),
-    secondaryText: pick("secondaryText"),
-    destructive: pick("destructive"),
-    highlight: pick("highlight"),
-    reactionSelected: pick("reactionSelected"),
-    separator: pick("separator"),
-  };
-}
-
-interface HoldMenuCoreWebProps extends HoldMenuWrapperProps {
-  itemKey: string;
-  alignment?: "leading" | "trailing" | undefined;
-  disabled?: boolean | undefined;
-  theme?: Partial<HoldMenuTheme> | undefined;
-  returnFocusRef?: HoldMenuFocusTarget | undefined;
-  onHoldStart?: (() => void) | undefined;
-  onOpen?: (() => void) | undefined;
-  onClose?: ((reason: HoldMenuCloseReason) => void) | undefined;
-  ref?: Ref<HoldMenuHandle> | undefined;
-  actions?: readonly HoldMenuActionEntry[] | undefined;
-  reactions?: HoldMenuReactionsConfig | null | undefined;
-  lazyGetMenu?: (() => HoldMenuConfig | null) | undefined;
-  children: ReactNode;
-}
-
-function HoldMenuWebCore({
-  itemKey,
-  alignment = "leading",
-  disabled = false,
-  theme,
-  returnFocusRef,
-  onHoldStart,
-  onOpen,
-  onClose,
-  ref,
-  actions,
-  reactions,
-  lazyGetMenu,
-  style,
-  children,
-  ...rest
-}: HoldMenuCoreWebProps): ReactNode {
-  const provider = useContext(HoldMenuProviderContext);
-  const controller = useContext(HoldMenuControllerContext);
-
-  const labels = provider?.labels ?? DEFAULT_LABELS;
-  const mergedTheme = useMemo(
-    () => mergeThemes(provider?.theme, theme),
-    [provider?.theme, theme],
-  );
-  const dark = useResolvedDark(mergedTheme?.colorScheme);
-  const colors = useMemo(() => resolveWebColors(mergedTheme, dark), [mergedTheme, dark]);
-
-  const triggerRef = useRef<HTMLDivElement | null>(null);
-  const virtualAnchorRef = useRef<HTMLDivElement | null>(null);
-  const [stage, setStage] = useState<HoldMenuStage>("resting");
-  const [activeMenu, setActiveMenu] = useState<NormalizedMenu | null>(null);
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [useVirtualAnchor, setUseVirtualAnchor] = useState(false);
-
-  const clearVirtualAnchor = useCallback(() => {
-    if (virtualAnchorRef.current) {
-      virtualAnchorRef.current.remove();
-      virtualAnchorRef.current = null;
+  useLayoutEffect(() => {
+    if (prevRecyclingKeyRef.current !== recyclingKey) {
+      prevRecyclingKeyRef.current = recyclingKey;
+      store.handleRecycle();
     }
-  }, []);
+  }, [recyclingKey, store]);
 
-  useEffect(() => {
-    ensureWebStyles();
-  }, []);
-
-  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const lastTouchOpenAtRef = useRef<number>(0);
-  const closingReasonRef = useRef<HoldMenuCloseReason>("dismissed");
-
-  const lazyGetMenuRef = useRef(lazyGetMenu);
-  lazyGetMenuRef.current = lazyGetMenu;
-
-  const actionsRef = useRef(actions);
-  actionsRef.current = actions;
-
-  const reactionsRef = useRef(reactions);
-  reactionsRef.current = reactions;
-
-  const cancelTouchTimer = useCallback(() => {
-    if (touchTimerRef.current !== null) {
-      clearTimeout(touchTimerRef.current);
-      touchTimerRef.current = null;
-    }
-    touchStartRef.current = null;
-  }, []);
-
-  const closeRef = useRef<() => void>(() => {});
-  const closeFromOutside = useCallback(() => {
-    closeRef.current();
-  }, []);
-
-  const closeInternal = useCallback(
-    (reason: HoldMenuCloseReason, onPicked?: () => void): boolean => {
-      cancelTouchTimer();
-      if (stage === "resting" && activeMenu === null) return false;
-      closingReasonRef.current = reason;
-      if (activeWebCloser === closeFromOutside) {
-        activeWebCloser = null;
-      }
-      setActiveMenu(null);
-      setHoveredId(null);
-      clearVirtualAnchor();
-      setUseVirtualAnchor(false);
-      setStage("resting");
-      controller?._setStage(itemKey, "resting");
-      const target =
-        typeof returnFocusRef === "function" ? returnFocusRef() : returnFocusRef?.current;
-      const focusable = target as unknown as { focus?: () => void } | null | undefined;
-      focusable?.focus?.();
-      onPicked?.();
-      onClose?.(reason);
-      return true;
-    },
-    [
-      activeMenu,
-      cancelTouchTimer,
-      clearVirtualAnchor,
-      closeFromOutside,
-      controller,
-      itemKey,
-      onClose,
-      returnFocusRef,
-      stage,
-    ],
+  useImperativeHandle(
+    ref,
+    () => ({
+      open: store.open,
+      close: () => store.close(),
+    }),
+    [store],
   );
-
-  closeRef.current = () => {
-    closeInternal("dismissed");
-  };
-
-  const openInternal = useCallback(
-    (pointer?: { x: number; y: number }): boolean => {
-      if (disabled) return false;
-      const config: HoldMenuConfig | null =
-        lazyGetMenuRef.current !== undefined
-          ? lazyGetMenuRef.current()
-          : { actions: actionsRef.current, reactions: reactionsRef.current };
-      if (config === null) return false;
-      const normalized = normalizeMenu({
-        config,
-        token: 1,
-        theme: mergedTheme,
-        labels,
-        androidIconFont: provider?.androidIconFont,
-      });
-      if (normalized.isEmpty) return false;
-
-      if (activeWebCloser && activeWebCloser !== closeFromOutside) {
-        activeWebCloser();
-      }
-      activeWebCloser = closeFromOutside;
-
-      // When a tall trigger fills the viewport and leaves no room above or below,
-      // attach a temporary body-level anchor at the pointer (or visible trigger midpoint)
-      // so React Aria escapes transformed ancestors (e.g. inverted FlatLists) and never
-      // collapses the popover height into the remaining sliver.
-      let anchoredToPoint = false;
-      const rect = triggerRef.current?.getBoundingClientRect();
-      if (
-        typeof window !== "undefined" &&
-        typeof document !== "undefined" &&
-        rect &&
-        (rect.width > 0 || rect.height > 0) &&
-        window.innerHeight > 0
-      ) {
-        const vh = window.innerHeight;
-        const vw = window.innerWidth;
-        const spaceBelow = vh - rect.bottom;
-        const spaceAbove = rect.top;
-        if (spaceBelow < MIN_POPOVER_ROOM_PX && spaceAbove < MIN_POPOVER_ROOM_PX) {
-          const isRtl = document.documentElement.dir === "rtl";
-          const alignRight = alignment === "trailing" ? !isRtl : isRtl;
-          const rawX = alignRight ? rect.right : rect.left;
-          const x = Math.min(Math.max(rawX, 16), Math.max(16, vw - 16));
-          let y: number;
-          if (pointer) {
-            y = Math.min(Math.max(pointer.y, 16), Math.max(16, vh - 16));
-          } else {
-            const visTop = Math.max(rect.top, 16);
-            const visBottom = Math.min(rect.bottom, vh - 16);
-            y = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
-          }
-          clearVirtualAnchor();
-          const anchorEl = document.createElement("div");
-          anchorEl.setAttribute("aria-hidden", "true");
-          anchorEl.style.position = "fixed";
-          anchorEl.style.left = `${x}px`;
-          anchorEl.style.top = `${y}px`;
-          anchorEl.style.width = "1px";
-          anchorEl.style.height = "1px";
-          anchorEl.style.pointerEvents = "none";
-          anchorEl.style.opacity = "0";
-          document.body.appendChild(anchorEl);
-          virtualAnchorRef.current = anchorEl;
-          anchoredToPoint = true;
-        }
-      }
-      if (!anchoredToPoint) {
-        clearVirtualAnchor();
-      }
-      setUseVirtualAnchor(anchoredToPoint);
-
-      onHoldStart?.();
-      setActiveMenu(normalized);
-      setStage("open");
-      controller?._setStage(itemKey, "open");
-      onOpen?.();
-      return true;
-    },
-    [
-      alignment,
-      clearVirtualAnchor,
-      closeFromOutside,
-      controller,
-      disabled,
-      itemKey,
-      labels,
-      mergedTheme,
-      onHoldStart,
-      onOpen,
-      provider?.androidIconFont,
-    ],
-  );
-
-  const openAsync = useCallback(async () => openInternal(), [openInternal]);
-  const closeAsync = useCallback(async () => closeInternal("dismissed"), [closeInternal]);
-
-  const handle = useMemo<HoldMenuHandle>(
-    () => ({ open: openAsync, close: closeAsync }),
-    [openAsync, closeAsync],
-  );
-
-  useImperativeHandle(ref, () => handle, [handle]);
-
-  useEffect(() => {
-    if (!controller) return;
-    return controller._register(itemKey, handle);
-  }, [controller, itemKey, handle]);
 
   useEffect(() => {
     return () => {
-      cancelTouchTimer();
-      clearVirtualAnchor();
-      if (activeWebCloser === closeFromOutside) {
-        activeWebCloser = null;
-      }
-      controller?._setStage(itemKey, "resting");
+      store.handleUnmountOrHide();
     };
-  }, [cancelTouchTimer, clearVirtualAnchor, closeFromOutside, controller, itemKey]);
+  }, [store]);
 
-  const handleContextMenu = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      event.preventDefault();
-      // Suppress Android Chrome's delayed contextmenu event right after touch long-press already opened.
-      if (stage === "open" || Date.now() - lastTouchOpenAtRef.current < 600) return;
-      openInternal({ x: event.clientX, y: event.clientY });
-    },
-    [disabled, openInternal, stage],
+  return <WebRootContext value={store}>{children}</WebRootContext>;
+}
+HoldMenuRoot.displayName = "HoldMenu.Root";
+
+function TriggerRenderChildren({
+  store,
+  render,
+}: {
+  store: WebRootStore;
+  render: (props: HoldMenuContextValue) => ReactNode;
+}): ReactNode {
+  const isOpen = useSyncExternalStore(store.subscribe, store.getIsOpen, returnFalse);
+  return render({ isOpen, open: store.open });
+}
+
+function HoldMenuTrigger({
+  disabled = false,
+  className,
+  tabIndex,
+  style,
+  children,
+  ...rest
+}: HoldMenuTriggerProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const triggerElRef = useRef<HTMLDivElement | null>(null);
+  const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTouchPointRef = useRef<{ x: number; y: number } | null>(null);
+  const [pressedScale, setPressedScale] = useState<number | null>(null);
+
+  const isOpen = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getIsOpen : returnFalse,
+    returnFalse,
   );
 
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      if (disabled) return;
-      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-        event.preventDefault();
-        openInternal();
-      }
-    },
-    [disabled, openInternal],
-  );
+  useEffect(() => {
+    ensureDefaultStyles();
+  }, []);
 
-  const handlePointerDown = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (disabled || event.pointerType !== "touch") return;
-      cancelTouchTimer();
-      const startPoint = { x: event.clientX, y: event.clientY };
-      touchStartRef.current = startPoint;
-      setStage("waiting");
-      controller?._setStage(itemKey, "waiting");
-      touchTimerRef.current = setTimeout(() => {
-        touchTimerRef.current = null;
-        if (typeof window !== "undefined") {
-          window.getSelection?.()?.removeAllRanges?.();
-        }
-        if (openInternal(startPoint)) {
-          lastTouchOpenAtRef.current = Date.now();
-        } else {
-          setStage("resting");
-          controller?._setStage(itemKey, "resting");
-        }
-      }, TOUCH_LONG_PRESS_MS);
-    },
-    [cancelTouchTimer, controller, disabled, itemKey, openInternal],
-  );
+  useLayoutEffect(() => {
+    store?.setDisabled(disabled);
+  }, [disabled, store]);
 
-  const handlePointerMove = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (touchTimerRef.current === null || touchStartRef.current === null) return;
-      const dx = event.clientX - touchStartRef.current.x;
-      const dy = event.clientY - touchStartRef.current.y;
-      if (Math.hypot(dx, dy) > TOUCH_MOVE_SLOP_PX) {
-        cancelTouchTimer();
-        setStage("resting");
-        controller?._setStage(itemKey, "resting");
-      }
-    },
-    [cancelTouchTimer, controller, itemKey],
-  );
-
-  const handlePointerEnd = useCallback(() => {
-    if (touchTimerRef.current !== null) {
-      cancelTouchTimer();
-      setStage("resting");
-      controller?._setStage(itemKey, "resting");
+  const clearShrinkTimer = () => {
+    if (shrinkTimerRef.current !== null) {
+      clearTimeout(shrinkTimerRef.current);
+      shrinkTimerRef.current = null;
     }
-  }, [cancelTouchTimer, controller, itemKey]);
+    setPressedScale(null);
+  };
 
-  const rowState = useMemo<RowHoldState>(
-    () => ({
-      isHolding: stage === "waiting",
-      isOpen: stage === "open",
-      open: openAsync,
-    }),
-    [stage, openAsync],
-  );
+  useEffect(() => {
+    return () => {
+      if (shrinkTimerRef.current !== null) {
+        clearTimeout(shrinkTimerRef.current);
+        shrinkTimerRef.current = null;
+      }
+    };
+  }, []);
 
-  const isOpen = stage === "open" && activeMenu !== null;
-  const panelRadius = mergedTheme?.radii?.panel ?? 14;
-  const barRadius = mergedTheme?.radii?.bar ?? 24;
-  const fontFamily =
-    mergedTheme?.typography?.fontFamily ??
-    '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const titleSize = mergedTheme?.typography?.titleSize ?? 15;
-  const subtitleSize = mergedTheme?.typography?.subtitleSize ?? 12;
-  const emojiSize = mergedTheme?.typography?.emojiSize ?? 22;
+  const { longPressProps } = useLongPress({
+    isDisabled: disabled || store === null,
+    threshold: TOUCH_LONG_PRESS_MS,
+    onLongPressStart: (event) => {
+      if (event.pointerType !== "touch") return;
+      if (shrinkTimerRef.current !== null) {
+        clearTimeout(shrinkTimerRef.current);
+      }
+      shrinkTimerRef.current = setTimeout(() => {
+        shrinkTimerRef.current = null;
+        setPressedScale(computePressedScale(triggerElRef.current));
+      }, REST_BEFORE_SHRINK_MS);
+    },
+    onLongPressEnd: () => {
+      clearShrinkTimer();
+    },
+    onLongPress: (event) => {
+      if (event.pointerType !== "touch" || store === null) return;
+      clearShrinkTimer();
+      if (typeof window !== "undefined") {
+        window.getSelection?.()?.removeAllRanges?.();
+      }
+      const pt = lastTouchPointRef.current;
+      const opened = pt
+        ? store.openAt({ kind: "point", x: pt.x, y: pt.y }, "pointer")
+        : (() => {
+            const fallback = resolveAnchorForElement(triggerElRef.current, "start");
+            return fallback ? store.openAt(fallback, "pointer") : false;
+          })();
+      if (opened) {
+        store.recordTouchOpen();
+      }
+    },
+  });
 
-  // React Aria's start/end placements automatically flip with document/locale direction.
-  const popoverPlacement = alignment === "trailing" ? "bottom end" : "bottom start";
+  const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    if (disabled || store === null) return;
+    event.preventDefault();
+    if (store.shouldSuppressContextMenu()) {
+      return;
+    }
+    // Chromium fires contextmenu on Shift+F10 with button === -1; Firefox uses (0, 0).
+    const isKeyboard =
+      event.button === -1 || (event.clientX === 0 && event.clientY === 0);
+    if (isKeyboard) {
+      const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
+        kind: "element",
+        ref: triggerElRef,
+      };
+      store.openAt(anchor, "keyboard");
+      return;
+    }
+    store.openAt({ kind: "point", x: event.clientX, y: event.clientY }, "pointer");
+  };
 
-  const showReactions =
-    activeMenu?.reactions !== null &&
-    activeMenu?.reactions !== undefined &&
-    (activeMenu.reactions.emojis.length > 0 ||
-      (activeMenu.reactions.moreButton !== "none" &&
-        activeMenu.reactions.onMorePress !== undefined));
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled || store === null) return;
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      store.recordKeyboardOpen();
+      const anchor = resolveAnchorForElement(triggerElRef.current, "start") ?? {
+        kind: "element",
+        ref: triggerElRef,
+      };
+      store.openAt(anchor, "keyboard");
+    }
+  };
 
-  const wrapperFlatStyle = StyleSheet.flatten(style as never) as CSSProperties | undefined;
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    longPressProps.onPointerDown?.(event);
+    if (event.pointerType === "touch") {
+      lastTouchPointRef.current = { x: event.clientX, y: event.clientY };
+    }
+  };
+
+  const flatStyle = StyleSheet.flatten(style as never) as CSSProperties | undefined;
+  const triggerStyle: CSSProperties | undefined =
+    pressedScale !== null
+      ? {
+          ...flatStyle,
+          transform: flatStyle?.transform
+            ? `${flatStyle.transform} scale(${pressedScale})`
+            : `scale(${pressedScale})`,
+        }
+      : flatStyle;
+
+  const content =
+    typeof children === "function" ? (
+      store ? (
+        <TriggerRenderChildren render={children} store={store} />
+      ) : (
+        children(FALLBACK_CONTEXT_VALUE)
+      )
+    ) : (
+      children
+    );
 
   return (
-    <RowHoldContext.Provider value={rowState}>
-      <div
-        aria-expanded={isOpen}
-        aria-haspopup="menu"
-        data-hold-menu-item={itemKey}
-        data-hold-menu-open={isOpen ? "true" : undefined}
-        onContextMenu={handleContextMenu}
-        onKeyDown={handleKeyDown}
-        onPointerCancel={handlePointerEnd}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        ref={triggerRef}
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          ...wrapperFlatStyle,
-          WebkitTouchCallout: "none",
-          WebkitUserSelect:
-            stage !== "resting"
-              ? "none"
-              : (wrapperFlatStyle?.WebkitUserSelect as CSSProperties["WebkitUserSelect"]),
-          userSelect: stage !== "resting" ? "none" : wrapperFlatStyle?.userSelect,
-          transition: "transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1), filter 160ms ease",
-          transform: isOpen
-            ? "scale(1.015)"
-            : stage === "waiting"
-              ? "scale(0.985)"
-              : wrapperFlatStyle?.transform,
-          filter: isOpen
-            ? dark
-              ? "drop-shadow(0 8px 22px rgba(0, 0, 0, 0.45))"
-              : "drop-shadow(0 6px 18px rgba(0, 0, 0, 0.16))"
-            : wrapperFlatStyle?.filter,
-        }}
-        tabIndex={disabled ? undefined : 0}
-      >
-        <RNView {...rest}>{children}</RNView>
-      </div>
+    <div
+      {...longPressProps}
+      aria-expanded={isOpen}
+      aria-haspopup="menu"
+      className={className}
+      data-hold-menu-open={isOpen ? "" : undefined}
+      data-hold-menu-pressing={pressedScale !== null ? "" : undefined}
+      data-hold-menu-trigger=""
+      id={store?.triggerId}
+      onContextMenu={handleContextMenu}
+      onKeyDown={handleKeyDown}
+      onPointerDown={handlePointerDown}
+      ref={(node) => {
+        triggerElRef.current = node;
+        store?.setTriggerElement(node);
+      }}
+      style={triggerStyle}
+      tabIndex={disabled ? undefined : (tabIndex ?? 0)}
+    >
+      <RNView {...rest}>{content}</RNView>
+    </div>
+  );
+}
+HoldMenuTrigger.displayName = "HoldMenu.Trigger";
 
+function HoldMenuContentOpen({
+  store,
+  openState,
+  align,
+  className,
+  style,
+  testID,
+  children,
+}: {
+  store: WebRootStore;
+  openState: WebOpenState;
+  align: "start" | "end";
+  className: string | undefined;
+  style: CSSProperties | undefined;
+  testID: string | undefined;
+  children: ReactNode;
+}): ReactNode {
+  const [counter] = useState(createWebContentCounter);
+  const popoverElRef = useRef<HTMLDivElement | null>(null);
+  const pointAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (counter.getCount() === 0) {
+      store.cancelEmptyOpen();
+      return;
+    }
+    store.confirmOpen();
+
+    const el = popoverElRef.current;
+    // If opened by keyboard and there are no Actions (so React Aria <Menu autoFocus="first"> isn't
+    // mounted), focus the first reaction button instead of leaving focus on the outer popover box.
+    if (
+      el !== null &&
+      openState.source === "keyboard" &&
+      el.querySelector("[data-hold-menu-actions]") === null
+    ) {
+      const firstReaction = el.querySelector<HTMLElement>(
+        "[data-hold-menu-reaction], [data-hold-menu-more]",
+      );
+      firstReaction?.focus();
+    }
+  }, [counter, openState.source, store]);
+
+  const placement = align === "end" ? "bottom end" : "bottom start";
+  const anchor = openState.anchor;
+  const triggerRef: RefObject<Element | null> =
+    anchor?.kind === "element" ? anchor.ref : pointAnchorRef;
+
+  return (
+    <WebContentCounterContext value={counter}>
+      {anchor?.kind === "point" && (
+        <Overlay>
+          <div
+            aria-hidden="true"
+            data-hold-menu-anchor=""
+            ref={pointAnchorRef}
+            style={{
+              position: "fixed",
+              left: anchor.x,
+              top: anchor.y,
+              width: 1,
+              height: 1,
+              pointerEvents: "none",
+              opacity: 0,
+            }}
+          />
+        </Overlay>
+      )}
       <Popover
+        {...(className !== undefined ? { className } : {})}
+        {...(style !== undefined ? { style } : {})}
+        aria-labelledby={store.triggerId}
         containerPadding={12}
-        data-hold-menu-popover=""
-        isOpen={isOpen}
+        data-align={align}
+        data-hold-menu-content=""
+        data-testid={testID}
+        isOpen
         offset={8}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
-            closeInternal("dismissed");
+            store.closeSync();
           }
         }}
-        placement={popoverPlacement}
+        placement={placement}
+        ref={popoverElRef}
         shouldFlip
-        style={{
-          zIndex: 9999,
-          outline: "none",
-          display: "flex",
-          flexDirection: "column",
-          gap: 8,
-          fontFamily,
-        }}
-        triggerRef={useVirtualAnchor ? virtualAnchorRef : triggerRef}
+        triggerRef={triggerRef}
       >
-        {showReactions && activeMenu?.reactions && (
-          <Toolbar
-            aria-label="Reactions"
-            data-hold-menu-reactions=""
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              flexShrink: 0,
-              gap: 4,
-              padding: "6px 8px",
-              borderRadius: barRadius,
-              backgroundColor: colors.surface,
-              border: `1px solid ${colors.surfaceBorder}`,
-              boxShadow: "0 10px 30px rgba(0, 0, 0, 0.18)",
-              backdropFilter: "blur(20px)",
-              WebkitBackdropFilter: "blur(20px)",
-              alignSelf: alignment === "trailing" ? "flex-end" : "flex-start",
-            }}
-          >
-            {activeMenu.reactions.emojis.map((emoji) => {
-              const selected = activeMenu.reactions?.selected?.includes(emoji) ?? false;
-              const isHovered = hoveredId === `emoji:${emoji}`;
-              return (
-                <button
-                  aria-label={labels.reactWith(emoji)}
-                  aria-pressed={selected}
-                  data-hold-menu-reaction={emoji}
-                  key={emoji}
-                  onClick={() => {
-                    const cb = activeMenu.callbacks.onSelectEmoji;
-                    closeInternal("picked", () => cb?.(emoji));
-                  }}
-                  onMouseEnter={() => setHoveredId(`emoji:${emoji}`)}
-                  onMouseLeave={() => setHoveredId(null)}
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 19,
-                    border: "none",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: emojiSize,
-                    lineHeight: 1,
-                    backgroundColor: selected
-                      ? colors.reactionSelected
-                      : isHovered
-                        ? colors.highlight
-                        : "transparent",
-                    transform: isHovered ? "scale(1.16)" : "scale(1)",
-                    transition: "transform 140ms ease, background-color 140ms ease",
-                  }}
-                  type="button"
-                >
-                  {emoji}
-                </button>
-              );
-            })}
-            {activeMenu.reactions.moreButton !== "none" &&
-              activeMenu.reactions.onMorePress !== undefined && (
-                <button
-                  aria-label={labels.moreEmoji}
-                  data-hold-menu-more=""
-                  onClick={() => {
-                    const cb = activeMenu.callbacks.onMorePress;
-                    closeInternal("picked", () => cb?.());
-                  }}
-                  onMouseEnter={() => setHoveredId("more")}
-                  onMouseLeave={() => setHoveredId(null)}
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 17,
-                    border: "none",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: 18,
-                    fontWeight: 600,
-                    color: colors.secondaryText,
-                    backgroundColor: hoveredId === "more" ? colors.highlight : "transparent",
-                  }}
-                  type="button"
-                >
-                  +
-                </button>
-              )}
-          </Toolbar>
-        )}
-
-        {activeMenu && activeMenu.sections.length > 0 && (
-          <Menu
-            aria-label="Actions"
-            data-hold-menu-actions=""
-            onAction={(key) => {
-              const id = String(key);
-              const fn = activeMenu.callbacks.actions.get(id);
-              closeInternal("picked", () => fn?.());
-            }}
-            style={{
-              minWidth: 220,
-              maxWidth: 300,
-              padding: "4px 0",
-              borderRadius: panelRadius,
-              backgroundColor: colors.surface,
-              border: `1px solid ${colors.surfaceBorder}`,
-              boxShadow: "0 14px 36px rgba(0, 0, 0, 0.22)",
-              backdropFilter: "blur(20px)",
-              WebkitBackdropFilter: "blur(20px)",
-              outline: "none",
-              overflowX: "hidden",
-              overflowY: "auto",
-              maxHeight: "min(60vh, 420px)",
-            }}
-          >
-            {activeMenu.sections.map((section, sectionIdx) => (
-              <MenuSection key={section.id}>
-                {sectionIdx > 0 && (
-                  <Separator
-                    style={{
-                      height: 1,
-                      backgroundColor: colors.separator,
-                      margin: "4px 0",
-                    }}
-                  />
-                )}
-                {section.title && (
-                  <Header
-                    style={{
-                      padding: "6px 14px 4px",
-                      fontSize: 11,
-                      fontWeight: 600,
-                      letterSpacing: "0.02em",
-                      color: colors.secondaryText,
-                    }}
-                  >
-                    {section.title}
-                  </Header>
-                )}
-                {section.items.map((item) => {
-                  const destructive = item.role === "destructive";
-                  return (
-                    <MenuItem
-                      data-hold-menu-action={item.id}
-                      id={item.id}
-                      isDisabled={item.disabled === true}
-                      key={item.id}
-                      style={({ isFocused, isHovered }) => ({
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 10,
-                        padding: "9px 14px",
-                        cursor: item.disabled ? "default" : "pointer",
-                        opacity: item.disabled ? 0.42 : 1,
-                        outline: "none",
-                        backgroundColor:
-                          !item.disabled && (isFocused || isHovered)
-                            ? colors.highlight
-                            : "transparent",
-                        color: destructive ? colors.destructive : colors.text,
-                      })}
-                      textValue={item.title}
-                    >
-                      <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                        {item.checked && (
-                          <span aria-hidden="true" style={{ fontSize: 13, fontWeight: 700 }}>
-                            ✓
-                          </span>
-                        )}
-                        <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                          <span style={{ fontSize: titleSize, fontWeight: 500, lineHeight: 1.25 }}>
-                            {item.title}
-                          </span>
-                          {item.subtitle && (
-                            <span
-                              style={{
-                                fontSize: subtitleSize,
-                                color: colors.secondaryText,
-                                lineHeight: 1.25,
-                              }}
-                            >
-                              {item.subtitle}
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                      {item.icon?.web !== undefined && (
-                        <span aria-hidden="true" style={{ display: "inline-flex", flexShrink: 0 }}>
-                          {item.icon.web}
-                        </span>
-                      )}
-                    </MenuItem>
-                  );
-                })}
-              </MenuSection>
-            ))}
-          </Menu>
-        )}
+        {children}
       </Popover>
-    </RowHoldContext.Provider>
+    </WebContentCounterContext>
   );
 }
 
-function HoldMenuWebBase(props: HoldMenuProps): ReactNode {
-  if ("getMenu" in props && props.getMenu !== undefined) {
-    const { getMenu, ...rest } = props;
-    return <HoldMenuWebCore {...rest} lazyGetMenu={getMenu} />;
+function HoldMenuContent({
+  align = "start",
+  className,
+  style,
+  testID,
+  children,
+}: HoldMenuContentProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const openState = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getState : returnClosedState,
+    returnClosedState,
+  );
+
+  if (store === null || !openState.isOpen) {
+    return null;
   }
-  const { actions, reactions, ...rest } = props;
-  return <HoldMenuWebCore {...rest} actions={actions} reactions={reactions} />;
-}
-
-function HoldMenuWebRoot({ children, ...rest }: HoldMenuRootProps): ReactNode {
-  const childrenRef = useRef(children);
-  childrenRef.current = children;
-
-  const trigger = extractTrigger(children);
-  const compileLazy = useCallback(() => compileParts(childrenRef.current), []);
 
   return (
-    <HoldMenuWebCore {...rest} lazyGetMenu={compileLazy}>
-      {trigger}
-    </HoldMenuWebCore>
+    <HoldMenuContentOpen
+      align={align}
+      className={className}
+      openState={openState}
+      store={store}
+      style={style}
+      testID={testID}
+    >
+      {children}
+    </HoldMenuContentOpen>
   );
 }
-HoldMenuWebRoot.displayName = "HoldMenu.Root";
+HoldMenuContent.displayName = "HoldMenu.Content";
 
-export type HoldMenuComponent = typeof HoldMenuWebBase & {
-  Root: typeof HoldMenuWebRoot;
-  Trigger: typeof HoldMenuTrigger;
-  Reactions: typeof HoldMenuReactions;
-  Actions: typeof HoldMenuActions;
-  Section: typeof HoldMenuSection;
-  Item: typeof HoldMenuItem;
-};
+const returnClosedState = () => CLOSED_STATE;
 
-export const HoldMenu: HoldMenuComponent = Object.assign(HoldMenuWebBase, {
-  Root: HoldMenuWebRoot,
+function HoldMenuReactions({
+  accessibilityLabel,
+  className,
+  style,
+  children,
+}: HoldMenuReactionsProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const labelledBy = accessibilityLabel === undefined ? store?.triggerId : undefined;
+  return (
+    <Toolbar
+      {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
+      {...(labelledBy !== undefined ? { "aria-labelledby": labelledBy } : {})}
+      {...(className !== undefined ? { className } : {})}
+      {...(style !== undefined ? { style } : {})}
+      data-hold-menu-reactions=""
+    >
+      {children}
+    </Toolbar>
+  );
+}
+HoldMenuReactions.displayName = "HoldMenu.Reactions";
+
+function HoldMenuReaction({
+  emoji,
+  onSelect,
+  selected = false,
+  accessibilityLabel,
+  testID,
+  className,
+  style,
+}: HoldMenuReactionProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const counter = useContext(WebContentCounterContext);
+  useLayoutEffect(() => counter?.register(), [counter]);
+  return (
+    <button
+      aria-label={accessibilityLabel ?? emoji}
+      aria-pressed={selected}
+      className={className}
+      data-hold-menu-reaction={emoji}
+      data-selected={selected ? "" : undefined}
+      data-testid={testID}
+      onClick={() => {
+        if (store !== null) {
+          store.closeSync(onSelect);
+        } else {
+          onSelect();
+        }
+      }}
+      style={style}
+      type="button"
+    >
+      {emoji}
+    </button>
+  );
+}
+HoldMenuReaction.displayName = "HoldMenu.Reaction";
+
+function HoldMenuMoreReactions({
+  onPress,
+  accessibilityLabel,
+  testID,
+  className,
+  style,
+}: HoldMenuMoreReactionsProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const counter = useContext(WebContentCounterContext);
+  const enabled = typeof onPress === "function";
+  useLayoutEffect(() => (enabled ? counter?.register() : undefined), [counter, enabled]);
+  // On Web, MoreReactions renders only when an app-owned `onPress` handler is provided.
+  if (!enabled) {
+    return null;
+  }
+  return (
+    <button
+      aria-label={accessibilityLabel}
+      className={className}
+      data-hold-menu-more=""
+      data-testid={testID}
+      onClick={() => {
+        if (store !== null) {
+          store.closeSync(onPress);
+        } else {
+          onPress();
+        }
+      }}
+      style={style}
+      type="button"
+    >
+      +
+    </button>
+  );
+}
+HoldMenuMoreReactions.displayName = "HoldMenu.MoreReactions";
+
+function HoldMenuActions({
+  accessibilityLabel,
+  className,
+  style,
+  children,
+}: HoldMenuActionsProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const openState = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getState : returnClosedState,
+    returnClosedState,
+  );
+  const labelledBy = accessibilityLabel === undefined ? store?.triggerId : undefined;
+  return (
+    <Menu
+      {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
+      {...(labelledBy !== undefined ? { "aria-labelledby": labelledBy } : {})}
+      {...(openState.source === "keyboard" ? { autoFocus: "first" as const } : {})}
+      {...(className !== undefined ? { className } : {})}
+      {...(style !== undefined ? { style } : {})}
+      data-hold-menu-actions=""
+    >
+      {children}
+    </Menu>
+  );
+}
+HoldMenuActions.displayName = "HoldMenu.Actions";
+
+function HoldMenuGroup({ className, style, children }: HoldMenuGroupProps): ReactNode {
+  return (
+    <MenuSection
+      {...(className !== undefined ? { className } : {})}
+      {...(style !== undefined ? { style } : {})}
+      data-hold-menu-group=""
+    >
+      {children}
+    </MenuSection>
+  );
+}
+HoldMenuGroup.displayName = "HoldMenu.Group";
+
+function HoldMenuItem({
+  onSelect,
+  destructive = false,
+  disabled = false,
+  testID,
+  className,
+  style,
+  children,
+}: HoldMenuItemProps): ReactNode {
+  const store = useContext(WebRootContext);
+  const counter = useContext(WebContentCounterContext);
+  useLayoutEffect(() => counter?.register(), [counter]);
+  return (
+    <MenuItem
+      {...(className !== undefined ? { className } : {})}
+      {...(style !== undefined ? { style } : {})}
+      data-destructive={destructive ? "" : undefined}
+      data-hold-menu-item=""
+      data-testid={testID}
+      isDisabled={disabled}
+      onAction={() => {
+        if (store !== null) {
+          store.closeSync(onSelect);
+        } else {
+          onSelect();
+        }
+      }}
+    >
+      {children}
+    </MenuItem>
+  );
+}
+HoldMenuItem.displayName = "HoldMenu.Item";
+
+function HoldMenuItemTitle({ className, style, children }: HoldMenuItemTitleProps): ReactNode {
+  return (
+    <Text
+      {...(className !== undefined ? { className } : {})}
+      {...(style !== undefined ? { style } : {})}
+      data-hold-menu-item-title=""
+      slot="label"
+    >
+      {children}
+    </Text>
+  );
+}
+HoldMenuItemTitle.displayName = "HoldMenu.ItemTitle";
+
+function HoldMenuItemIcon({ className, style, children }: HoldMenuItemIconProps): ReactNode {
+  if (children === undefined || children === null) {
+    return null;
+  }
+  return (
+    <span aria-hidden="true" className={className} data-hold-menu-item-icon="" style={style}>
+      {children}
+    </span>
+  );
+}
+HoldMenuItemIcon.displayName = "HoldMenu.ItemIcon";
+
+export const HoldMenu = {
+  Root: HoldMenuRoot,
   Trigger: HoldMenuTrigger,
+  Content: HoldMenuContent,
   Reactions: HoldMenuReactions,
+  Reaction: HoldMenuReaction,
+  MoreReactions: HoldMenuMoreReactions,
   Actions: HoldMenuActions,
-  Section: HoldMenuSection,
+  Group: HoldMenuGroup,
   Item: HoldMenuItem,
-});
+  ItemTitle: HoldMenuItemTitle,
+  ItemIcon: HoldMenuItemIcon,
+} as const;

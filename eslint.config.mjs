@@ -5,15 +5,20 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/build/**", "**/.expo/**", "**/node_modules/**", "apps/example/android/**", "apps/example/ios/**"],
+    ignores: [
+      "**/dist/**",
+      "**/build/**",
+      "**/.expo/**",
+      "**/node_modules/**",
+      "apps/example/android/**",
+      "apps/example/ios/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  ...reactHooks.configs["recommended-latest"],
   {
     files: ["**/*.{ts,tsx}"],
-    plugins: {
-      "react-hooks": reactHooks,
-    },
     languageOptions: {
       globals: {
         ...globals.browser,
@@ -22,8 +27,12 @@ export default tseslint.config(
       },
     },
     rules: {
-      ...reactHooks.configs.recommended.rules,
-      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+      "react-hooks/exhaustive-deps": "error",
+      "react-hooks/no-deriving-state-in-effects": "error",
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
       "@typescript-eslint/consistent-type-imports": ["error", { prefer: "type-imports" }],
     },
   },

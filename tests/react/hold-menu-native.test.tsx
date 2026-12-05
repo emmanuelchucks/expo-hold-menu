@@ -1,692 +1,460 @@
 // @vitest-environment jsdom
-import React, { useImperativeHandle } from "react";
 import { act, cleanup, render } from "@testing-library/react";
+import { Activity, createContext, createRef, StrictMode, useContext } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   NativeHoldMenuHandle,
   NativeHoldMenuViewProps,
+  NativeMenuPayload,
+  NativePickEvent,
 } from "../../packages/expo-hold-menu/src/native/HoldMenuNativeView";
+import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
 
-type RecordedView = {
+interface RecordedNativeView {
   props: NativeHoldMenuViewProps;
-  calls: {
-    open: ReturnType<typeof vi.fn>;
-    close: ReturnType<typeof vi.fn>;
-    cancelHold: ReturnType<typeof vi.fn>;
-    back: ReturnType<typeof vi.fn>;
-    typeEmoji: ReturnType<typeof vi.fn>;
-  };
-};
+  handle: NativeHoldMenuHandle;
+  presented: NativeMenuPayload[];
+  cancelledTokens: number[];
+  openCalls: number;
+  closeCalls: number;
+}
 
-const {
-  recordedViews,
-  backHandlers,
-  setAccessibilityFocusSpy,
-  mockPlatform,
-  mockKeyboardController,
-} = vi.hoisted(() => {
-  const views = new Map<string, RecordedView>();
-  const backSubs = new Set<() => boolean>();
-  const focusSpy = vi.fn();
-  const platform = { OS: "ios" as "ios" | "android" };
-  const rkc = {
-    visible: false,
-    enabled: true,
-    setEnabledCalls: [] as boolean[],
-    dismissSpy: vi.fn(async () => {
-      rkc.visible = false;
-      for (const cb of rkc.hideListeners) cb({ height: 0 });
-    }),
-    hideListeners: new Set<(e: { height: number }) => void>(),
-  };
-  return {
-    recordedViews: views,
-    backHandlers: backSubs,
-    setAccessibilityFocusSpy: focusSpy,
-    mockPlatform: platform,
-    mockKeyboardController: rkc,
-  };
-});
-
-vi.mock("react-native", () => {
-  const View = React.forwardRef<HTMLDivElement, Record<string, unknown>>((props, ref) =>
-    React.createElement("div", { ref, "data-rn": "View", ...props }),
-  );
-  const Pressable = React.forwardRef<HTMLButtonElement, Record<string, unknown>>(
-    ({ style, children, onPress, accessibilityActions, onAccessibilityAction, ...rest }, ref) => {
-      const state = { pressed: true };
-      const resolvedStyle = typeof style === "function" ? style(state) : style;
-      const resolvedChildren = typeof children === "function" ? children(state) : children;
-      return React.createElement(
-        "button",
-        {
-          ref,
-          type: "button",
-          "data-rn": "Pressable",
-          "data-pressed-style": JSON.stringify(resolvedStyle ?? null),
-          "data-a11y-actions": JSON.stringify(accessibilityActions ?? []),
-          onClick: onPress,
-          onDoubleClick: () =>
-            (onAccessibilityAction as ((e: { nativeEvent: { actionName: string } }) => void) | undefined)?.({
-              nativeEvent: { actionName: "holdMenu" },
-            }),
-          ...rest,
-        },
-        resolvedChildren as React.ReactNode,
-      );
-    },
-  );
-  return {
-    View,
-    Pressable,
-    Text: (props: Record<string, unknown>) => React.createElement("span", props),
-    Platform: mockPlatform,
-    I18nManager: { isRTL: false },
-    StyleSheet: { flatten: (s: unknown) => s },
-    processColor: (c: unknown) => (typeof c === "string" ? 0xff112233 : c),
-    Keyboard: {
-      isVisible: () => false,
-      dismiss: vi.fn(),
-    },
-    AccessibilityInfo: {
-      setAccessibilityFocus: setAccessibilityFocusSpy,
-    },
-    findNodeHandle: (target: unknown) => (target ? 42 : null),
-    BackHandler: {
-      addEventListener: (_event: string, cb: () => boolean) => {
-        backHandlers.add(cb);
-        return {
-          remove: () => {
-            backHandlers.delete(cb);
-          },
-        };
-      },
-    },
-  };
-});
+const { nativeViews, mockDismiss } = vi.hoisted(() => ({
+  nativeViews: [] as RecordedNativeView[],
+  mockDismiss: vi.fn(async () => true),
+}));
 
 vi.mock("expo-modules-core", () => {
-  const FakeNativeView = (props: NativeHoldMenuViewProps) => {
-    const calls = React.useMemo(
-      () => ({
-        open: vi.fn(async () => true),
-        close: vi.fn(async () => true),
-        cancelHold: vi.fn(async () => undefined),
-        back: vi.fn(async () => undefined),
-        typeEmoji: vi.fn(async () => undefined),
-      }),
-      [],
-    );
-
-    useImperativeHandle(
-      props.ref as React.Ref<NativeHoldMenuHandle>,
-      () => calls,
-      [calls],
-    );
-
-    recordedViews.set(props.itemKey, { props, calls });
-    return React.createElement(
-      "div",
-      { "data-native-hold-menu": props.itemKey },
-      props.children,
-    );
-  };
-
   return {
     requireOptionalNativeModule: () => ({
-      dismissAll: vi.fn(async () => true),
-      closeNextAfter: vi.fn(),
+      dismiss: mockDismiss,
     }),
-    requireNativeViewManager: () => FakeNativeView,
-  };
-});
-
-vi.mock("react-native-keyboard-controller", () => {
-  return {
-    useKeyboardController: () => {
-      const [enabled, setEnabledState] = React.useState(mockKeyboardController.enabled);
-      const setEnabled: React.Dispatch<React.SetStateAction<boolean>> = React.useCallback(
-        (next) => {
-          const val = typeof next === "function" ? next(mockKeyboardController.enabled) : next;
-          mockKeyboardController.enabled = val;
-          mockKeyboardController.setEnabledCalls.push(val);
-          setEnabledState(val);
-        },
-        [],
-      );
-      return { enabled, setEnabled };
-    },
-    KeyboardController: {
-      isVisible: () => mockKeyboardController.visible,
-      dismiss: () => mockKeyboardController.dismissSpy(),
-    },
-    KeyboardEvents: {
-      addListener: (_name: string, cb: (e: { height: number }) => void) => {
-        mockKeyboardController.hideListeners.add(cb);
-        return {
-          remove: () => {
-            mockKeyboardController.hideListeners.delete(cb);
+    requireNativeViewManager: () => {
+      return function MockNativeHoldMenuView(props: NativeHoldMenuViewProps) {
+        const entry =
+          nativeViews.find((v) => v.props.testID === props.testID && props.testID !== undefined) ??
+          null;
+        const record: RecordedNativeView = entry ?? {
+          props,
+          presented: [],
+          cancelledTokens: [],
+          openCalls: 0,
+          closeCalls: 0,
+          handle: {
+            open: async () => {
+              record.openCalls += 1;
+              return true;
+            },
+            close: async () => {
+              record.closeCalls += 1;
+              return true;
+            },
+            present: async (payload) => {
+              record.presented.push(payload);
+            },
+            cancelHold: async (token) => {
+              record.cancelledTokens.push(token);
+            },
           },
         };
-      },
+        record.props = props;
+        if (!entry) nativeViews.push(record);
+        if (typeof props.ref === "function") {
+          props.ref(record.handle);
+        }
+        return <div data-native-hold-menu="">{props.children}</div>;
+      };
     },
   };
 });
 
 import {
-  createHoldMenuController,
+  dismissHoldMenu,
   HoldMenu,
-  HoldMenuControllerScope,
-  HoldMenuPressable,
-  HoldMenuProvider,
-  HoldSurface,
-  useHoldMenuState,
-} from "../../packages/expo-hold-menu/src/index";
-import { useKeyboardControllerAdapter } from "../../packages/expo-hold-menu/src/keyboard-controller";
-import type { HoldMenuHandle, HoldMenuKeyboardAdapter } from "../../packages/expo-hold-menu/src/types";
+  useHoldMenu,
+} from "../../packages/expo-hold-menu/src/HoldMenu";
 
-describe("expo-hold-menu native React layer", () => {
+const I18nContext = createContext({
+  reply: "Responder",
+  copy: "Copiar",
+  del: "Eliminar",
+  more: "Más emojis",
+});
+
+function ReplyAction({ onSelect }: { onSelect: () => void }) {
+  const t = useContext(I18nContext);
+  return (
+    <HoldMenu.Item onSelect={onSelect} testID="action-reply">
+      <HoldMenu.ItemTitle>{t.reply}</HoldMenu.ItemTitle>
+      <HoldMenu.ItemIcon
+        android={{ fontFamily: "MaterialSymbols", glyph: "reply", autoMirrored: true }}
+        ios="arrowshape.turn.up.left"
+      />
+    </HoldMenu.Item>
+  );
+}
+
+describe("HoldMenu (native)", () => {
   beforeEach(() => {
-    recordedViews.clear();
-    backHandlers.clear();
-    setAccessibilityFocusSpy.mockClear();
-    mockPlatform.OS = "ios";
-    mockKeyboardController.visible = false;
-    mockKeyboardController.enabled = true;
-    mockKeyboardController.setEnabledCalls = [];
-    mockKeyboardController.dismissSpy.mockClear();
-    mockKeyboardController.hideListeners.clear();
+    nativeViews.length = 0;
+    mockDismiss.mockClear();
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("Layer 1A declarative: compiles payload, freezes callbacks across re-renders, resets atRest on open", () => {
-    const firstReply = vi.fn();
-    const secondReply = vi.fn();
-    const onReact = vi.fn();
-    const onClose = vi.fn();
+  it("mounts Content children only on hold, supports wrapped hook components, and dispatches by index", () => {
+    const contentMountSpy = vi.fn();
+    const onReply = vi.fn();
+    const onDelete = vi.fn();
+    const onReact0 = vi.fn();
+    const onReact1 = vi.fn();
+    const onMoreEmoji = vi.fn();
+    const onOpenChange = vi.fn();
 
-    const makeTree = (replyFn: () => void) => (
-      <HoldMenu
-        actions={[
-          { id: "reply", title: "Reply", icon: { ios: "arrowshape.turn.up.left", android: "reply" }, onPress: replyFn },
-          {
-            id: "danger",
-            items: [{ id: "delete", title: "Delete", role: "destructive", onPress: vi.fn() }],
-          },
-        ]}
-        alignment="trailing"
-        itemKey="m1"
-        onClose={onClose}
-        reactions={{
-          emojis: ["👍", "❤️"],
-          selected: ["👍"],
-          moreButton: "native",
-          onSelect: onReact,
-        }}
-      >
-        <div>Hello</div>
-      </HoldMenu>
-    );
+    function SpyAction() {
+      contentMountSpy();
+      return <ReplyAction onSelect={onReply} />;
+    }
 
-    const { rerender } = render(makeTree(firstReply));
-    const entry = recordedViews.get("m1");
-    expect(entry).toBeDefined();
-    expect(entry?.props.alignRight).toBe(true);
-    expect(entry?.props.lazyMenu).toBe(false);
-    expect(entry?.props.declarativePayload?.sections).toHaveLength(2);
-    expect(entry?.props.declarativePayload?.reactions?.emojis).toEqual(["👍", "❤️"]);
-
-    act(() => {
-      recordedViews.get("m1")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m1", token: 7, frame: { x: 10, y: 20, width: 100, height: 40 } },
-      });
-    });
-    expect(recordedViews.get("m1")?.props.atRest).toBe(true);
-
-    act(() => {
-      recordedViews.get("m1")?.props.onOpen?.({ nativeEvent: { itemKey: "m1" } });
-    });
-    // Pre-arms atRest back to false once open so a rapid re-hold still flips false -> true.
-    expect(recordedViews.get("m1")?.props.atRest).toBe(false);
-
-    // Re-render with a new callback while menu is open: frozen callback must still fire!
-    rerender(makeTree(secondReply));
-
-    act(() => {
-      recordedViews.get("m1")?.props.onPick?.({
-        nativeEvent: { itemKey: "m1", kind: "action", id: "reply" },
-      });
-    });
-    expect(firstReply).toHaveBeenCalledTimes(1);
-    expect(secondReply).not.toHaveBeenCalled();
-
-    act(() => {
-      recordedViews.get("m1")?.props.onClose?.({
-        nativeEvent: { itemKey: "m1", reason: "picked" },
-      });
-    });
-    expect(onClose).toHaveBeenCalledWith("picked");
-  });
-
-  it("Layer 1A lazy getMenu(): only evaluates on hold start and cancels on null", () => {
-    const getMenu = vi.fn(() => null);
     render(
-      <HoldMenu getMenu={getMenu} itemKey="m-null">
-        <div>Row</div>
-      </HoldMenu>,
-    );
-
-    expect(getMenu).not.toHaveBeenCalled();
-    expect(recordedViews.get("m-null")?.props.lazyMenu).toBe(true);
-
-    act(() => {
-      recordedViews.get("m-null")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m-null", token: 11, frame: { x: 0, y: 0, width: 50, height: 30 } },
-      });
-    });
-
-    expect(getMenu).toHaveBeenCalledTimes(1);
-    expect(recordedViews.get("m-null")?.calls.cancelHold).toHaveBeenCalledTimes(1);
-  });
-
-  it("Layer 1B compound <HoldMenu.Root>: mounts only trigger at rest and compiles parts lazily", () => {
-    const onCopy = vi.fn();
-    const onSelect = vi.fn();
-
-    const { container } = render(
-      <HoldMenu.Root itemKey="m-compound">
-        <HoldMenu.Trigger>
-          <span data-testid="bubble">Bubble</span>
+      <HoldMenu.Root onOpenChange={onOpenChange} recyclingKey="msg-1">
+        <HoldMenu.Trigger testID="trigger-1">
+          <span>Hello</span>
         </HoldMenu.Trigger>
-        <HoldMenu.Reactions emojis={["🔥", "🎉"]} onSelect={onSelect} />
-        <HoldMenu.Actions>
-          <HoldMenu.Item id="copy" onPress={onCopy} title="Copy" />
-          <HoldMenu.Section id="more" title="More">
-            <HoldMenu.Item id="pin" onPress={vi.fn()} title="Pin" />
-          </HoldMenu.Section>
-        </HoldMenu.Actions>
+        <HoldMenu.Content align="end" testID="menu-1">
+          <HoldMenu.Reactions>
+            <HoldMenu.Reaction emoji="❤️" onSelect={onReact0} selected testID="rx-0" />
+            <HoldMenu.Reaction emoji="❤️" onSelect={onReact1} testID="rx-1" />
+            <HoldMenu.MoreReactions accessibilityLabel="More emoji" onSelect={onMoreEmoji} />
+          </HoldMenu.Reactions>
+          <HoldMenu.Actions>
+            <HoldMenu.Group>
+              <SpyAction />
+            </HoldMenu.Group>
+            <HoldMenu.Group>
+              <HoldMenu.Item destructive onSelect={onDelete} testID="action-delete">
+                <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon ios="trash" />
+              </HoldMenu.Item>
+            </HoldMenu.Group>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
       </HoldMenu.Root>,
     );
 
-    expect(container.querySelector('[data-testid="bubble"]')?.textContent).toBe("Bubble");
-    expect(recordedViews.get("m-compound")?.props.menuPayload).toBeNull();
+    // Zero Content fibers mounted at rest.
+    expect(contentMountSpy).toHaveBeenCalledTimes(0);
+    const nv = nativeViews[0]!;
+    expect(nv.props.recyclingKey).toBe("msg-1");
+    expect(nv.presented).toHaveLength(0);
 
+    // Simulate native hold start.
     act(() => {
-      recordedViews.get("m-compound")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m-compound", token: 3, frame: { x: 0, y: 0, width: 100, height: 40 } },
-      });
+      nv.props.onHoldStart?.({ nativeEvent: { token: 42 } });
     });
 
-    const payload = recordedViews.get("m-compound")?.props.menuPayload;
-    expect(payload?.token).toBe(3);
-    expect(payload?.reactions?.emojis).toEqual(["🔥", "🎉"]);
-    expect(payload?.sections.map((s) => s.items.map((i) => i.id))).toEqual([["copy"], ["pin"]]);
+    expect(contentMountSpy).toHaveBeenCalledTimes(1);
+    expect(nv.presented).toHaveLength(1);
+
+    const payload = nv.presented[0]!;
+    expect(payload.token).toBe(42);
+    expect(payload.align).toBe("end");
+    expect(payload.testID).toBe("menu-1");
+    expect(payload.reactions?.items).toEqual([
+      { emoji: "❤️", selected: true, accessibilityLabel: undefined, testID: "rx-0" },
+      { emoji: "❤️", selected: false, accessibilityLabel: undefined, testID: "rx-1" },
+    ]);
+    expect(payload.reactions?.moreMode).toBe("native");
+    expect(payload.reactions?.hasMoreFallback).toBe(false);
+    expect(payload.groups).toHaveLength(2);
+    expect(payload.groups[0]?.items[0]).toEqual({
+      title: "Responder",
+      iosIcon: "arrowshape.turn.up.left",
+      androidFontFamily: "MaterialSymbols",
+      androidGlyph: "reply",
+      androidAutoMirrored: true,
+      destructive: false,
+      disabled: false,
+      testID: "action-reply",
+    });
+    expect(payload.groups[1]?.items[0]?.destructive).toBe(true);
 
     act(() => {
-      recordedViews.get("m-compound")?.props.onPick?.({
-        nativeEvent: { itemKey: "m-compound", kind: "emoji", emoji: "🔥" },
-      });
-      recordedViews.get("m-compound")?.props.onPick?.({
-        nativeEvent: { itemKey: "m-compound", kind: "action", id: "copy" },
-      });
+      nv.props.onOpen?.();
     });
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
 
-    expect(onSelect).toHaveBeenCalledWith({ kind: "emoji", emoji: "🔥" });
-    expect(onCopy).toHaveBeenCalledTimes(1);
+    // Pick second duplicate emoji by index (disambiguates identical emoji).
+    const pickRx1: NativePickEvent = { kind: "reaction", index: 1 };
+    act(() => {
+      nv.props.onPick?.({ nativeEvent: pickRx1 });
+      nv.props.onClose?.();
+    });
+    expect(onReact1).toHaveBeenCalledTimes(1);
+    expect(onReact0).toHaveBeenCalledTimes(0);
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+
+    // Pick emoji from native picker & action on subsequent holds.
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 43 } });
+    });
+    act(() => {
+      nv.props.onOpen?.();
+      nv.props.onPick?.({ nativeEvent: { kind: "emoji", emoji: "🔥" } });
+      nv.props.onClose?.();
+    });
+    expect(onMoreEmoji).toHaveBeenCalledWith("🔥");
+
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 44 } });
+    });
+    act(() => {
+      nv.props.onOpen?.();
+      nv.props.onPick?.({ nativeEvent: { kind: "action", index: 1 } });
+      nv.props.onClose?.();
+    });
+    expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
-  it("coordinates two-gate keyboard dismissal and iOS emoji keyboard pause/resume", async () => {
-    let resolveDismiss!: () => void;
-    const resumeSpy = vi.fn();
-    const adapter: HoldMenuKeyboardAdapter = {
-      isVisible: () => true,
-      dismiss: () =>
-        new Promise<void>((resolve) => {
-          resolveDismiss = resolve;
-        }),
-      pauseForEmojiKeyboard: async () => resumeSpy,
-    };
+  it("cancels silently when Content is empty or omitted without firing onOpenChange", () => {
+    const onOpenChange = vi.fn();
 
     render(
-      <HoldMenuProvider keyboardAdapter={adapter}>
-        <HoldMenu
-          actions={[{ id: "copy", title: "Copy", onPress: vi.fn() }]}
-          itemKey="m-kb"
-          reactions={{ emojis: ["👍"], moreButton: "native", onSelect: vi.fn() }}
-        >
-          <div>Msg</div>
-        </HoldMenu>
-      </HoldMenuProvider>,
+      <HoldMenu.Root onOpenChange={onOpenChange}>
+        <HoldMenu.Trigger testID="empty-trigger">
+          <span>Empty</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Actions>{null}</HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+
+    const nv = nativeViews[0]!;
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 7 } });
+    });
+
+    expect(nv.presented).toHaveLength(0);
+    expect(nv.cancelledTokens).toEqual([7]);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("works cleanly under StrictMode and preserves JSX order for bare items mixed with groups", () => {
+    render(
+      <StrictMode>
+        <HoldMenu.Root>
+          <HoldMenu.Trigger testID="strict-trigger">
+            <span>Strict</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>First</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+              <HoldMenu.Group>
+                <HoldMenu.Item onSelect={() => {}}>
+                  <HoldMenu.ItemTitle>Grouped</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              </HoldMenu.Group>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>Last</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </StrictMode>,
+    );
+
+    const nv = nativeViews[0]!;
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 11 } });
+    });
+
+    expect(nv.presented).toHaveLength(1);
+    expect(nv.presented[0]?.groups.map((g) => g.items.map((i) => i.title))).toEqual([
+      ["First"],
+      ["Grouped"],
+      ["Last"],
+    ]);
+  });
+
+  it("dismisses an open menu when an enclosing React 19 <Activity> hides and reopens cleanly on return", () => {
+    const onOpenChange = vi.fn();
+
+    function StatusPill() {
+      const { isOpen } = useHoldMenu();
+      return <span data-open={String(isOpen)}>pill</span>;
+    }
+
+    const { rerender, container } = render(
+      <Activity mode="visible">
+        <HoldMenu.Root onOpenChange={onOpenChange}>
+          <HoldMenu.Trigger testID="activity-trigger">
+            <StatusPill />
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>Copy</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </Activity>,
+    );
+
+    const nv = nativeViews[0]!;
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 1 } });
+      nv.props.onOpen?.();
+    });
+    expect(container.querySelector("[data-open]")?.getAttribute("data-open")).toBe("true");
+
+    // Hide the Activity (simulating tab switch without unmounting).
+    rerender(
+      <Activity mode="hidden">
+        <HoldMenu.Root onOpenChange={onOpenChange}>
+          <HoldMenu.Trigger testID="activity-trigger">
+            <StatusPill />
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>Copy</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </Activity>,
+    );
+
+    expect(nv.closeCalls).toBe(1);
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+
+    // Return to visible and verify fresh hold works cleanly.
+    rerender(
+      <Activity mode="visible">
+        <HoldMenu.Root onOpenChange={onOpenChange}>
+          <HoldMenu.Trigger testID="activity-trigger">
+            <StatusPill />
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => {}}>
+                <HoldMenu.ItemTitle>Copy</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </Activity>,
     );
 
     act(() => {
-      recordedViews.get("m-kb")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m-kb", token: 9, frame: { x: 0, y: 0, width: 100, height: 40 } },
-      });
+      nv.props.onHoldStart?.({ nativeEvent: { token: 2 } });
+      nv.props.onOpen?.();
     });
-    expect(recordedViews.get("m-kb")?.props.atRest).toBe(false);
-
-    await act(async () => {
-      resolveDismiss();
-      await Promise.resolve();
-    });
-    expect(recordedViews.get("m-kb")?.props.atRest).toBe(true);
-
-    act(() => {
-      recordedViews.get("m-kb")?.props.onOpen?.({ nativeEvent: { itemKey: "m-kb" } });
-    });
-
-    await act(async () => {
-      recordedViews.get("m-kb")?.props.onEmojiKeyboard?.({ nativeEvent: { itemKey: "m-kb" } });
-      await Promise.resolve();
-    });
-    expect(recordedViews.get("m-kb")?.calls.typeEmoji).toHaveBeenCalledTimes(1);
-    expect(resumeSpy).not.toHaveBeenCalled();
-
-    act(() => {
-      recordedViews.get("m-kb")?.props.onClose?.({
-        nativeEvent: { itemKey: "m-kb", reason: "dismissed" },
-      });
-    });
-    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(nv.presented).toHaveLength(2);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
   });
 
-  it("intercepts Android hardware BackHandler while open and cleans up on close", () => {
-    mockPlatform.OS = "android";
-
+  it("exposes imperative ref handle and global dismissHoldMenu()", async () => {
+    const ref = createRef<HoldMenuHandle>();
     render(
-      <HoldMenu actions={[{ id: "a", title: "A", onPress: vi.fn() }]} itemKey="m-back">
-        <div>Row</div>
-      </HoldMenu>,
+      <HoldMenu.Root ref={ref}>
+        <HoldMenu.Trigger testID="ref-trigger">
+          <span>Ref</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Actions>
+            <HoldMenu.Item onSelect={() => {}}>
+              <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+            </HoldMenu.Item>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
     );
 
-    expect(backHandlers.size).toBe(0);
-
-    act(() => {
-      recordedViews.get("m-back")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m-back", token: 1, frame: { x: 0, y: 0, width: 50, height: 30 } },
-      });
-      recordedViews.get("m-back")?.props.onOpen?.({ nativeEvent: { itemKey: "m-back" } });
-    });
-    expect(backHandlers.size).toBe(1);
-
-    const [handler] = [...backHandlers];
-    expect(handler?.()).toBe(true);
-    expect(recordedViews.get("m-back")?.calls.back).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      recordedViews.get("m-back")?.props.onClose?.({
-        nativeEvent: { itemKey: "m-back", reason: "dismissed" },
-      });
-    });
-    expect(backHandlers.size).toBe(0);
+    const nv = nativeViews[0]!;
+    expect(await ref.current?.open()).toBe(true);
+    expect(nv.openCalls).toBe(1);
+    expect(await ref.current?.close()).toBe(true);
+    expect(nv.closeCalls).toBe(1);
+    expect(await dismissHoldMenu()).toBe(true);
+    expect(mockDismiss).toHaveBeenCalledTimes(1);
   });
 
-  it("supports scoped HoldMenuController, HoldMenuPressable suppression, and HoldSurface", async () => {
-    const controller = createHoldMenuController();
-    const states: Array<{ activeKey: string | null; stage: string }> = [];
-    controller.subscribe((s) => states.push(s));
+  it("cancels immediately when Content is omitted and avoids re-rendering static Trigger children on open/close", () => {
+    const staticRenderSpy = vi.fn();
+    function StaticBubble() {
+      staticRenderSpy();
+      return <span>Static</span>;
+    }
 
+    render(
+      <HoldMenu.Root>
+        <HoldMenu.Trigger testID="no-content-trigger">
+          <StaticBubble />
+        </HoldMenu.Trigger>
+      </HoldMenu.Root>,
+    );
+
+    const nv = nativeViews[0]!;
+    expect(staticRenderSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 99 } });
+    });
+
+    expect(nv.cancelledTokens).toEqual([99]);
+    expect(staticRenderSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports MoreReactions fallback matrix (both handlers vs onPress-only) and Trigger render function", () => {
+    const onSelect = vi.fn();
     const onPress = vi.fn();
-    const surfaceStart = vi.fn();
-    const handleRef = React.createRef<HoldMenuHandle>();
-
-    function Probe() {
-      const { isHolding, isOpen } = useHoldMenuState();
-      return <span data-testid="probe">{`${isHolding}:${isOpen}`}</span>;
-    }
-
-    const { container } = render(
-      <HoldMenuControllerScope value={controller}>
-        <HoldMenu
-          actions={[{ id: "copy", title: "Copy", onPress: vi.fn() }]}
-          itemKey="m-ctrl"
-          ref={handleRef}
-        >
-          <HoldMenuPressable
-            onPress={onPress}
-            style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-          >
-            <Probe />
-          </HoldMenuPressable>
-        </HoldMenu>
-        <HoldSurface
-          hideSourceWhileHeld
-          itemKey="surf-1"
-          onHoldStart={surfaceStart}
-          trackFinger
-        >
-          <div>Surface</div>
-        </HoldSurface>
-      </HoldMenuControllerScope>,
-    );
-
-    const btn = container.querySelector('[data-rn="Pressable"]') as HTMLButtonElement;
-    expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":0.5}');
-    btn.click();
-    expect(onPress).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      expect(await controller.open("m-ctrl")).toBe(true);
-    });
-    expect(recordedViews.get("m-ctrl")?.calls.open).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      recordedViews.get("m-ctrl")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m-ctrl", token: 5, frame: { x: 0, y: 0, width: 100, height: 40 } },
-      });
-    });
-
-    expect(controller.getState()).toEqual({ activeKey: "m-ctrl", stage: "waiting" });
-    expect(btn.getAttribute("data-pressed-style")).toBe('{"opacity":1}');
-    btn.click();
-    expect(onPress).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      recordedViews.get("surf-1")?.props.onHoldStart?.({
-        nativeEvent: {
-          itemKey: "surf-1",
-          token: 6,
-          frame: { x: 12, y: 34, width: 200, height: 60 },
-        },
-      });
-    });
-    expect(surfaceStart).toHaveBeenCalledWith({
-      itemKey: "surf-1",
-      frame: { x: 12, y: 34, width: 200, height: 60 },
-    });
-    expect(states).toContainEqual({ activeKey: "m-ctrl", stage: "waiting" });
-  });
-
-  it("useKeyboardControllerAdapter pauses KeyboardProvider and restores on resume or unmount", async () => {
-    let capturedAdapter: HoldMenuKeyboardAdapter | null = null;
-    function Harness() {
-      capturedAdapter = useKeyboardControllerAdapter();
-      return null;
-    }
-
-    const { unmount } = render(<Harness />);
-    expect(capturedAdapter).not.toBeNull();
-
-    let pausePromise!: Promise<() => void>;
-    act(() => {
-      pausePromise = capturedAdapter!.pauseForEmojiKeyboard!();
-    });
-    const resume = await pausePromise;
-    expect(mockKeyboardController.enabled).toBe(false);
-
-    act(() => {
-      resume();
-    });
-    expect(mockKeyboardController.enabled).toBe(true);
-
-    // Pause again and unmount without calling resume: unmount cleanup must restore enabled=true!
-    let pausePromise2!: Promise<() => void>;
-    act(() => {
-      pausePromise2 = capturedAdapter!.pauseForEmojiKeyboard!();
-    });
-    await pausePromise2;
-    expect(mockKeyboardController.enabled).toBe(false);
-    unmount();
-    expect(mockKeyboardController.enabled).toBe(true);
-  });
-
-  it("resets frozen callbacks and resumes emoji keyboard on list recycling (itemKey change)", async () => {
-    const resumeSpy = vi.fn();
-    const actionA = vi.fn();
-    const adapter: HoldMenuKeyboardAdapter = {
-      isVisible: () => false,
-      dismiss: async () => {},
-      pauseForEmojiKeyboard: async () => resumeSpy,
-    };
-
-    const { rerender } = render(
-      <HoldMenuProvider keyboardAdapter={adapter}>
-        <HoldMenu actions={[{ id: "copy", title: "Copy", onPress: actionA }]} itemKey="row-a">
-          <div>A</div>
-        </HoldMenu>
-      </HoldMenuProvider>,
-    );
-
-    act(() => {
-      recordedViews.get("row-a")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "row-a", token: 1, frame: { x: 0, y: 0, width: 80, height: 40 } },
-      });
-      recordedViews.get("row-a")?.props.onOpen?.({ nativeEvent: { itemKey: "row-a" } });
-    });
-
-    await act(async () => {
-      recordedViews.get("row-a")?.props.onEmojiKeyboard?.({ nativeEvent: { itemKey: "row-a" } });
-      await Promise.resolve();
-    });
-    expect(resumeSpy).not.toHaveBeenCalled();
-
-    // Recycle row to itemKey="row-b" while open.
-    rerender(
-      <HoldMenuProvider keyboardAdapter={adapter}>
-        <HoldMenu actions={[{ id: "copy", title: "Copy", onPress: vi.fn() }]} itemKey="row-b">
-          <div>B</div>
-        </HoldMenu>
-      </HoldMenuProvider>,
-    );
-
-    expect(resumeSpy).toHaveBeenCalledTimes(1);
-    // Stale pick after recycle must NOT fire row-a's callback.
-    act(() => {
-      recordedViews.get("row-b")?.props.onPick?.({
-        nativeEvent: { itemKey: "row-a", kind: "action", id: "copy" },
-      });
-    });
-    expect(actionA).not.toHaveBeenCalled();
-  });
-
-  it("omits nullish keys in serialized native payloads (actionsOnly & reactionsOnly)", () => {
-    const assertNoNullishKeys = (value: unknown, path = "payload") => {
-      if (Array.isArray(value)) {
-        value.forEach((v, i) => assertNoNullishKeys(v, `${path}[${i}]`));
-        return;
-      }
-      if (value && typeof value === "object") {
-        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-          expect(v, `${path}.${k} should not be null`).not.toBeNull();
-          expect(v, `${path}.${k} should not be undefined`).not.toBeUndefined();
-          assertNoNullishKeys(v, `${path}.${k}`);
-        }
-      }
-    };
-
-    const { rerender } = render(
-      <HoldMenu
-        actions={[{ id: "copy", title: "Copy", onPress: vi.fn() }]}
-        itemKey="m-comp"
-        reactions={null}
-      >
-        <div>Actions only</div>
-      </HoldMenu>,
-    );
-
-    const actionsOnly = recordedViews.get("m-comp")?.props;
-    expect(actionsOnly?.disabled).toBe(false);
-    expect(actionsOnly?.declarativePayload).toBeDefined();
-    expect("reactions" in (actionsOnly?.declarativePayload ?? {})).toBe(false);
-    assertNoNullishKeys(actionsOnly?.declarativePayload);
-
-    rerender(
-      <HoldMenu
-        actions={[]}
-        itemKey="m-comp"
-        reactions={{ emojis: ["👍", "❤️"], moreButton: "native", onSelect: vi.fn() }}
-      >
-        <div>Reactions only</div>
-      </HoldMenu>,
-    );
-
-    const reactionsOnly = recordedViews.get("m-comp")?.props;
-    expect(reactionsOnly?.disabled).toBe(false);
-    expect(reactionsOnly?.declarativePayload?.sections).toEqual([]);
-    expect(reactionsOnly?.declarativePayload?.reactions?.emojis).toEqual(["👍", "❤️"]);
-    assertNoNullishKeys(reactionsOnly?.declarativePayload);
-  });
-
-  it("delivers pick callbacks before onClose('picked') even when emoji keyboard resume is async", async () => {
-    const order: string[] = [];
-    let resolveResume!: () => void;
-    const adapter: HoldMenuKeyboardAdapter = {
-      isVisible: () => false,
-      dismiss: async () => {},
-      pauseForEmojiKeyboard: async () => () =>
-        new Promise<void>((resolve) => {
-          resolveResume = resolve;
-        }),
-    };
+    const states: boolean[] = [];
 
     render(
-      <HoldMenuProvider keyboardAdapter={adapter}>
-        <HoldMenu
-          actions={[{ id: "reply", title: "Reply", onPress: () => order.push("pick:reply") }]}
-          itemKey="m-order"
-          onClose={(reason) => order.push(`close:${reason}`)}
-          reactions={{
-            emojis: ["😂"],
-            moreButton: "native",
-            onSelect: ({ emoji }) => order.push(`pick:${emoji}`),
+      <HoldMenu.Root>
+        <HoldMenu.Trigger testID="more-both-trigger">
+          {({ isOpen }) => {
+            states.push(isOpen);
+            return <span>Row</span>;
           }}
-        >
-          <div>Msg</div>
-        </HoldMenu>
-      </HoldMenuProvider>,
+        </HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Reactions>
+            <HoldMenu.MoreReactions
+              accessibilityLabel="More"
+              onPress={onPress}
+              onSelect={onSelect}
+            />
+          </HoldMenu.Reactions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
     );
 
+    const nv = nativeViews[0]!;
     act(() => {
-      recordedViews.get("m-order")?.props.onHoldStart?.({
-        nativeEvent: { itemKey: "m-order", token: 1, frame: { x: 0, y: 0, width: 100, height: 40 } },
-      });
-      recordedViews.get("m-order")?.props.onOpen?.({ nativeEvent: { itemKey: "m-order" } });
+      nv.props.onHoldStart?.({ nativeEvent: { token: 5 } });
     });
-
-    await act(async () => {
-      recordedViews.get("m-order")?.props.onEmojiKeyboard?.({ nativeEvent: { itemKey: "m-order" } });
-      await Promise.resolve();
-    });
+    expect(nv.presented[0]?.reactions?.moreMode).toBe("native");
+    expect(nv.presented[0]?.reactions?.hasMoreFallback).toBe(true);
 
     act(() => {
-      recordedViews.get("m-order")?.props.onPick?.({
-        nativeEvent: { itemKey: "m-order", kind: "emoji", emoji: "😂" },
-      });
-      recordedViews.get("m-order")?.props.onClose?.({
-        nativeEvent: { itemKey: "m-order", reason: "picked" },
-      });
+      nv.props.onOpen?.();
     });
+    expect(states.at(-1)).toBe(true);
 
-    expect(order).toEqual([]);
-    await act(async () => {
-      resolveResume();
-      await Promise.resolve();
-      await Promise.resolve();
+    act(() => {
+      nv.props.onPick?.({ nativeEvent: { kind: "more" } });
+      nv.props.onClose?.();
     });
-    expect(order).toEqual(["pick:😂", "close:picked"]);
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(0);
+    expect(states.at(-1)).toBe(false);
   });
 });

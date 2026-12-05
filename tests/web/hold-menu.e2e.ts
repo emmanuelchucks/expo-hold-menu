@@ -1,123 +1,98 @@
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-const DIST_DIR = process.env.HOLD_MENU_WEB_DIST ?? "/tmp/hold-menu-web-dist";
+const BASE_URL = process.env.HOLD_MENU_WEB_URL ?? "http://127.0.0.1:4173";
 
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".png": "image/png",
-  ".svg": "image/svg+xml",
-};
+test.describe("expo-hold-menu Web", () => {
+  test("right-click opens at pointer, passes axe, switches i18n via wrapped component, and picks reaction", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-2");
+    await expect(bubble).toBeVisible();
 
-let server: http.Server;
-let baseUrl: string;
+    await bubble.click({ button: "right" });
+    const menu = page.getByTestId("menu-msg-2");
+    await expect(menu).toBeVisible();
+    await expect(page.getByTestId("action-reply")).toContainText("Reply");
 
-test.beforeAll(async () => {
-  server = http.createServer((req, res) => {
-    const reqPath = (req.url ?? "/").split("?")[0] ?? "/";
-    const filePath = path.join(DIST_DIR, reqPath === "/" ? "index.html" : reqPath);
-    const target = fs.existsSync(filePath) && fs.statSync(filePath).isFile()
-      ? filePath
-      : path.join(DIST_DIR, "index.html");
-    const ext = path.extname(target);
-    res.writeHead(200, { "Content-Type": MIME[ext] ?? "application/octet-stream" });
-    fs.createReadStream(target).pipe(res);
+    const axe = await new AxeBuilder({ page }).include('[data-hold-menu-content]').analyze();
+    expect(axe.violations).toEqual([]);
+
+    // Pick a reaction and verify menu closes and status updates.
+    await page.getByTestId("reaction-😂").click();
+    await expect(menu).toBeHidden();
+    await expect(page.getByTestId("status-banner")).toContainText("Reacted 😂 on msg-2");
+
+    // Toggle locale to FR — wrapped <MessageMenu> calls useCopy() fresh on next open.
+    await page.getByTestId("toggle-locale").click();
+    await bubble.click({ button: "right" });
+    await expect(page.getByTestId("action-reply")).toContainText("Répondre");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address() as AddressInfo;
-  baseUrl = `http://127.0.0.1:${addr.port}`;
-});
 
-test.afterAll(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-});
+  test("keyboard Shift+F10 focuses the first action item and restores focus on Escape", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const trigger = page.locator("[data-hold-menu-trigger]").first();
+    await trigger.focus();
+    await page.keyboard.press("Shift+F10");
 
-test("opens via right-click, picks reaction & action, passes axe-core, and works in RTL", async ({
-  page,
-}, testInfo) => {
-  const consoleErrors: string[] = [];
-  page.on("pageerror", (err) => consoleErrors.push(err.message));
+    const firstAction = page.getByTestId("action-reply");
+    await expect(firstAction).toBeVisible();
+    await expect(firstAction).toBeFocused();
 
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
-  const msg2 = page.locator('[data-hold-menu-item="msg-2"]');
-  await expect(msg2).toBeVisible();
-
-  // Right-click opens popover with reactions & actions.
-  await msg2.click({ button: "right" });
-  await expect(page.locator("[data-hold-menu-reactions]")).toBeVisible();
-  await expect(page.locator("[data-hold-menu-actions]")).toBeVisible();
-
-  // Capture screenshot in chromium for visual verification.
-  if (testInfo.project.name === "chromium") {
-    await page.screenshot({ path: "/tmp/hold-menu-web-open.png" });
-  }
-
-  // Run axe-core against the open menu overlay (serious/critical violations fail).
-  const axe = await new AxeBuilder({ page })
-    .include("[data-hold-menu-reactions]")
-    .include("[data-hold-menu-actions]")
-    .analyze();
-  const severe = axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
-  expect(severe).toEqual([]);
-
-  // Pick a reaction emoji.
-  await page.locator('[data-hold-menu-reaction="😂"]').click();
-  await expect(page.locator("[data-hold-menu-actions]")).toBeHidden();
-  await expect(msg2).toContainText("😂");
-
-  // Re-open with right-click, pick Reply action.
-  await msg2.click({ button: "right" });
-  await page.locator('[data-hold-menu-action="reply"]').click();
-  await expect(page.getByText("Replying to You:")).toBeVisible();
-
-  // Switch to Primitives tab, test Compound menu + scoped controller.
-  await page.getByTestId("tab-primitives").click();
-  await page.getByText("Open Compound").click();
-  await expect(page.locator('[data-hold-menu-action="share"]')).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator('[data-hold-menu-action="share"]')).toBeHidden();
-
-  // Verify RTL direction keeps menu inside viewport.
-  await page.evaluate(() => {
-    document.documentElement.dir = "rtl";
+    await page.keyboard.press("Escape");
+    await expect(firstAction).toBeHidden();
   });
-  await page.getByTestId("tab-chat").click();
-  const msg1 = page.locator('[data-hold-menu-item="msg-1"]');
-  await msg1.click({ button: "right" });
-  const box = await page.locator("[data-hold-menu-actions]").boundingBox();
-  expect(box).not.toBeNull();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(430);
-  await page.keyboard.press("Escape");
 
-  // Restore LTR and verify an expanded tall message (> viewport height) opens a full-height menu.
-  await page.evaluate(() => {
-    document.documentElement.dir = "ltr";
+  test("Web hover pill opens via open({ anchorRef }) and + opens React Aria Sheet picker", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const pill = page.getByTestId("web-hover-pill").first();
+    await pill.click();
+
+    const more = page.getByTestId("reaction-more");
+    await expect(more).toBeVisible();
+    await more.click();
+
+    const fireInSheet = page.getByTestId("sheet-emoji-🚀");
+    await expect(fireInSheet).toBeVisible();
+    await fireInSheet.click();
+    await expect(page.getByTestId("status-banner")).toContainText("Reacted 🚀");
   });
-  const readMore = page.getByText("Read more").first();
-  await readMore.scrollIntoViewIfNeeded();
-  await readMore.click();
-  const tallItem = page.locator("[data-hold-menu-item]", { hasText: "Stop 15" }).first();
-  await tallItem.scrollIntoViewIfNeeded();
-  const tallBox = await tallItem.boundingBox();
-  expect(tallBox).not.toBeNull();
-  await page.mouse.click(
-    tallBox!.x + 100,
-    Math.min(Math.max(tallBox!.y + 120, 160), 500),
-    { button: "right" },
-  );
-  const tallActionsBox = await page.locator("[data-hold-menu-actions]").boundingBox();
-  expect(tallActionsBox).not.toBeNull();
-  expect(tallActionsBox!.height).toBeGreaterThanOrEqual(120);
-  await expect(page.locator('[data-hold-menu-action="reply"]')).toBeVisible();
-  await page.keyboard.press("Escape");
 
-  expect(consoleErrors).toEqual([]);
+  test("tall message opens full-height scrollable menu without collapsing", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const tallBubble = page.getByTestId("bubble-msg-7");
+    await tallBubble.scrollIntoViewIfNeeded();
+    await tallBubble.click({ button: "right" });
+
+    const menu = page.getByTestId("menu-msg-7");
+    await expect(menu).toBeVisible();
+    const box = await page.locator("[data-hold-menu-actions]").boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeGreaterThan(120);
+  });
+
+  test("mobile viewport touch drag scrolls without 0ms press-shrink bounce", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const trigger = page.locator("[data-hold-menu-trigger]").first();
+    await expect(trigger).toBeVisible();
+
+    // Pointer down should NOT immediately set data-hold-menu-pressing at 0ms.
+    await trigger.dispatchEvent("pointerdown", {
+      pointerType: "touch",
+      isPrimary: true,
+      clientX: 120,
+      clientY: 200,
+    });
+    const pressingImmediate = await trigger.getAttribute("data-hold-menu-pressing");
+    expect(pressingImmediate).toBeNull();
+    await trigger.dispatchEvent("pointercancel", { pointerType: "touch", isPrimary: true });
+  });
 });

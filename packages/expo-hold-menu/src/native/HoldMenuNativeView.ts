@@ -1,133 +1,80 @@
 import type { ReactNode, Ref } from "react";
-import type { ColorValue, ViewProps } from "react-native";
-import { requireOptionalNativeModule, requireNativeViewManager } from "expo-modules-core";
-import type { HoldMenuHandle } from "../types";
-
-export interface NativeColorSet {
-  surface?: ColorValue | number | undefined;
-  surfaceBorder?: ColorValue | number | undefined;
-  text?: ColorValue | number | undefined;
-  secondaryText?: ColorValue | number | undefined;
-  destructive?: ColorValue | number | undefined;
-  highlight?: ColorValue | number | undefined;
-  reactionSelected?: ColorValue | number | undefined;
-  separator?: ColorValue | number | undefined;
-  scrim?: ColorValue | number | undefined;
-}
-
-export interface NativeThemeRecord {
-  colorScheme?: string | undefined;
-  androidDynamicColor?: boolean | undefined;
-  lightColors?: NativeColorSet | undefined;
-  darkColors?: NativeColorSet | undefined;
-  backdropKind?: string | undefined;
-  iosBlurStyle?: string | undefined;
-  androidBlurRadius?: number | undefined;
-  panelRadius?: number | undefined;
-  barRadius?: number | undefined;
-  fontFamily?: string | undefined;
-  titleSize?: number | undefined;
-  subtitleSize?: number | undefined;
-  emojiSize?: number | undefined;
-  maxFontSizeMultiplier?: number | undefined;
-  hapticsEnabled?: boolean | undefined;
-  androidIconFont?: string | undefined;
-}
+import type { ViewProps } from "react-native";
+import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
+import type { HoldMenuAlign } from "../types";
 
 export interface NativeActionItemRecord {
-  id: string;
   title: string;
-  subtitle?: string | undefined;
   iosIcon?: string | undefined;
-  androidIconKind?: "builtin" | "symbol" | "drawable" | undefined;
-  androidIconName?: string | undefined;
-  androidIconFont?: string | undefined;
-  mirrorInRTL?: boolean | undefined;
+  androidFontFamily?: string | undefined;
+  androidGlyph?: string | undefined;
+  androidAutoMirrored?: boolean | undefined;
   destructive: boolean;
   disabled: boolean;
-  checked: boolean;
+  testID?: string | undefined;
 }
 
-export interface NativeSectionRecord {
-  id: string;
-  title?: string | undefined;
+export interface NativeGroupRecord {
   items: NativeActionItemRecord[];
 }
 
-export interface NativeReactionsRecord {
-  emojis: string[];
-  selected: string[];
-  moreButton: "native" | "callback" | "none";
-  hasMoreCallback: boolean;
+export interface NativeReactionItemRecord {
+  emoji: string;
+  selected: boolean;
+  accessibilityLabel?: string | undefined;
+  testID?: string | undefined;
 }
 
-export interface NativeLabelsRecord {
-  closeMenu: string;
-  moreEmoji: string;
-  reactWithPrefix: string;
-  reactionLabels: string[];
+export interface NativeReactionsRecord {
+  items: NativeReactionItemRecord[];
+  accessibilityLabel?: string | undefined;
+  /** "native" | "callback" | "none" */
+  moreMode: "native" | "callback" | "none";
+  hasMoreFallback: boolean;
+  moreAccessibilityLabel?: string | undefined;
+  moreTestID?: string | undefined;
 }
 
 export interface NativeMenuPayload {
   token: number;
-  sections: NativeSectionRecord[];
+  align: HoldMenuAlign;
+  testID?: string | undefined;
+  actionsAccessibilityLabel?: string | undefined;
+  groups: NativeGroupRecord[];
   reactions?: NativeReactionsRecord | null | undefined;
-  theme?: NativeThemeRecord | undefined;
-  labels?: NativeLabelsRecord | undefined;
 }
 
-export interface NativeHoldMenuHandle extends HoldMenuHandle {
-  cancelHold: () => Promise<void>;
-  back?: () => Promise<void>;
-  typeEmoji?: () => Promise<void>;
+export type NativePickEvent =
+  | { kind: "reaction"; index: number }
+  | { kind: "emoji"; emoji: string }
+  | { kind: "action"; index: number }
+  | { kind: "more" };
+
+export interface NativeHoldMenuHandle {
+  open: () => Promise<boolean>;
+  close: () => Promise<boolean>;
+  present: (payload: NativeMenuPayload) => Promise<void>;
+  cancelHold: (token: number) => Promise<void>;
 }
 
 export interface NativeHoldMenuViewProps extends ViewProps {
-  itemKey: string;
-  alignRight: boolean;
-  rtl: boolean;
-  disabled: boolean;
-  lazyMenu: boolean;
-  headless: boolean;
-  hideSourceWhileHeld: boolean;
-  trackFinger: boolean;
-  hapticsEnabled: boolean;
-  canPauseKeyboard?: boolean;
-  declarativePayload?: NativeMenuPayload | null;
-  menuPayload?: NativeMenuPayload | null;
-  atRest: boolean;
-  onHoldStart?: (event: {
-    nativeEvent: {
-      itemKey: string;
-      token: number;
-      frame: { x: number; y: number; width: number; height: number };
-    };
-  }) => void;
-  onOpen?: (event: { nativeEvent: { itemKey: string } }) => void;
-  onPick?: (event: {
-    nativeEvent:
-      | { itemKey: string; kind: "emoji"; emoji: string }
-      | { itemKey: string; kind: "action"; id: string }
-      | { itemKey: string; kind: "more" };
-  }) => void;
-  onClose?: (event: { nativeEvent: { itemKey: string; reason: string } }) => void;
-  onEmojiKeyboard?: (event: { nativeEvent: { itemKey: string } }) => void;
-  onFingerMove?: ((event: { nativeEvent: { x: number; y: number } }) => void) | undefined;
-  onFingerRelease?:
-    | ((event: { nativeEvent: { x?: number | null; y?: number | null } }) => void)
-    | undefined;
+  recyclingKey?: string | undefined;
+  disabled?: boolean | undefined;
+  onHoldStart?: (event: { nativeEvent: { token: number } }) => void;
+  onOpen?: () => void;
+  onPick?: (event: { nativeEvent: NativePickEvent }) => void;
+  onClose?: () => void;
   ref?: Ref<NativeHoldMenuHandle>;
   children: ReactNode;
 }
 
 interface NativeHoldMenuModule {
-  dismissAll: () => Promise<boolean>;
-  closeNextAfter: (milliseconds: number) => void;
+  dismiss: () => Promise<boolean>;
 }
 
 const nativeModule = requireOptionalNativeModule<NativeHoldMenuModule>("HoldMenu");
 
-export const isHoldMenuNativeAvailable = nativeModule !== null;
+export const hasNativeHoldMenu = nativeModule !== null;
 
 let warnedMissingNative = false;
 
@@ -136,23 +83,16 @@ export function warnMissingNativeOnce(): void {
     warnedMissingNative = true;
     console.warn(
       "[expo-hold-menu] Native module 'HoldMenu' is not linked (for example in Expo Go). " +
-        "Children are rendered directly; create a development build to enable native hold menus.",
+        "Children render directly; create a development build to enable native hold menus.",
     );
   }
 }
 
-export const NativeHoldMenuView = isHoldMenuNativeAvailable
+export const NativeHoldMenuView = hasNativeHoldMenu
   ? requireNativeViewManager<NativeHoldMenuViewProps>("HoldMenu")
   : null;
 
-export async function dismissAllHoldMenus(): Promise<boolean> {
+export async function dismissNativeHoldMenu(): Promise<boolean> {
   if (nativeModule === null) return false;
-  return nativeModule.dismissAll();
-}
-
-/** Dev/stress-test hook (no-op in release builds): closes the next opened native hold menu after `milliseconds`. */
-export function closeNextHoldMenuAfter(milliseconds: number): void {
-  if (__DEV__) {
-    nativeModule?.closeNextAfter(milliseconds);
-  }
+  return nativeModule.dismiss();
 }

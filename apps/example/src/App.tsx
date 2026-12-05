@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { useState } from "react";
 import {
-  Keyboard,
+  Appearance,
   Platform,
   Pressable,
   StyleSheet,
@@ -8,200 +9,154 @@ import {
   useColorScheme,
   View,
 } from "react-native";
+import { MaterialSymbols_400Regular } from "@expo-google-fonts/material-symbols/400Regular";
+import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
-import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { HoldMenuProvider } from "expo-hold-menu";
-import type { HoldMenuKeyboardAdapter } from "expo-hold-menu";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ChatScreen } from "./ChatScreen";
-import { CUSTOM_THEMES } from "./data";
-import { PrimitivesScreen } from "./PrimitivesScreen";
-import { StressLabScreen } from "./StressLabScreen";
-import { ThemeScreen } from "./ThemeScreen";
+import type { LocaleCode } from "./i18n";
+import { LocaleProvider } from "./i18n";
+import { KavFlashScreen } from "./KavFlashScreen";
+import { LabScreen } from "./LabScreen";
 
-type TabId = "chat" | "primitives" | "theme" | "stress";
+type TabId = "chat" | "kav" | "lab";
+type SchemeChoice = "system" | "light" | "dark";
 
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: "chat", label: "Chat" },
-  { id: "primitives", label: "Primitives" },
-  { id: "theme", label: "Theme" },
-  { id: "stress", label: "Stress Lab" },
-];
-
-export function App() {
-  return (
-    <SafeAreaProvider>
-      <AppShell />
-    </SafeAreaProvider>
+export function App(): ReactNode {
+  useFonts(
+    Platform.OS === "android" ? { MaterialSymbols_400Regular } : {},
   );
-}
-
-function AppShell() {
-  const insets = useSafeAreaInsets();
-  const systemScheme = useColorScheme();
   const [tab, setTab] = useState<TabId>("chat");
-  const [themeKey, setThemeKey] = useState<string>("system");
-  const [lastEvent, setLastEvent] = useState<string>("Long-press any bubble to open the menu");
-  const [keyboardPaused, setKeyboardPaused] = useState(false);
+  const [locale, setLocale] = useState<LocaleCode>("en");
+  const [schemeChoice, setSchemeChoice] = useState<SchemeChoice>("system");
+  const colorScheme = useColorScheme();
+  const dark = colorScheme === "dark";
 
-  const keyboardAdapter = useMemo<HoldMenuKeyboardAdapter>(
-    () => ({
-      isVisible: () => (typeof Keyboard.isVisible === "function" ? Keyboard.isVisible() : false),
-      dismiss: async () => {
-        Keyboard.dismiss();
-      },
-      pauseForEmojiKeyboard: async () => {
-        setKeyboardPaused(true);
-        await new Promise<void>((resolve) => {
-          requestAnimationFrame(() => resolve());
-        });
-        return () => setKeyboardPaused(false);
-      },
-    }),
-    [],
-  );
-
-  const selectedTheme = CUSTOM_THEMES[themeKey]?.theme ?? { colorScheme: "system" as const };
-  const dark =
-    selectedTheme.colorScheme === "dark" ||
-    (selectedTheme.colorScheme !== "light" && systemScheme === "dark");
-
-  const handleLog = useCallback((event: string) => {
-    setLastEvent(event);
-  }, []);
-
-  const headerBg = dark ? "#14161C" : "#FFFFFF";
-  const borderColor = dark ? "#252834" : "#E5E7EB";
-  const text = dark ? "#F3F4F6" : "#111827";
-  const subtext = dark ? "#9CA3AF" : "#6B7280";
-
-  const [headerHeight, setHeaderHeight] = useState(0);
-
-  const outerBg = dark ? "#08090C" : "#E5E7EB";
+  const cycleScheme = () => {
+    const next: SchemeChoice =
+      schemeChoice === "system" ? "dark" : schemeChoice === "dark" ? "light" : "system";
+    setSchemeChoice(next);
+    if (Platform.OS !== "web" && typeof Appearance.setColorScheme === "function") {
+      Appearance.setColorScheme(next === "system" ? "unspecified" : next);
+    }
+  };
 
   return (
-    <HoldMenuProvider keyboardAdapter={keyboardAdapter} theme={selectedTheme}>
-      <View style={[styles.webBackdrop, Platform.OS === "web" && { backgroundColor: outerBg }]}>
-        <SafeAreaView
-          edges={["top", "left", "right"]}
-          style={[
-            styles.safe,
-            { backgroundColor: headerBg },
-            Platform.OS === "web" && [styles.webShell, { borderColor }],
-          ]}
-        >
-        <StatusBar style={dark ? "light" : "dark"} />
-        <View
-          onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
-          style={[styles.header, { backgroundColor: headerBg, borderBottomColor: borderColor }]}
-        >
-          {tab === "chat" ? (
-            <View style={styles.chatTitleRow}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>K</Text>
-              </View>
-              <View>
-                <Text style={[styles.title, { color: text }]}>Kofi</Text>
-                <Text numberOfLines={1} style={[styles.status, { color: subtext }]}>
-                  Online
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <>
-              <Text style={[styles.title, { color: text }]}>expo-hold-menu</Text>
-              <Text numberOfLines={1} style={[styles.status, { color: subtext }]} testID="status-log">
-                {lastEvent}
-              </Text>
-            </>
-          )}
-          <View style={styles.tabBar}>
-            {TABS.map((t) => {
-              const active = tab === t.id;
-              return (
-                <Pressable
-                  key={t.id}
-                  onPress={() => setTab(t.id)}
-                  style={[styles.tab, active && styles.tabActive]}
-                  testID={`tab-${t.id}`}
+    <GestureHandlerRootView style={styles.root}>
+      <KeyboardProvider>
+        <SafeAreaProvider>
+          <LocaleProvider value={locale}>
+            <SafeAreaView
+              edges={["top", "bottom"]}
+              style={[styles.safe, { backgroundColor: dark ? "#0E1014" : "#F2F4F7" }]}
+            >
+              <StatusBar style={dark ? "light" : "dark"} />
+              <View style={[styles.shell, Platform.OS === "web" && styles.webShell]}>
+                <View
+                  style={[
+                    styles.header,
+                    {
+                      backgroundColor: dark ? "#16181C" : "#FFFFFF",
+                      borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
+                    },
+                  ]}
                 >
-                  <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                    {t.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+                  <View style={styles.tabs}>
+                    {(
+                      [
+                        ["chat", "Chat"],
+                        ["kav", "KAV + Flash"],
+                        ["lab", "Lab"],
+                      ] as const
+                    ).map(([id, label]) => {
+                      const active = tab === id;
+                      return (
+                        <Pressable
+                          key={id}
+                          onPress={() => setTab(id)}
+                          style={[
+                            styles.tab,
+                            active && { backgroundColor: dark ? "#2C2F36" : "#E5E7EB" },
+                          ]}
+                          testID={`tab-${id}`}
+                        >
+                          <Text
+                            style={[
+                              styles.tabText,
+                              { color: active ? (dark ? "#FFFFFF" : "#111827") : "#6B7280" },
+                            ]}
+                          >
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
 
-        <View style={[styles.body, tab !== "chat" && { paddingBottom: insets.bottom }]}>
-          {tab === "chat" && (
-            <ChatScreen
-              dark={dark}
-              headerHeight={headerHeight}
-              keyboardPaused={keyboardPaused}
-              onLog={handleLog}
-            />
-          )}
-          {tab === "primitives" && <PrimitivesScreen dark={dark} onLog={handleLog} />}
-          {tab === "theme" && (
-            <ThemeScreen
-              dark={dark}
-              onLog={handleLog}
-              onSelectThemeKey={setThemeKey}
-              themeKey={themeKey}
-            />
-          )}
-          {tab === "stress" && <StressLabScreen dark={dark} onLog={handleLog} />}
-        </View>
-        </SafeAreaView>
-      </View>
-    </HoldMenuProvider>
+                  <View style={styles.controls}>
+                    <Pressable
+                      onPress={() => setLocale((l) => (l === "en" ? "fr" : "en"))}
+                      style={[
+                        styles.chip,
+                        { backgroundColor: dark ? "#24262B" : "#F3F4F6" },
+                      ]}
+                      testID="toggle-locale"
+                    >
+                      <Text style={[styles.chipText, { color: dark ? "#E5E7EB" : "#374151" }]}>
+                        {locale.toUpperCase()}
+                      </Text>
+                    </Pressable>
+                    {Platform.OS !== "web" && (
+                      <Pressable
+                        onPress={cycleScheme}
+                        style={[
+                          styles.chip,
+                          { backgroundColor: dark ? "#24262B" : "#F3F4F6" },
+                        ]}
+                        testID="toggle-scheme"
+                      >
+                        <Text style={[styles.chipText, { color: dark ? "#E5E7EB" : "#374151" }]}>
+                          {schemeChoice}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+
+                <View style={styles.body}>
+                  {tab === "chat" && <ChatScreen />}
+                  {tab === "kav" && <KavFlashScreen />}
+                  {tab === "lab" && <LabScreen />}
+                </View>
+              </View>
+            </SafeAreaView>
+          </LocaleProvider>
+        </SafeAreaProvider>
+      </KeyboardProvider>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  webBackdrop: {
-    flex: 1,
-  },
-  webShell: {
-    width: "100%",
-    maxWidth: 680,
-    alignSelf: "center",
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderRightWidth: StyleSheet.hairlineWidth,
-  },
-  safe: {
-    flex: 1,
-  },
+  root: { flex: 1 },
+  safe: { flex: 1 },
+  shell: { flex: 1, width: "100%" },
+  webShell: { maxWidth: 680, alignSelf: "center" },
   header: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 6,
   },
-  title: { fontSize: 18, fontWeight: "700" },
-  status: { fontSize: 12 },
-  chatTitleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "#2563EB",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
-  tabBar: { flexDirection: "row", gap: 6, marginTop: 4 },
-  tab: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: 10,
-    alignItems: "center",
-    backgroundColor: "rgba(128, 128, 128, 0.14)",
-  },
-  tabActive: { backgroundColor: "#2563EB" },
-  tabLabel: { fontSize: 12, fontWeight: "600", color: "#6B7280" },
-  tabLabelActive: { color: "#FFFFFF" },
+  tabs: { flexDirection: "row", gap: 4 },
+  tab: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  tabText: { fontSize: 13, fontWeight: "600" },
+  controls: { flexDirection: "row", gap: 6 },
+  chip: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 7 },
+  chipText: { fontSize: 11, fontWeight: "700" },
   body: { flex: 1 },
 });
