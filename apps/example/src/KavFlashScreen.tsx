@@ -91,6 +91,7 @@ export function KavFlashScreen(): ReactNode {
       <FlashList
         contentContainerStyle={styles.listContent}
         data={messages}
+        extraData={dark}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => {
           const reactions = Object.entries(item.reactions)

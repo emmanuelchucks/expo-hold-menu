@@ -105,6 +105,11 @@ function ensureDefaultStyles(): void {
   -webkit-user-select: none;
   user-select: none;
 }
+:where([data-hold-menu-trigger][data-hold-menu-open]) {
+  border-radius: 18px;
+  outline: 2px solid rgba(0, 122, 255, 0.45);
+  outline-offset: 2px;
+}
 :where([data-hold-menu-content]) {
   z-index: 9999;
   outline: none;
@@ -259,6 +264,9 @@ function ensureDefaultStyles(): void {
   }
   :where([data-hold-menu-item]) {
     color: #F5F5F7;
+  }
+  :where([data-hold-menu-trigger][data-hold-menu-open]) {
+    outline-color: rgba(10, 132, 255, 0.65);
   }
   :where([data-hold-menu-item][data-destructive]) {
     color: #FF6961;
@@ -551,6 +559,7 @@ function HoldMenuTrigger({
   const triggerElRef = useRef<Element | null>(null);
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastPointerTypeRef = useRef<string | null>(null);
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
   const isOpen = useSyncExternalStore(
@@ -604,6 +613,14 @@ function HoldMenuTrigger({
                 ref: triggerElRef,
               };
               store.openAt(anchor, "keyboard");
+              return;
+            }
+            if (lastPointerTypeRef.current === "touch") {
+              const anchor = resolveAnchorForElement(triggerElRef.current, store.getAlign()) ?? {
+                kind: "element",
+                ref: triggerElRef,
+              };
+              store.openAt(anchor, "pointer");
               return;
             }
             store.openAt({ kind: "point", x: clientX, y: clientY }, "pointer");
@@ -660,6 +677,7 @@ function HoldMenuTrigger({
     ...rest,
     ...contextMenuProps,
     onPointerDown: (event: PointerEvent<Element>) => {
+      lastPointerTypeRef.current = event.pointerType;
       userOnPointerDown?.(event);
       contextMenuProps.onPointerDown?.(event as never);
       if (disabled || store === null || event.pointerType !== "touch") return;
@@ -692,6 +710,7 @@ function HoldMenuTrigger({
       clearShrinkTimer();
     },
     onKeyDown: (event: KeyboardEvent<Element>) => {
+      lastPointerTypeRef.current = null;
       userOnKeyDown?.(event);
       contextMenuProps.onKeyDown?.(event as never);
       if (disabled || store === null) return;

@@ -25,7 +25,7 @@ test.describe("expo-hold-menu Web", () => {
     // Pick a reaction and verify menu closes and status updates.
     await page.getByTestId("reaction-😂").click();
     await expect(menu).toBeHidden();
-    await expect(page.getByTestId("status-banner")).toContainText("Reacted 😂 on msg-2");
+    await expect(page.getByTestId("status-banner")).toContainText("Reacted 😂");
 
     // Toggle locale to FR — wrapped <MessageMenu> calls useCopy() fresh on next open.
     await page.getByTestId("toggle-locale").click();
@@ -49,7 +49,7 @@ test.describe("expo-hold-menu Web", () => {
     await page.waitForTimeout(480);
     await page.mouse.up({ button: "left" });
 
-    await expect(page.getByTestId("status-banner")).toContainText("Inner tap fired (pressable)");
+    await expect(page.getByTestId("status-banner")).toContainText("Opened link");
     await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
   });
 

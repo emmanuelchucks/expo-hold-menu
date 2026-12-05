@@ -1,5 +1,5 @@
 import type { ComponentRef, ReactNode } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Platform,
   Pressable,
@@ -12,20 +12,41 @@ import {
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { LegendList } from "@legendapp/list/react-native";
 import { HoldMenu, useHoldMenu } from "expo-hold-menu";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
 import { WebEmojiSheet } from "./WebEmojiSheet";
 
+const HOVER_PILL_STYLE_ID = "example-chat-hover-pill";
+
+function ensureHoverPillStyles(): void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return;
+  if (document.getElementById(HOVER_PILL_STYLE_ID)) return;
+  const styleEl = document.createElement("style");
+  styleEl.id = HOVER_PILL_STYLE_ID;
+  styleEl.textContent = `
+[data-chat-row] [data-testid="web-hover-pill"] {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+[data-chat-row]:hover [data-testid="web-hover-pill"],
+[data-chat-row]:focus-within [data-testid="web-hover-pill"],
+[data-chat-row] [data-testid="web-hover-pill"][data-open="true"] {
+  opacity: 1;
+}
+`;
+  document.head.appendChild(styleEl);
+}
+
 function WebHoverPill({ mine, dark }: { mine: boolean; dark: boolean }): ReactNode {
-  const { open } = useHoldMenu();
+  const { open, isOpen } = useHoldMenu();
   const pillRef = useRef<Element | null>(null);
   if (Platform.OS !== "web") return null;
   return (
     <button
       aria-label="Message actions"
+      data-open={isOpen ? "true" : undefined}
       data-testid="web-hover-pill"
       onClick={() => void open({ anchorRef: pillRef })}
       ref={(node) => {
@@ -52,7 +73,6 @@ function WebHoverPill({ mine, dark }: { mine: boolean; dark: boolean }): ReactNo
 
 interface MessageRowProps {
   message: ChatMessage;
-  dark: boolean;
   onReact: (messageId: string, emoji: string) => void;
   onMorePress: (messageId: string) => void;
   onReply: (message: ChatMessage) => void;
@@ -60,12 +80,11 @@ interface MessageRowProps {
   onTogglePin: (messageId: string) => void;
   onEdit: (message: ChatMessage) => void;
   onDelete: (messageId: string) => void;
-  onInnerTap: (source: string, messageId: string) => void;
+  onInnerTap: () => void;
 }
 
 function MessageRow({
   message,
-  dark,
   onReact,
   onMorePress,
   onReply,
@@ -75,17 +94,8 @@ function MessageRow({
   onDelete,
   onInnerTap,
 }: MessageRowProps): ReactNode {
+  const dark = useColorScheme() === "dark";
   const [expanded, setExpanded] = useState(false);
-
-  const rnghTap = useMemo(
-    () =>
-      Gesture.Tap()
-        .runOnJS(true)
-        .onEnd((_e, success) => {
-          if (success) onInnerTap("rngh-tap", message.id);
-        }),
-    [message.id, onInnerTap],
-  );
 
   const reactions = Object.entries(message.reactions)
     .filter(([, active]) => active)
@@ -99,14 +109,17 @@ function MessageRow({
       ? "#24262B"
       : "#FFFFFF";
   const textColor = message.mine ? "#FFFFFF" : dark ? "#F3F4F6" : "#111827";
+  const linkColor = message.mine ? "#E0F2FE" : dark ? "#60A5FA" : "#007AFF";
   const metaColor = message.mine
     ? "rgba(255,255,255,0.78)"
     : dark
       ? "#9CA3AF"
       : "#6B7280";
 
+  const rowWebProps = Platform.OS === "web" ? ({ dataSet: { chatRow: "" } } as Record<string, unknown>) : {};
+
   return (
-    <View style={[styles.row, message.mine ? styles.rowMine : styles.rowOther]}>
+    <View {...rowWebProps} style={[styles.row, message.mine ? styles.rowMine : styles.rowOther]}>
       <HoldMenu.Root recyclingKey={message.id}>
         <View style={[styles.rowInner, message.mine ? styles.rowInnerMine : styles.rowInnerOther]}>
           <HoldMenu.Trigger
@@ -140,22 +153,14 @@ function MessageRow({
                 )}
                 {message.id === "msg-1" && (
                   <Pressable
-                    onPress={() => onInnerTap("pressable", message.id)}
-                    style={({ pressed }) => [
-                      styles.chipBtn,
-                      pressed && styles.chipBtnPressedRed,
-                    ]}
+                    onPress={onInnerTap}
+                    style={({ pressed }) => [pressed && styles.chipBtnPressed]}
                     testID="inner-pressable"
                   >
-                    <Text style={[styles.chipText, { color: textColor }]}>Link</Text>
+                    <Text style={[styles.inlineLink, { color: linkColor }]}>
+                      osu-dinner.example
+                    </Text>
                   </Pressable>
-                )}
-                {message.id === "msg-2" && Platform.OS !== "web" && (
-                  <GestureDetector gesture={rnghTap}>
-                    <View style={styles.chipBtn} testID="inner-rngh-tap">
-                      <Text style={[styles.chipText, { color: textColor }]}>RNGH Tap</Text>
-                    </View>
-                  </GestureDetector>
                 )}
                 <Text style={[styles.time, { color: metaColor }]}>{message.time}</Text>
               </View>
@@ -197,8 +202,12 @@ export function ChatScreen(): ReactNode {
   const dark = useColorScheme() === "dark";
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [draft, setDraft] = useState("");
-  const [status, setStatus] = useState("Hold any bubble (LegendList + keyboard-controller)");
+  const [status, setStatus] = useState("Kofi Mensah");
   const [sheetTargetId, setSheetTargetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    ensureHoverPillStyles();
+  }, []);
 
   const handleReact = useCallback((messageId: string, emoji: string) => {
     setMessages((prev) =>
@@ -208,7 +217,7 @@ export function ChatScreen(): ReactNode {
           : m,
       ),
     );
-    setStatus(`Reacted ${emoji} on ${messageId}`);
+    setStatus(`Reacted ${emoji}`);
   }, []);
 
   const handleMorePress = useCallback((messageId: string) => {
@@ -218,33 +227,33 @@ export function ChatScreen(): ReactNode {
   const composerRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const handleReply = useCallback((message: ChatMessage) => {
-    setStatus(`Replying to ${message.sender}: "${message.text.slice(0, 28)}…"`);
+    setStatus(`Replying to ${message.sender}…`);
     composerRef.current?.focus();
   }, []);
 
-  const handleCopy = useCallback((message: ChatMessage) => {
-    setStatus(`Copied ${message.id}`);
+  const handleCopy = useCallback(() => {
+    setStatus("Copied message");
   }, []);
 
   const handleTogglePin = useCallback((messageId: string) => {
     setMessages((prev) =>
       prev.map((m) => (m.id === messageId ? { ...m, pinned: !m.pinned } : m)),
     );
-    setStatus(`Toggled pin on ${messageId}`);
+    setStatus("Updated pin");
   }, []);
 
   const handleEdit = useCallback((message: ChatMessage) => {
     setDraft(message.text);
-    setStatus(`Editing ${message.id}`);
+    setStatus("Editing message");
   }, []);
 
   const handleDelete = useCallback((messageId: string) => {
     setMessages((prev) => prev.filter((m) => m.id !== messageId));
-    setStatus(`Deleted ${messageId}`);
+    setStatus("Deleted message");
   }, []);
 
-  const handleInnerTap = useCallback((source: string, messageId: string) => {
-    setStatus(`Inner tap fired (${source}) on ${messageId}`);
+  const handleInnerTap = useCallback(() => {
+    setStatus("Opened link");
   }, []);
 
   const sendMessage = useCallback(() => {
@@ -291,11 +300,11 @@ export function ChatScreen(): ReactNode {
         contentContainerStyle={styles.listContent}
         data={messages}
         estimatedItemSize={96}
+        extraData={dark}
         keyExtractor={(item) => item.id}
         recycleItems
         renderItem={({ item }) => (
           <MessageRow
-            dark={dark}
             message={item}
             onCopy={handleCopy}
             onDelete={handleDelete}
@@ -390,8 +399,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(128,128,128,0.18)",
   },
   chipBtnPressed: { opacity: 0.6 },
-  chipBtnPressedRed: { backgroundColor: "#DC2626" },
   chipText: { fontSize: 11, fontWeight: "600" },
+  inlineLink: { fontSize: 12, fontWeight: "500", textDecorationLine: "underline" },
   time: { fontSize: 11 },
   reactionsRow: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 6 },
   reactionChip: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99 },

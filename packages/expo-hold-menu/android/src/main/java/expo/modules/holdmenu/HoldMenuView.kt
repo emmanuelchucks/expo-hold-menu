@@ -42,6 +42,7 @@ import com.facebook.react.uimanager.events.NativeGestureUtil
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
@@ -553,6 +554,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     content.animate().cancel()
 
     val frame = computeWindowFrame()
+    val sourceTransform = computeWindowTransform()
     val sourceClip = computeSourceClipRect(host.container)
     val windowHeightPx = host.container.height.coerceAtLeast(1)
     val neededHeightPx = maxOf(
@@ -566,7 +568,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       null
     }
 
-    capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps ->
+    capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps, capturedTransformed ->
       if (stage !== waiting) return@capturePicture
       if (bitmaps.isEmpty()) {
         resetToResting(emitClose = true)
@@ -586,6 +588,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         picture = bitmaps,
         shownScale = shownScale,
         shownPivotYFraction = shownPivotYFraction,
+        sourceRotation = if (capturedTransformed) 0f else sourceTransform.rotation,
+        sourceScaleX = if (capturedTransformed) 1f else sourceTransform.scaleX,
+        sourceScaleY = if (capturedTransformed) 1f else sourceTransform.scaleY,
         offer = offer,
         finger = waiting.finger,
         restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
@@ -676,22 +681,51 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return null
   }
 
+  private data class SourceTransform(
+    val rotation: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+  )
+
   private fun computeWindowFrame(): Rect = mapViewBoundsToWindow(this)
+
+  private fun matrixToWindow(target: View): Matrix {
+    val result = Matrix()
+    result.set(target.matrix)
+    result.postTranslate(target.left.toFloat(), target.top.toFloat())
+    var current: View? = target.parent as? View
+    while (current != null && current !== rootView) {
+      result.postTranslate(-current.scrollX.toFloat(), -current.scrollY.toFloat())
+      result.postConcat(current.matrix)
+      result.postTranslate(current.left.toFloat(), current.top.toFloat())
+      current = current.parent as? View
+    }
+    return result
+  }
+
+  private fun computeWindowTransform(): SourceTransform {
+    val values = FloatArray(9)
+    matrixToWindow(this).getValues(values)
+    val a = values[Matrix.MSCALE_X]
+    val b = values[Matrix.MSKEW_X]
+    val c = values[Matrix.MSKEW_Y]
+    val d = values[Matrix.MSCALE_Y]
+    val sxMag = hypot(a.toDouble(), c.toDouble()).toFloat().takeIf { it > 0.001f } ?: 1f
+    val syMag = hypot(b.toDouble(), d.toDouble()).toFloat().takeIf { it > 0.001f } ?: 1f
+    val det = a * d - b * c
+    val sx = sxMag
+    val sy = if (det < 0f) -syMag else syMag
+    val rotation = Math.toDegrees(atan2(c.toDouble(), a.toDouble())).toFloat()
+    return SourceTransform(
+      rotation = if (rotation.isFinite()) rotation else 0f,
+      scaleX = if (sx.isFinite()) sx else 1f,
+      scaleY = if (sy.isFinite()) sy else 1f,
+    )
+  }
 
   private fun mapViewBoundsToWindow(target: View): Rect {
     val rect = RectF(0f, 0f, target.width.toFloat(), target.height.toFloat())
-    val matrix = Matrix()
-    matrix.set(target.matrix)
-    matrix.postTranslate(target.left.toFloat(), target.top.toFloat())
-    matrix.mapRect(rect)
-    var current: View? = target.parent as? View
-    while (current != null && current !== rootView) {
-      matrix.setTranslate(-current.scrollX.toFloat(), -current.scrollY.toFloat())
-      matrix.postConcat(current.matrix)
-      matrix.postTranslate(current.left.toFloat(), current.top.toFloat())
-      matrix.mapRect(rect)
-      current = current.parent as? View
-    }
+    matrixToWindow(target).mapRect(rect)
     return Rect(
       rect.left.roundToInt(),
       rect.top.roundToInt(),
@@ -706,20 +740,20 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     frame: Rect,
     maxHeightPx: Int?,
     hostWindow: Window?,
-    done: (List<Bitmap>) -> Unit,
+    done: (List<Bitmap>, Boolean) -> Unit,
   ) {
     val w = content.width
     val h = content.height
-    if (w <= 0 || h <= 0) return done(emptyList())
+    if (w <= 0 || h <= 0) return done(emptyList(), false)
     val captureHeight = maxHeightPx?.let { min(h, it) } ?: h
     if (Build.VERSION.SDK_INT >= 29) {
       val strips = runCatching { renderStripsApi29(w, captureHeight) }.getOrDefault(emptyList())
       if (strips.isNotEmpty()) {
         val surfaceViews = collectVisibleSurfaceViews(content)
         if (surfaceViews.isEmpty()) {
-          return done(strips)
+          return done(strips, false)
         }
-        compositeSurfaceViews(strips, surfaceViews, done)
+        compositeSurfaceViews(strips, surfaceViews) { composited -> done(composited, false) }
         return
       }
     }
@@ -733,10 +767,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           bitmap,
           { result ->
             if (result == PixelCopy.SUCCESS) {
-              done(listOf(bitmap))
+              done(listOf(bitmap), true)
             } else {
               bitmap.recycle()
-              done(drawSoftwareFallback(w, captureHeight))
+              done(drawSoftwareFallback(w, captureHeight), false)
             }
           },
           Handler(Looper.getMainLooper()),
@@ -744,7 +778,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       }
       return
     }
-    done(drawSoftwareFallback(w, captureHeight))
+    done(drawSoftwareFallback(w, captureHeight), false)
   }
 
   private fun drawTriggerUnscaled(canvas: Canvas) {

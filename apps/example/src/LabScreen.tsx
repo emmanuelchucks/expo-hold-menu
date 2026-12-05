@@ -1,8 +1,20 @@
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from "react-native";
 import { dismissHoldMenu, HoldMenu } from "expo-hold-menu";
 import type { HoldMenuHandle } from "expo-hold-menu";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+
+const ANDROID_FONT = "MaterialSymbols_400Regular";
 
 /**
  * Edge-case verification lab:
@@ -10,12 +22,23 @@ import type { HoldMenuHandle } from "expo-hold-menu";
  * - Trigger with user `style.transform` (Android inner GroupView container)
  * - Programmatic ref `open()` + global `dismissHoldMenu()`
  * - Disabled trigger + empty Content silent cancellation
+ * - Inner RNGH Gesture.Tap() coexistence
  */
 export function LabScreen(): ReactNode {
   const dark = useColorScheme() === "dark";
   const [modalOpen, setModalOpen] = useState(false);
   const [log, setLog] = useState("Ready");
   const programmaticRef = useRef<HoldMenuHandle>(null);
+
+  const rnghTap = useMemo(
+    () =>
+      Gesture.Tap()
+        .runOnJS(true)
+        .onEnd((_e, success) => {
+          if (success) setLog("Inner RNGH tap fired");
+        }),
+    [],
+  );
 
   const cardBg = dark ? "#1C1E22" : "#FFFFFF";
   const textColor = dark ? "#F3F4F6" : "#111827";
@@ -51,7 +74,12 @@ export function LabScreen(): ReactNode {
             <HoldMenu.Actions>
               <HoldMenu.Item onSelect={() => setLog("Picked from transformed card")}>
                 <HoldMenu.ItemTitle>Confirm</HoldMenu.ItemTitle>
-                <HoldMenu.ItemIcon ios="checkmark.circle">✓</HoldMenu.ItemIcon>
+                <HoldMenu.ItemIcon
+                  android={{ fontFamily: ANDROID_FONT, glyph: "check_circle" }}
+                  ios="checkmark.circle"
+                >
+                  ✓
+                </HoldMenu.ItemIcon>
               </HoldMenu.Item>
             </HoldMenu.Actions>
           </HoldMenu.Content>
@@ -93,6 +121,12 @@ export function LabScreen(): ReactNode {
             <HoldMenu.Actions>
               <HoldMenu.Item onSelect={() => setLog("Picked Action")}>
                 <HoldMenu.ItemTitle>Run action</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon
+                  android={{ fontFamily: ANDROID_FONT, glyph: "play_arrow" }}
+                  ios="play.fill"
+                >
+                  ▶
+                </HoldMenu.ItemIcon>
               </HoldMenu.Item>
             </HoldMenu.Actions>
           </HoldMenu.Content>
@@ -113,6 +147,36 @@ export function LabScreen(): ReactNode {
         </HoldMenu.Root>
       </View>
 
+      {Platform.OS !== "web" && (
+        <View style={[styles.card, { backgroundColor: cardBg }]}>
+          <Text style={[styles.heading, { color: textColor }]}>5. Inner RNGH Tap</Text>
+          <HoldMenu.Root onOpenChange={(open) => setLog(`RNGH card open=${open}`)}>
+            <HoldMenu.Trigger testID="rngh-card-trigger">
+              <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+                <GestureDetector gesture={rnghTap}>
+                  <View style={styles.button} testID="inner-rngh-tap">
+                    <Text style={styles.buttonText}>RNGH Tap (short tap vs hold)</Text>
+                  </View>
+                </GestureDetector>
+              </View>
+            </HoldMenu.Trigger>
+            <HoldMenu.Content>
+              <HoldMenu.Actions>
+                <HoldMenu.Item onSelect={() => setLog("Picked from RNGH card")}>
+                  <HoldMenu.ItemTitle>Confirm</HoldMenu.ItemTitle>
+                  <HoldMenu.ItemIcon
+                    android={{ fontFamily: ANDROID_FONT, glyph: "check_circle" }}
+                    ios="checkmark.circle"
+                  >
+                    ✓
+                  </HoldMenu.ItemIcon>
+                </HoldMenu.Item>
+              </HoldMenu.Actions>
+            </HoldMenu.Content>
+          </HoldMenu.Root>
+        </View>
+      )}
+
       <Modal
         animationType="slide"
         onRequestClose={() => setModalOpen(false)}
@@ -121,8 +185,9 @@ export function LabScreen(): ReactNode {
         <View style={[styles.modalBody, { backgroundColor: dark ? "#111317" : "#F9FAFB" }]}>
           <Text style={[styles.heading, { color: textColor }]}>Inside React Native &lt;Modal&gt;</Text>
           <Text style={{ color: subColor, marginBottom: 16 }}>
-            Hold the card below, then press Android Back (or Escape) — the hold menu closes first,
-            not the modal.
+            {Platform.OS === "android"
+              ? "Hold the card below, then press Back — the hold menu closes first, not the modal."
+              : "Hold the card below, then tap outside or press Escape — the hold menu closes first, not the modal."}
           </Text>
           <HoldMenu.Root onOpenChange={(open) => setLog(`Modal menu open=${open}`)}>
             <HoldMenu.Trigger testID="modal-hold-trigger">
@@ -135,13 +200,19 @@ export function LabScreen(): ReactNode {
                 <HoldMenu.Reaction emoji="👍" onSelect={() => setLog("Modal 👍")} />
                 <HoldMenu.MoreReactions
                   accessibilityLabel="More emoji"
+                  onPress={() => setLog("Modal more emoji fallback")}
                   onSelect={(e) => setLog(`Modal picked ${e}`)}
                 />
               </HoldMenu.Reactions>
               <HoldMenu.Actions>
                 <HoldMenu.Item onSelect={() => setLog("Modal action picked")}>
                   <HoldMenu.ItemTitle>Modal action</HoldMenu.ItemTitle>
-                  <HoldMenu.ItemIcon ios="sparkles">✦</HoldMenu.ItemIcon>
+                  <HoldMenu.ItemIcon
+                    android={{ fontFamily: ANDROID_FONT, glyph: "auto_awesome" }}
+                    ios="sparkles"
+                  >
+                    ✦
+                  </HoldMenu.ItemIcon>
                 </HoldMenu.Item>
               </HoldMenu.Actions>
             </HoldMenu.Content>

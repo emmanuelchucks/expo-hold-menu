@@ -122,6 +122,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.facebook.react.common.assets.ReactFontManager
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -167,6 +168,9 @@ class HoldMenuOverlay(
   private val picture: List<Bitmap>,
   private val shownScale: Float,
   private val shownPivotYFraction: Float = 0.5f,
+  private val sourceRotation: Float = 0f,
+  private val sourceScaleX: Float = 1f,
+  private val sourceScaleY: Float = 1f,
   private val offer: HoldMenuOffer,
   finger: Pair<Float, Float>?,
   private val restingFrame: () -> Rect?,
@@ -580,7 +584,22 @@ class HoldMenuOverlay(
               ) { close(null) },
           )
           Stack(firstFocus)
-          if (emojiSheet != EmojiSheetState.NONE) AnyEmojiSheet()
+          if (emojiSheet != EmojiSheetState.NONE) {
+            AnyEmojiSheet()
+            if (safe.bottom > 0.0) {
+              Box(
+                Modifier
+                  .align(Alignment.BottomCenter)
+                  .fillMaxWidth()
+                  .height(safe.bottom.dp)
+                  .graphicsLayer {
+                    val bottomPx = (safe.bottom * density).toFloat().coerceAtLeast(1f)
+                    alpha = ((sheetHiddenTop - sheetTop.value) / bottomPx).coerceIn(0f, 1f)
+                  }
+                  .background(resolvedColors.surface),
+              )
+            }
+          }
         }
       }
     }
@@ -673,9 +692,14 @@ class HoldMenuOverlay(
       val rest = shown.scale.toFloat()
       val w = copyW.toFloat()
       val h = copyH.toFloat()
+      val isCut = shown.arrangement == HoldMenuArrangement.CUT
       val targetCenter = Offset(
         ((target.x + target.width / 2.0) * density).toFloat(),
-        (target.y * density + h * rest / 2.0).toFloat(),
+        if (isCut) {
+          (target.y * density + h * rest * abs(sourceScaleY) / 2.0).toFloat()
+        } else {
+          ((target.y + target.height / 2.0) * density).toFloat()
+        },
       )
 
       layout(constraints.maxWidth, constraints.maxHeight) {
@@ -694,7 +718,11 @@ class HoldMenuOverlay(
           val start = if (closing && end != null) end else from
           val startCenter = Offset(
             start.exactCenterX() - origin[0].toFloat(),
-            start.top - origin[1].toFloat() + h / 2f,
+            if (isCut) {
+              start.top - origin[1].toFloat() + h * abs(sourceScaleY) / 2f
+            } else {
+              start.exactCenterY() - origin[1].toFloat()
+            },
           )
           val startScale = if (closing) 1f else shownScale
           return Offset(
@@ -709,8 +737,9 @@ class HoldMenuOverlay(
           val liftY = currentLiftY(p)
           translationX = center.x - w / 2f
           translationY = center.y - h / 2f + liftY
-          scaleX = scale
-          scaleY = scale
+          scaleX = scale * sourceScaleX
+          scaleY = scale * sourceScaleY
+          rotationZ = sourceRotation
           val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
           transformOrigin = TransformOrigin(0.5f, pivotYFrac)
           alpha = if (reduceMotion || (closing && back == null)) p else 1f
@@ -809,27 +838,43 @@ class HoldMenuOverlay(
           val winTop = if (fadingOut || !hasListWindow) restTop else listTop + (restTop - listTop) * p
           val winBottom = if (fadingOut || !hasListWindow) restBottom else listBottom + (restBottom - listBottom) * p
 
-          val targetCenterY = (shown.copy.y * density + h * rest / 2.0).toFloat()
-          val startCenterY = startFrame.top - origin[1].toFloat() + h / 2f
+          val isCut = shown.arrangement == HoldMenuArrangement.CUT
+          val scaleYMag = abs(sourceScaleY).coerceAtLeast(0.01f)
+          val targetCenterY = if (isCut) {
+            (shown.copy.y * density + h * rest * scaleYMag / 2.0).toFloat()
+          } else {
+            ((shown.copy.y + shown.copy.height / 2.0) * density).toFloat()
+          }
+          val startCenterY = if (isCut) {
+            startFrame.top - origin[1].toFloat() + h * scaleYMag / 2f
+          } else {
+            startFrame.exactCenterY() - origin[1].toFloat()
+          }
           val startScale = if (closing) 1f else shownScale
           val centerY = if (fadingOut) targetCenterY else startCenterY + (targetCenterY - startCenterY) * p
           val scale = (if (fadingOut) rest else startScale + (rest - startScale) * p).coerceAtLeast(0.01f)
+          val effectiveScale = (scale * scaleYMag).coerceAtLeast(0.01f)
 
           val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
           val pivotY = h * pivotYFrac
           val layerTop = centerY - h / 2f
-          val localTop = pivotY + (winTop - (layerTop + pivotY)) / scale
-          val localBottom = pivotY + (winBottom - (layerTop + pivotY)) / scale
+          val localTop = pivotY + (winTop - (layerTop + pivotY)) / effectiveScale
+          val localBottom = pivotY + (winBottom - (layerTop + pivotY)) / effectiveScale
 
-          if (shown.arrangement != HoldMenuArrangement.CUT) {
-            val aa = 2f * density / scale
+          if (!isCut) {
+            val needsClip = !fadingOut && (startFrame.top < activeClip.top || startFrame.bottom > activeClip.bottom)
+            if (sourceRotation != 0f && !needsClip) {
+              drawStrips()
+              return@drawBehind
+            }
+            val aa = 2f * density / effectiveScale
             val clipTop = if (!fadingOut && startFrame.top < activeClip.top) localTop else localTop - aa
             val clipBottom = if (!fadingOut && startFrame.bottom > activeClip.bottom) localBottom else localBottom + aa
             clipRect(top = clipTop, bottom = clipBottom) { drawStrips() }
             return@drawBehind
           }
 
-          val fadeHeight = CUT_FADE * density / scale
+          val fadeHeight = CUT_FADE * density / effectiveScale
           val fadeStrength = if (fadingOut) 1f else p
           val solidBottom = max(localTop, localBottom - fadeHeight)
           clipRect(top = localTop, bottom = solidBottom) { drawStrips() }
