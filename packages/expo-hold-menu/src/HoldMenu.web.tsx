@@ -106,8 +106,8 @@ function ensureDefaultStyles(): void {
   user-select: none;
 }
 :where([data-hold-menu-trigger][data-hold-menu-open]) {
-  outline: 2px solid rgba(0, 122, 255, 0.45);
-  outline-offset: 2px;
+  outline: 2px solid #0F172A;
+  outline-offset: -2px;
 }
 :where([data-hold-menu-content]) {
   z-index: 9999;
@@ -265,7 +265,7 @@ function ensureDefaultStyles(): void {
     color: #F5F5F7;
   }
   :where([data-hold-menu-trigger][data-hold-menu-open]) {
-    outline-color: rgba(10, 132, 255, 0.65);
+    outline-color: #E0F2FE;
   }
   :where([data-hold-menu-item][data-destructive]) {
     color: #FF6961;
