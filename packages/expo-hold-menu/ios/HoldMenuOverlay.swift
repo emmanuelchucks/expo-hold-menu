@@ -355,11 +355,25 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
-  private var surfaceEffect: UIVisualEffect {
+  private var barSurfaceEffect: UIVisualEffect {
     #if compiler(>=6.2)
     if Self.hasGlass, #available(iOS 26.0, *) {
       let glass = UIGlassEffect(style: .regular)
       glass.isInteractive = true
+      return glass
+    }
+    #endif
+    return UIBlurEffect(style: .systemThickMaterial)
+  }
+
+  private var panelSurfaceEffect: UIVisualEffect {
+    #if compiler(>=6.2)
+    if Self.hasGlass, #available(iOS 26.0, *) {
+      let glass = UIGlassEffect(style: .regular)
+      glass.isInteractive = true
+      glass.tintColor = isDark
+        ? UIColor(white: 0.16, alpha: 0.80)
+        : UIColor(white: 0.96, alpha: 0.84)
       return glass
     }
     #endif
@@ -584,6 +598,10 @@ final class HoldMenuOverlay: UIView {
         panelMaterial.cornerConfiguration = .uniformCorners(
           radius: UICornerRadius(floatLiteral: Double(look.radius))
         )
+        panelMaterial.contentView.backgroundColor = isDark
+          ? UIColor(white: 0.15, alpha: 0.62)
+          : UIColor(white: 0.97, alpha: 0.68)
+        shade(panel, radius: look.radius)
       }
       return
     }
@@ -827,12 +845,12 @@ final class HoldMenuOverlay: UIView {
         self.scrim.alpha = 1
       }
       if self.offer.hasReactions {
-        self.barMaterial.effect = self.surfaceEffect
+        self.barMaterial.effect = self.barSurfaceEffect
         self.bar.transform = .identity
         self.bar.alpha = 1
       }
       if self.offer.hasActions {
-        self.panelMaterial.effect = self.surfaceEffect
+        self.panelMaterial.effect = self.panelSurfaceEffect
         self.panel.transform = .identity
         self.panel.alpha = 1
       }

@@ -49,7 +49,7 @@ export function App(): ReactNode {
         <SafeAreaProvider>
           <LocaleProvider value={locale}>
             <SafeAreaView
-              edges={["top", "bottom"]}
+              edges={["top"]}
               style={[styles.safe, { backgroundColor: dark ? "#0E1014" : "#F2F4F7" }]}
             >
               <StatusBar style={dark ? "light" : "dark"} />

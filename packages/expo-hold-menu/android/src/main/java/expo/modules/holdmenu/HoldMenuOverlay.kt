@@ -279,7 +279,34 @@ class HoldMenuOverlay(
         win.setDimAmount(0f)
         win.setWindowAnimations(0)
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        @Suppress("DEPRECATION")
+        win.clearFlags(
+          WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
+        )
+        @Suppress("DEPRECATION")
+        win.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        win.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 28) {
+          win.attributes = win.attributes.apply {
+            layoutInDisplayCutoutMode =
+              if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+              } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+              }
+          }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+          win.isStatusBarContrastEnforced = false
+          win.isNavigationBarContrastEnforced = false
+        }
         WindowCompat.setDecorFitsSystemWindows(win, false)
+        val insetsController = WindowCompat.getInsetsController(win, win.decorView)
+        insetsController.isAppearanceLightStatusBars = !resolvedColors.isDark
+        insetsController.isAppearanceLightNavigationBars = !resolvedColors.isDark
       }
       val cb = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
@@ -1068,7 +1095,7 @@ class HoldMenuOverlay(
     Surface(
       shape = MaterialTheme.shapes.large,
       tonalElevation = MenuDefaults.TonalElevation,
-      shadowElevation = MenuDefaults.ShadowElevation,
+      shadowElevation = if (resolvedColors.isDark) 8.dp else MenuDefaults.ShadowElevation,
       color = resolvedColors.surface,
     ) {
       Column(

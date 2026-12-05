@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { HoldMenu } from "expo-hold-menu";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
@@ -24,6 +25,7 @@ import { WebEmojiSheet } from "./WebEmojiSheet";
  */
 export function KavFlashScreen(): ReactNode {
   const dark = useColorScheme() === "dark";
+  const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(() => INITIAL_MESSAGES.slice(0, 6));
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("FlashList + plain KeyboardAvoidingView (no adapter)");
@@ -150,6 +152,7 @@ export function KavFlashScreen(): ReactNode {
           {
             backgroundColor: dark ? "#16181C" : "#FFFFFF",
             borderTopColor: dark ? "#2A2D34" : "#E5E7EB",
+            paddingBottom: Math.max(8, insets.bottom),
           },
         ]}
       >

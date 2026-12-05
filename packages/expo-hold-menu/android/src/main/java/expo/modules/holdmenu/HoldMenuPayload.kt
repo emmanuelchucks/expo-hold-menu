@@ -138,7 +138,7 @@ data class HoldMenuResolvedColors(
       return HoldMenuResolvedColors(
         isDark = isDark,
         colorScheme = scheme,
-        surface = scheme.surfaceContainer,
+        surface = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainer,
         text = scheme.onSurface,
         secondaryText = scheme.onSurfaceVariant,
         destructive = scheme.error,

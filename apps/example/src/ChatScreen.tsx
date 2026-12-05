@@ -13,6 +13,7 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { LegendList } from "@legendapp/list/react-native";
 import { HoldMenu, useHoldMenu } from "expo-hold-menu";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
@@ -30,10 +31,12 @@ function ensureHoverPillStyles(): void {
   opacity: 0;
   transition: opacity 120ms ease;
 }
-[data-chat-row]:hover [data-testid="web-hover-pill"],
-[data-chat-row]:focus-within [data-testid="web-hover-pill"],
-[data-chat-row] [data-testid="web-hover-pill"][data-open="true"] {
-  opacity: 1;
+@media (hover: hover) {
+  [data-chat-row]:hover [data-testid="web-hover-pill"],
+  [data-chat-row]:focus-within [data-testid="web-hover-pill"],
+  [data-chat-row] [data-testid="web-hover-pill"][data-open="true"] {
+    opacity: 1;
+  }
 }
 `;
   document.head.appendChild(styleEl);
@@ -48,7 +51,7 @@ function WebHoverPill({ mine, dark }: { mine: boolean; dark: boolean }): ReactNo
       aria-label="Message actions"
       data-open={isOpen ? "true" : undefined}
       data-testid="web-hover-pill"
-      onClick={() => void open({ anchorRef: pillRef })}
+      onClick={() => void open(mine ? undefined : { anchorRef: pillRef })}
       ref={(node) => {
         pillRef.current = node;
       }}
@@ -200,6 +203,7 @@ function MessageRow({
 
 export function ChatScreen(): ReactNode {
   const dark = useColorScheme() === "dark";
+  const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("Kofi Mensah");
@@ -325,6 +329,7 @@ export function ChatScreen(): ReactNode {
             {
               backgroundColor: dark ? "#16181C" : "#FFFFFF",
               borderTopColor: dark ? "#2A2D34" : "#E5E7EB",
+              paddingBottom: Math.max(8, insets.bottom),
             },
           ]}
         >
