@@ -595,13 +595,17 @@ final class HoldMenuOverlay: UIView {
         barMaterial.cornerConfiguration = .capsule()
       }
       if offer.hasActions {
+        let panelRadius = min(look.radius, panel.bounds.height / 2)
         panelMaterial.cornerConfiguration = .uniformCorners(
-          radius: UICornerRadius(floatLiteral: Double(look.radius))
+          radius: UICornerRadius(floatLiteral: Double(panelRadius))
         )
         panelMaterial.contentView.backgroundColor = isDark
           ? UIColor(white: 0.15, alpha: 0.62)
           : UIColor(white: 0.97, alpha: 0.68)
-        shade(panel, radius: look.radius)
+        panelMaterial.contentView.layer.cornerRadius = panelRadius
+        panelMaterial.contentView.layer.cornerCurve = .continuous
+        panelMaterial.contentView.clipsToBounds = true
+        shade(panel, radius: panelRadius)
       }
       return
     }
