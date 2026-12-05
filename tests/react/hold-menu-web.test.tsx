@@ -37,7 +37,7 @@ describe("HoldMenu (web)", () => {
         <HoldMenu.Content align="end" className="custom-popover" testID="web-menu">
           <HoldMenu.Reactions className="custom-bar">
             <HoldMenu.Reaction emoji="❤️" onSelect={onHeart} selected testID="rx-heart" />
-            <HoldMenu.MoreReactions accessibilityLabel="More emoji" onSelect={() => {}} />
+            <HoldMenu.EmojiPicker accessibilityLabel="More emoji" onSelect={() => {}} />
           </HoldMenu.Reactions>
           <HoldMenu.Actions className="custom-actions">
             <HoldMenu.Group>
@@ -67,7 +67,7 @@ describe("HoldMenu (web)", () => {
     expect(screen.getByTestId("web-menu").className).toContain("custom-popover");
     expect(screen.getByTestId("copy-item").className).toContain("custom-item");
 
-    // MoreReactions with onSelect-only is hidden on Web (no onPress).
+    // Browsers have no system emoji picker, so EmojiPicker alone shows no "+".
     expect(document.querySelector("[data-hold-menu-more]")).toBeNull();
 
     // Zero hard-coded English aria-labels ("Reactions", "Actions", "React with").

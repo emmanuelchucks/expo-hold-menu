@@ -9,8 +9,6 @@ import {
   useColorScheme,
   View,
 } from "react-native";
-import { MaterialSymbols_400Regular } from "@expo-google-fonts/material-symbols/400Regular";
-import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -25,9 +23,6 @@ type TabId = "chat" | "kav" | "lab";
 type SchemeChoice = "system" | "light" | "dark";
 
 export function App(): ReactNode {
-  useFonts(
-    Platform.OS === "android" ? { MaterialSymbols_400Regular } : {},
-  );
   const [tab, setTab] = useState<TabId>("chat");
   const [locale, setLocale] = useState<LocaleCode>("en");
   const [schemeChoice, setSchemeChoice] = useState<SchemeChoice>("system");

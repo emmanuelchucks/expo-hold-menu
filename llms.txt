@@ -6,11 +6,11 @@
 
 `pnpm add expo-hold-menu`
 
-Peer requirements: `react >= 19.2.0`, `react-native >= 0.82.0`, `expo >= 55.0.0`, `expo-modules-core`. Native requires a development build.
+Peer requirements: `react >= 19.2.0`, `react-native >= 0.82.0`, `expo >= 55.0.0`, `expo-modules-core`; optional `expo-symbols` for `md` icons on Android. Native requires a development build.
 
 ## Exports (`expo-hold-menu`)
 
-- `HoldMenu`: compound namespace (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
+- `HoldMenu`: compound namespace (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `EmojiPicker`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
 - `useHoldMenu()`: `{ isOpen: boolean, open: (opts?: { anchorRef?: RefObject<Element | null> }) => Promise<boolean>, close: () => Promise<boolean> }` (the `Trigger` render function and the `Root` ref give the same)
 - `dismissHoldMenu()`: `Promise<boolean>`
 
@@ -18,10 +18,11 @@ Peer requirements: `react >= 19.2.0`, `react-native >= 0.82.0`, `expo >= 55.0.0`
 
 - `<HoldMenu.Content>` mounts children only while holding/open; wrapper components using hooks (`useTranslation`, context) work directly inside it.
 - `<HoldMenu.Trigger>` is a layout wrapper: style your bubble on its child (which shrinks, lifts and is captured), not on the Trigger.
-- Parts must sit inside their parent (`Item` in `Actions`/`Group`, `Reaction` in `Reactions`); a misplaced part throws naming where it belongs. `ItemTitle` takes plain text.
+- Parts must sit inside their parent (`Item` in `Actions`/`Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws naming where it belongs. `ItemTitle` takes plain text.
 - `onSelect` runs after the menu has closed and any keyboard is down, then `onOpenChange(false)`.
 - Pass `recyclingKey={item.id}` on `<HoldMenu.Root>` in recycling lists (LegendList, FlashList).
-- `<HoldMenu.MoreReactions accessibilityLabel="..." onSelect={...} onPress={...} />`: `onSelect` uses native iOS emoji keyboard / Android `EmojiPickerView`; `onPress` handles Web and iOS fallback (or overrides everywhere when passed alone).
+- The `+`: `<HoldMenu.EmojiPicker accessibilityLabel onSelect={(emoji) => ...} />` opens the system emoji picker (iOS emoji keyboard, Android `EmojiPickerView`); `<HoldMenu.MoreReactions accessibilityLabel onPress={...} />` opens your own. With both, one `+` shows: the system picker where it exists (not on Web or an iPhone without the emoji keyboard), else yours.
+- `<HoldMenu.ItemIcon sf="arrowshape.turn.up.left" md="reply">{webIcon}</HoldMenu.ItemIcon>`: SF Symbol on iOS, Material Symbol on Android (needs `expo-symbols`), children on Web.
 - Native appearance follows host window/Activity (including `Appearance.setColorScheme`). Web ships zero-specificity `:where([data-hold-menu-*])` CSS defaults following `prefers-color-scheme`; pass `className`/`style` to customize.
 - iOS VoiceOver's open action is named by the key `"Show Menu"` in the app's `Localizable.strings`; Android uses TalkBack's standard long-press action.
 - Keyboard dismissal at hold start, iOS `+` root-snapshot shield, Android `<Modal>` + sheet-first Back, and accessibility focus restore are handled natively.

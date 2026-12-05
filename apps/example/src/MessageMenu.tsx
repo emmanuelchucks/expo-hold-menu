@@ -5,7 +5,6 @@ import type { ChatMessage } from "./data";
 import { QUICK_EMOJIS } from "./data";
 import { useCopy } from "./i18n";
 
-const ANDROID_FONT = "MaterialSymbols_400Regular";
 
 function WebSvgIcon({ paths }: { paths: readonly string[] }): ReactNode {
   if (Platform.OS !== "web") return null;
@@ -61,8 +60,8 @@ function ReplyActionItem({ onSelect }: { onSelect: () => void }): ReactNode {
     <HoldMenu.Item onSelect={onSelect} testID="action-reply">
       <HoldMenu.ItemTitle>{t.reply}</HoldMenu.ItemTitle>
       <HoldMenu.ItemIcon
-        android={{ fontFamily: ANDROID_FONT, glyph: "reply", autoMirrored: true }}
-        ios="arrowshape.turn.up.left"
+        md="reply"
+        sf="arrowshape.turn.up.left"
       >
         <WebSvgIcon paths={ICON_PATHS.reply} />
       </HoldMenu.ItemIcon>
@@ -94,10 +93,14 @@ function MessageMenuBody({
             testID={`reaction-${emoji}`}
           />
         ))}
+        <HoldMenu.EmojiPicker
+          accessibilityLabel={t.moreEmoji}
+          onSelect={(emoji) => onReact(message.id, emoji)}
+          testID="reaction-more"
+        />
         <HoldMenu.MoreReactions
           accessibilityLabel={t.moreEmoji}
           onPress={() => onMorePress(message.id)}
-          onSelect={(emoji) => onReact(message.id, emoji)}
           testID="reaction-more"
         />
       </HoldMenu.Reactions>
@@ -107,8 +110,8 @@ function MessageMenuBody({
           <HoldMenu.Item onSelect={() => onCopy(message)} testID="action-copy">
             <HoldMenu.ItemTitle>{t.copy}</HoldMenu.ItemTitle>
             <HoldMenu.ItemIcon
-              android={{ fontFamily: ANDROID_FONT, glyph: "content_copy" }}
-              ios="doc.on.doc"
+              md="content_copy"
+              sf="doc.on.doc"
             >
               <WebSvgIcon paths={ICON_PATHS.copy} />
             </HoldMenu.ItemIcon>
@@ -116,8 +119,8 @@ function MessageMenuBody({
           <HoldMenu.Item onSelect={() => onTogglePin(message.id)} testID="action-pin">
             <HoldMenu.ItemTitle>{message.pinned ? t.unpin : t.pin}</HoldMenu.ItemTitle>
             <HoldMenu.ItemIcon
-              android={{ fontFamily: ANDROID_FONT, glyph: message.pinned ? "keep_off" : "keep" }}
-              ios={message.pinned ? "pin.slash" : "pin"}
+              md={message.pinned ? "keep_off" : "keep"}
+              sf={message.pinned ? "pin.slash" : "pin"}
             >
               <WebSvgIcon paths={ICON_PATHS.pin} />
             </HoldMenu.ItemIcon>
@@ -126,8 +129,8 @@ function MessageMenuBody({
             <HoldMenu.Item onSelect={() => onEdit(message)} testID="action-edit">
               <HoldMenu.ItemTitle>{t.edit}</HoldMenu.ItemTitle>
               <HoldMenu.ItemIcon
-                android={{ fontFamily: ANDROID_FONT, glyph: "edit" }}
-                ios="pencil"
+                md="edit"
+                sf="pencil"
               >
                 <WebSvgIcon paths={ICON_PATHS.edit} />
               </HoldMenu.ItemIcon>
@@ -142,8 +145,8 @@ function MessageMenuBody({
           >
             <HoldMenu.ItemTitle>{t.delete}</HoldMenu.ItemTitle>
             <HoldMenu.ItemIcon
-              android={{ fontFamily: ANDROID_FONT, glyph: "delete" }}
-              ios="trash"
+              md="delete"
+              sf="trash"
             >
               <WebSvgIcon paths={ICON_PATHS.trash} />
             </HoldMenu.ItemIcon>

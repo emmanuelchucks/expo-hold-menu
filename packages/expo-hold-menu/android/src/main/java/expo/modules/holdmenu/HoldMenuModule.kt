@@ -66,13 +66,18 @@ class HoldMenuModule : Module() {
       Prop("rowTestID") { view: HoldMenuReactionView, id: String? -> view.rowTestID = id }
     }
 
+    View(HoldMenuEmojiPickerView::class) {
+      Name("HoldMenuEmojiPickerView")
+      Events("onSelect")
+      Prop("label") { view: HoldMenuEmojiPickerView, label: String -> view.label = label }
+      Prop("rowTestID") { view: HoldMenuEmojiPickerView, id: String? -> view.rowTestID = id }
+    }
+
     View(HoldMenuMoreReactionsView::class) {
       Name("HoldMenuMoreReactionsView")
-      Events("onSelect", "onPress")
+      Events("onPress")
       Prop("label") { view: HoldMenuMoreReactionsView, label: String -> view.label = label }
       Prop("rowTestID") { view: HoldMenuMoreReactionsView, id: String? -> view.rowTestID = id }
-      Prop("systemPicker") { view: HoldMenuMoreReactionsView, on: Boolean? -> view.systemPicker = on ?: false }
-      Prop("customPicker") { view: HoldMenuMoreReactionsView, on: Boolean? -> view.customPicker = on ?: false }
     }
 
     View(HoldMenuActionsView::class) {
@@ -99,9 +104,8 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuItemIconView::class) {
       Name("HoldMenuItemIconView")
-      Prop("androidFontFamily") { view: HoldMenuItemIconView, family: String? -> view.fontFamily = family }
-      Prop("androidGlyph") { view: HoldMenuItemIconView, glyph: String? -> view.glyph = glyph }
-      Prop("androidAutoMirrored") { view: HoldMenuItemIconView, on: Boolean? -> view.autoMirrored = on ?: false }
+      Prop("md") { view: HoldMenuItemIconView, name: String? -> view.md = name }
+      Prop("mdSource") { view: HoldMenuItemIconView, uri: String? -> view.setMdSource(uri) }
     }
   }
 }

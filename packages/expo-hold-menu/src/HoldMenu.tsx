@@ -9,13 +9,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { dismissNativeHoldMenu, NativeParts } from "./native/HoldMenuNativeView.js";
 import type { NativeHoldMenuHandle } from "./native/HoldMenuNativeView.js";
 import type {
   HoldMenuActionsProps,
   HoldMenuContentProps,
   HoldMenuContextValue,
+  HoldMenuEmojiPickerProps,
   HoldMenuGroupProps,
   HoldMenuItemIconProps,
   HoldMenuItemProps,
@@ -27,6 +28,7 @@ import type {
   HoldMenuTriggerProps,
 } from "./types.js";
 import { itemTitleText } from "./types.js";
+import { materialSymbolUri } from "./materialSymbol.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
 // Native owns the menu; this store only mirrors its events so `Content` mounts while a hold
@@ -237,8 +239,26 @@ function HoldMenuReaction({
 }
 HoldMenuReaction.displayName = "HoldMenu.Reaction";
 
-function HoldMenuMoreReactions({
+function HoldMenuEmojiPicker({
   onSelect,
+  accessibilityLabel,
+  testID,
+}: HoldMenuEmojiPickerProps): ReactNode {
+  useScope("EmojiPicker", "Reactions", "reactions");
+  if (NativeParts === null) return null;
+  return (
+    <NativeParts.EmojiPicker
+      label={accessibilityLabel}
+      onSelect={(event) => {
+        onSelect(event.nativeEvent.emoji);
+      }}
+      rowTestID={testID}
+    />
+  );
+}
+HoldMenuEmojiPicker.displayName = "HoldMenu.EmojiPicker";
+
+function HoldMenuMoreReactions({
   onPress,
   accessibilityLabel,
   testID,
@@ -247,16 +267,11 @@ function HoldMenuMoreReactions({
   if (NativeParts === null) return null;
   return (
     <NativeParts.MoreReactions
-      customPicker={onPress !== undefined}
       label={accessibilityLabel}
       onPress={() => {
-        onPress?.();
-      }}
-      onSelect={(event) => {
-        onSelect?.(event.nativeEvent.emoji);
+        onPress();
       }}
       rowTestID={testID}
-      systemPicker={onSelect !== undefined}
     />
   );
 }
@@ -315,17 +330,12 @@ function HoldMenuItemTitle({ children }: HoldMenuItemTitleProps): ReactNode {
 }
 HoldMenuItemTitle.displayName = "HoldMenu.ItemTitle";
 
-function HoldMenuItemIcon({ ios, android }: HoldMenuItemIconProps): ReactNode {
+function HoldMenuItemIcon({ sf, md }: HoldMenuItemIconProps): ReactNode {
   useScope("ItemIcon", "Item", "item");
+  // Suspends the menu's content (not the trigger) until the symbol is drawn, once per symbol.
+  const mdSource = Platform.OS === "android" && md !== undefined ? use(materialSymbolUri(md)) : null;
   if (NativeParts === null) return null;
-  return (
-    <NativeParts.ItemIcon
-      androidAutoMirrored={android?.autoMirrored}
-      androidFontFamily={android?.fontFamily}
-      androidGlyph={android?.glyph}
-      sf={ios}
-    />
-  );
+  return <NativeParts.ItemIcon md={md} mdSource={mdSource ?? undefined} sf={sf} />;
 }
 HoldMenuItemIcon.displayName = "HoldMenu.ItemIcon";
 
@@ -335,6 +345,7 @@ export const HoldMenu = {
   Content: HoldMenuContent,
   Reactions: HoldMenuReactions,
   Reaction: HoldMenuReaction,
+  EmojiPicker: HoldMenuEmojiPicker,
   MoreReactions: HoldMenuMoreReactions,
   Actions: HoldMenuActions,
   Group: HoldMenuGroup,

@@ -1,6 +1,9 @@
 package expo.modules.holdmenu
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import expo.modules.kotlin.AppContext
@@ -66,13 +69,16 @@ class HoldMenuReactionView(context: Context, appContext: AppContext) : HoldMenuP
   var rowTestID: String? = null
 }
 
-class HoldMenuMoreReactionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
+class HoldMenuEmojiPickerView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
   val onSelect by EventDispatcher()
+  var label = ""
+  var rowTestID: String? = null
+}
+
+class HoldMenuMoreReactionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
   val onPress by EventDispatcher()
   var label = ""
   var rowTestID: String? = null
-  var systemPicker = false
-  var customPicker = false
 }
 
 class HoldMenuActionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
@@ -93,9 +99,15 @@ class HoldMenuItemTitleView(context: Context, appContext: AppContext) : HoldMenu
 }
 
 class HoldMenuItemIconView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
-  var fontFamily: String? = null
-  var glyph: String? = null
-  var autoMirrored = false
+  var md: String? = null
+
+  /** The symbol drawn white by expo-symbols, tinted when the menu draws it. */
+  var mdImage: Bitmap? = null
+    private set
+
+  fun setMdSource(uri: String?) {
+    mdImage = uri?.let { Uri.parse(it).path }?.let { BitmapFactory.decodeFile(it) }
+  }
 }
 
 /**
@@ -122,14 +134,15 @@ object HoldMenuRegistry {
 class HoldMenuSources(
   val actions: List<HoldMenuItemView>,
   val reactions: List<HoldMenuReactionView>,
-  val more: HoldMenuMoreReactionsView?,
+  val emojiPicker: HoldMenuEmojiPickerView?,
+  val moreReactions: HoldMenuMoreReactionsView?,
 ) {
   fun deliver(pick: HoldMenuPick) {
     when (pick) {
       is HoldMenuPick.Action -> actions.getOrNull(pick.index)?.onSelect?.invoke(emptyMap<String, Any>())
       is HoldMenuPick.Reaction -> reactions.getOrNull(pick.index)?.onSelect?.invoke(emptyMap<String, Any>())
-      is HoldMenuPick.Emoji -> more?.onSelect?.invoke(mapOf("emoji" to pick.emoji))
-      HoldMenuPick.More -> more?.onPress?.invoke(emptyMap<String, Any>())
+      is HoldMenuPick.Emoji -> emojiPicker?.onSelect?.invoke(mapOf("emoji" to pick.emoji))
+      HoldMenuPick.More -> moreReactions?.onPress?.invoke(emptyMap<String, Any>())
     }
   }
 
@@ -141,9 +154,8 @@ class HoldMenuSources(
         return HoldMenuOffer.Action(
           index = actionViews.size.also { actionViews.add(item) },
           title = item.parts<HoldMenuItemTitleView>().firstOrNull()?.text ?: "",
-          fontFamily = icon?.fontFamily,
-          glyph = icon?.glyph,
-          autoMirrored = icon?.autoMirrored ?: false,
+          icon = icon?.mdImage,
+          mirrorIconInRtl = icon?.md in mirroredMaterialSymbols,
           destructive = item.destructive,
           disabled = item.itemDisabled,
           testID = item.rowTestID,
@@ -172,13 +184,8 @@ class HoldMenuSources(
 
       val bar = content.parts<HoldMenuReactionsView>().firstOrNull()
       val reactionViews = bar?.parts<HoldMenuReactionView>() ?: emptyList()
-      val more = bar?.parts<HoldMenuMoreReactionsView>()?.firstOrNull()
-      val moreMode = when {
-        more == null -> "none"
-        more.systemPicker -> "native"
-        more.customPicker -> "callback"
-        else -> "none"
-      }
+      val emojiPicker = bar?.parts<HoldMenuEmojiPickerView>()?.firstOrNull()
+      val moreReactions = bar?.parts<HoldMenuMoreReactionsView>()?.firstOrNull()
       val reactions = bar?.let {
         val items = reactionViews.mapIndexed { index, view ->
           HoldMenuOffer.Reaction(
@@ -189,15 +196,14 @@ class HoldMenuSources(
             testID = view.rowTestID,
           )
         }
-        if (items.isEmpty() && moreMode == "none") {
+        if (items.isEmpty() && emojiPicker == null && moreReactions == null) {
           null
         } else {
           HoldMenuOffer.Reactions(
             items = items,
             accessibilityLabel = it.label,
-            moreMode = moreMode,
-            moreAccessibilityLabel = more?.label,
-            moreTestID = more?.rowTestID,
+            emojiPicker = emojiPicker?.let { view -> HoldMenuOffer.PlusButton(view.label, view.rowTestID) },
+            moreReactions = moreReactions?.let { view -> HoldMenuOffer.PlusButton(view.label, view.rowTestID) },
           )
         }
       }
@@ -210,7 +216,7 @@ class HoldMenuSources(
         groups = groups,
         reactions = reactions,
       )
-      return offer to HoldMenuSources(actionViews, reactionViews, more)
+      return offer to HoldMenuSources(actionViews, reactionViews, emojiPicker, moreReactions)
     }
   }
 }

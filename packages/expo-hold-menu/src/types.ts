@@ -1,5 +1,7 @@
 import type { CSSProperties, ReactNode, Ref, RefObject } from "react";
 import type { ViewProps } from "react-native";
+import type { AndroidSymbol } from "expo-symbols";
+import type { SFSymbol } from "sf-symbols-typescript";
 
 export type HoldMenuAlign = "start" | "end";
 
@@ -22,15 +24,6 @@ export interface HoldMenuContextValue extends HoldMenuHandle {
 }
 
 export type HoldMenuTriggerRenderProps = HoldMenuContextValue;
-
-export interface HoldMenuAndroidIcon {
-  /** Registered font family name (for example loaded with expo-font). */
-  fontFamily: string;
-  /** Material Symbols ligature name or glyph string. */
-  glyph: string;
-  /** Mirror horizontally in RTL layouts (for example reply / forward arrows). */
-  autoMirrored?: boolean | undefined;
-}
 
 export interface HoldMenuWebStyleProps {
   /** CSS class name applied on Web. Ignored on iOS and Android. */
@@ -82,23 +75,30 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
   testID?: string | undefined;
 }
 
-interface HoldMenuMoreReactionsBaseProps extends HoldMenuWebStyleProps {
-  /** Required localized accessibility label for the "+" button. */
+/**
+ * A `+` that opens the system emoji picker: the emoji keyboard on iOS, the picker sheet on Android.
+ * Hidden on Web and on an iPhone without the emoji keyboard, where a sibling
+ * `<HoldMenu.MoreReactions>` takes the `+` instead.
+ */
+export interface HoldMenuEmojiPickerProps extends HoldMenuWebStyleProps {
+  /** Receives the picked emoji after the menu has closed. */
+  onSelect: (emoji: string) => void;
+  /** Localized label for the `+`. */
   accessibilityLabel: string;
   testID?: string | undefined;
 }
 
-export type HoldMenuMoreReactionsProps =
-  | (HoldMenuMoreReactionsBaseProps & {
-      /** Receives an emoji picked from the native iOS emoji keyboard or Android picker sheet. */
-      onSelect: (emoji: string) => void;
-      /** Fallback on Web or iOS without an emoji keyboard; if passed alone, handles "+" everywhere. */
-      onPress?: (() => void) | undefined;
-    })
-  | (HoldMenuMoreReactionsBaseProps & {
-      onSelect?: ((emoji: string) => void) | undefined;
-      onPress: () => void;
-    });
+/**
+ * A `+` that runs your own picker. Next to `<HoldMenu.EmojiPicker>` it's the `+` only where the
+ * system picker isn't available (Web, an iPhone without the emoji keyboard).
+ */
+export interface HoldMenuMoreReactionsProps extends HoldMenuWebStyleProps {
+  /** Runs after the menu has closed. */
+  onPress: () => void;
+  /** Localized label for the `+`. */
+  accessibilityLabel: string;
+  testID?: string | undefined;
+}
 
 export interface HoldMenuActionsProps extends HoldMenuWebStyleProps {
   accessibilityLabel?: string | undefined;
@@ -131,11 +131,14 @@ export interface HoldMenuItemTitleProps extends HoldMenuWebStyleProps {
 }
 
 export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
-  /** SF Symbol name on iOS. */
-  ios?: string | undefined;
-  /** Font glyph icon on Android. */
-  android?: HoldMenuAndroidIcon | undefined;
-  /** Icon node rendered on Web. */
+  /** SF Symbol drawn on iOS. */
+  sf?: SFSymbol | undefined;
+  /**
+   * Material Symbol drawn on Android (requires `expo-symbols`, as Expo Router's `md` icons do).
+   * Directional symbols such as `reply` flip in right-to-left layouts.
+   */
+  md?: AndroidSymbol | undefined;
+  /** Icon drawn on Web. */
   children?: ReactNode | undefined;
 }
 

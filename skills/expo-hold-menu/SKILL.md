@@ -34,9 +34,12 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
           onSelect={() => toggleReaction(message.id, emoji)}
         />
       ))}
-      <HoldMenu.MoreReactions
+      <HoldMenu.EmojiPicker
         accessibilityLabel={t("moreEmoji")}
         onSelect={(emoji) => toggleReaction(message.id, emoji)}
+      />
+      <HoldMenu.MoreReactions
+        accessibilityLabel={t("moreEmoji")}
         onPress={() => openWebOrFallbackPicker(message.id)}
       />
     </HoldMenu.Reactions>
@@ -45,10 +48,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
       <HoldMenu.Group>
         <HoldMenu.Item onSelect={() => reply(message)}>
           <HoldMenu.ItemTitle>{t("reply")}</HoldMenu.ItemTitle>
-          <HoldMenu.ItemIcon
-            ios="arrowshape.turn.up.left"
-            android={{ fontFamily: "MaterialSymbols", glyph: "reply", autoMirrored: true }}
-          >
+          <HoldMenu.ItemIcon sf="arrowshape.turn.up.left" md="reply">
             <ReplyIcon />
           </HoldMenu.ItemIcon>
         </HoldMenu.Item>
@@ -56,10 +56,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
       <HoldMenu.Group>
         <HoldMenu.Item destructive onSelect={() => remove(message.id)}>
           <HoldMenu.ItemTitle>{t("delete")}</HoldMenu.ItemTitle>
-          <HoldMenu.ItemIcon
-            ios="trash"
-            android={{ fontFamily: "MaterialSymbols", glyph: "delete" }}
-          >
+          <HoldMenu.ItemIcon sf="trash" md="delete">
             <TrashIcon />
           </HoldMenu.ItemIcon>
         </HoldMenu.Item>
@@ -74,11 +71,12 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - iOS VoiceOver's open action is named by the key `"Show Menu"` in the app's `Localizable.strings`; translate it there.
 
 - `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what shrinks, lifts and is captured.
-- Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
+- Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
 - `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`.
 
 - Pass `recyclingKey={item.id}` on `HoldMenu.Root` inside LegendList, FlashList, or any recycling list so a recycled row cancels an active hold cleanly.
-- `HoldMenu.MoreReactions` requires `accessibilityLabel` and at least one of `onSelect` (native iOS emoji keyboard / Android `EmojiPickerView`) or `onPress` (custom picker / Web / iOS hardware-keyboard fallback).
+- The `+`: `HoldMenu.EmojiPicker` (`onSelect(emoji)`) opens the system emoji picker; `HoldMenu.MoreReactions` (`onPress`) opens your own. Both need `accessibilityLabel`. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard; only one `+` shows.
+- `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`) and children (Web). Don't load an icon font yourself.
 - On Web, attach a hover pill button with `const { open } = useHoldMenu(); open({ anchorRef })`.
 - `onSelect` always fires *after* the overlay has fully closed and any keyboard is dismissed, followed by `onOpenChange(false)`.
 - Requires React 19.2+, React Native 0.82+, Expo SDK 55+, and a dev build (not Expo Go) on native.

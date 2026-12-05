@@ -14,7 +14,6 @@ import { dismissHoldMenu, HoldMenu } from "expo-hold-menu";
 import type { HoldMenuHandle } from "expo-hold-menu";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
-const ANDROID_FONT = "MaterialSymbols_400Regular";
 
 /**
  * Edge-case verification lab:
@@ -77,8 +76,8 @@ export function LabScreen(): ReactNode {
               <HoldMenu.Item onSelect={() => setLog("Picked from transformed card")}>
                 <HoldMenu.ItemTitle>Confirm</HoldMenu.ItemTitle>
                 <HoldMenu.ItemIcon
-                  android={{ fontFamily: ANDROID_FONT, glyph: "check_circle" }}
-                  ios="checkmark.circle"
+                  md="check_circle"
+                  sf="checkmark.circle"
                 >
                   ✓
                 </HoldMenu.ItemIcon>
@@ -124,8 +123,8 @@ export function LabScreen(): ReactNode {
               <HoldMenu.Item onSelect={() => setLog("Picked Action")}>
                 <HoldMenu.ItemTitle>Run action</HoldMenu.ItemTitle>
                 <HoldMenu.ItemIcon
-                  android={{ fontFamily: ANDROID_FONT, glyph: "play_arrow" }}
-                  ios="play.fill"
+                  md="play_arrow"
+                  sf="play.fill"
                 >
                   ▶
                 </HoldMenu.ItemIcon>
@@ -167,8 +166,8 @@ export function LabScreen(): ReactNode {
                 <HoldMenu.Item onSelect={() => setLog("Picked from RNGH card")}>
                   <HoldMenu.ItemTitle>Confirm</HoldMenu.ItemTitle>
                   <HoldMenu.ItemIcon
-                    android={{ fontFamily: ANDROID_FONT, glyph: "check_circle" }}
-                    ios="checkmark.circle"
+                    md="check_circle"
+                    sf="checkmark.circle"
                   >
                     ✓
                   </HoldMenu.ItemIcon>
@@ -200,18 +199,21 @@ export function LabScreen(): ReactNode {
             <HoldMenu.Content>
               <HoldMenu.Reactions>
                 <HoldMenu.Reaction emoji="👍" onSelect={() => setLog("Modal 👍")} />
+                <HoldMenu.EmojiPicker
+                  accessibilityLabel="More emoji"
+                  onSelect={(e) => setLog(`Modal picked ${e}`)}
+                />
                 <HoldMenu.MoreReactions
                   accessibilityLabel="More emoji"
                   onPress={() => setLog("Modal more emoji fallback")}
-                  onSelect={(e) => setLog(`Modal picked ${e}`)}
                 />
               </HoldMenu.Reactions>
               <HoldMenu.Actions>
                 <HoldMenu.Item onSelect={() => setLog("Modal action picked")}>
                   <HoldMenu.ItemTitle>Modal action</HoldMenu.ItemTitle>
                   <HoldMenu.ItemIcon
-                    android={{ fontFamily: ANDROID_FONT, glyph: "auto_awesome" }}
-                    ios="sparkles"
+                    md="auto_awesome"
+                    sf="sparkles"
                   >
                     ✦
                   </HoldMenu.ItemIcon>

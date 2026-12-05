@@ -37,13 +37,17 @@ interface NativeParts {
       onSelect: () => void;
     }
   >;
+  EmojiPicker: ComponentType<
+    PartProps & {
+      label: string;
+      rowTestID?: string | undefined;
+      onSelect: (event: { nativeEvent: { emoji: string } }) => void;
+    }
+  >;
   MoreReactions: ComponentType<
     PartProps & {
       label: string;
       rowTestID?: string | undefined;
-      systemPicker: boolean;
-      customPicker: boolean;
-      onSelect: (event: { nativeEvent: { emoji: string } }) => void;
       onPress: () => void;
     }
   >;
@@ -61,9 +65,8 @@ interface NativeParts {
   ItemIcon: ComponentType<
     PartProps & {
       sf?: string | undefined;
-      androidFontFamily?: string | undefined;
-      androidGlyph?: string | undefined;
-      androidAutoMirrored?: boolean | undefined;
+      md?: string | undefined;
+      mdSource?: string | undefined;
     }
   >;
 }
@@ -83,6 +86,7 @@ export const NativeParts: NativeParts | null =
         Content: view("HoldMenuContentView"),
         Reactions: view("HoldMenuReactionsView"),
         Reaction: view("HoldMenuReactionView"),
+        EmojiPicker: view("HoldMenuEmojiPickerView"),
         MoreReactions: view("HoldMenuMoreReactionsView"),
         Actions: view("HoldMenuActionsView"),
         Group: view("HoldMenuGroupView"),

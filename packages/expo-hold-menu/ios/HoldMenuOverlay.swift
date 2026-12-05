@@ -374,24 +374,29 @@ final class HoldMenuOverlay: UIView {
     return UITextInputMode.activeInputModes.contains { $0.primaryLanguage == "emoji" }
   }
 
-  private func effectiveMoreMode(for reactions: HoldMenuOffer.Reactions) -> HoldMenuOffer.Reactions.MoreMode {
-    switch reactions.moreMode {
-    case .none:
-      return .none
-    case .callback:
-      return .callback
-    case .native:
-      if Self.canUseNativeEmojiKeyboard { return .native }
-      return reactions.hasMoreFallback ? .callback : .none
+  private enum Plus {
+    case emojiKeyboard(HoldMenuOffer.PlusButton)
+    case moreReactions(HoldMenuOffer.PlusButton)
+
+    var button: HoldMenuOffer.PlusButton {
+      switch self {
+      case .emojiKeyboard(let button), .moreReactions(let button): return button
+      }
     }
+  }
+
+  /// The system emoji keyboard when the app offers it and the device has one, else the app's own picker.
+  private func plus(for reactions: HoldMenuOffer.Reactions) -> Plus? {
+    if let picker = reactions.emojiPicker, Self.canUseNativeEmojiKeyboard { return .emojiKeyboard(picker) }
+    return reactions.moreReactions.map(Plus.moreReactions)
   }
 
   // MARK: - Building Bar & Panel
 
   private func buildBar(width: CGFloat) -> CGSize? {
     guard let reactions = offer.reactions else { return nil }
-    let moreMode = effectiveMoreMode(for: reactions)
-    let hasMore = moreMode != .none
+    let plusButton = plus(for: reactions)?.button
+    let hasMore = plusButton != nil
     let totalSlots = max(1, Int((width - 2 * Self.barPadding) / Self.cell))
     let emojiRoom = hasMore ? max(0, totalSlots - 1) : totalSlots
 
@@ -463,8 +468,8 @@ final class HoldMenuOverlay: UIView {
         plus.frame = glyphHolder.bounds
         glyphHolder.addSubview(plus)
         glyph = plus
-        control.accessibilityLabel = reactions.moreAccessibilityLabel
-        control.accessibilityIdentifier = reactions.moreTestID
+        control.accessibilityLabel = plusButton?.accessibilityLabel
+        control.accessibilityIdentifier = plusButton?.testID
       }
 
       control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
@@ -979,10 +984,11 @@ final class HoldMenuOverlay: UIView {
     let directTap = slide == nil
     switch item {
     case .anyEmoji:
-      guard let reactions = offer.reactions else { return }
-      if effectiveMoreMode(for: reactions) == .native {
+      guard let reactions = offer.reactions, let plus = plus(for: reactions) else { return }
+      switch plus {
+      case .emojiKeyboard:
         startTypingEmoji()
-      } else {
+      case .moreReactions:
         if directTap { tick.selectionChanged() }
         close(picked: .more)
       }

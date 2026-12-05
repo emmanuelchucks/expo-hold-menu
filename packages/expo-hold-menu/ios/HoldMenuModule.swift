@@ -59,13 +59,18 @@ public class HoldMenuModule: Module {
       Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
     }
 
-    View(HoldMenuMoreReactionsView.self) {
-      ViewName("HoldMenuMoreReactionsView")
-      Events("onSelect", "onPress")
+    View(HoldMenuEmojiPickerView.self) {
+      ViewName("HoldMenuEmojiPickerView")
+      Events("onSelect")
       Prop("label") { (view, label: String) in view.label = label }
       Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
-      Prop("systemPicker") { (view, on: Bool?) in view.systemPicker = on ?? false }
-      Prop("customPicker") { (view, on: Bool?) in view.customPicker = on ?? false }
+    }
+
+    View(HoldMenuMoreReactionsView.self) {
+      ViewName("HoldMenuMoreReactionsView")
+      Events("onPress")
+      Prop("label") { (view, label: String) in view.label = label }
+      Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
     }
 
     View(HoldMenuActionsView.self) {

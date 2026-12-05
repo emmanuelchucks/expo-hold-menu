@@ -1,7 +1,7 @@
 {
   "name": "expo-hold-menu",
   "version": "0.1.0",
-  "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo \u2014 zero private OS APIs.",
+  "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo — zero private OS APIs.",
   "license": "MIT",
   "author": "Emmanuel Chucks",
   "homepage": "https://github.com/emmanuelchucks/expo-hold-menu#readme",
@@ -60,11 +60,13 @@
   },
   "dependencies": {
     "react-aria": "^3.53.0",
-    "react-aria-components": "^1.22.0"
+    "react-aria-components": "^1.22.0",
+    "sf-symbols-typescript": "^2.1.0"
   },
   "peerDependencies": {
     "expo": ">=55.0.0",
     "expo-modules-core": "*",
+    "expo-symbols": ">=55.0.0",
     "react": ">=19.2.0",
     "react-dom": ">=19.2.0",
     "react-native": ">=0.82.0",
@@ -72,6 +74,9 @@
   },
   "peerDependenciesMeta": {
     "expo": {
+      "optional": true
+    },
+    "expo-symbols": {
       "optional": true
     },
     "react-dom": {
@@ -85,6 +90,7 @@
     "@types/react": "^19.2.0",
     "expo": "~58.0.26",
     "expo-modules-core": "*",
+    "expo-symbols": "~58.0.5",
     "react": "19.3.0",
     "react-native": "0.88.1"
   }

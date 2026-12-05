@@ -24,18 +24,19 @@ struct HoldMenuOffer {
     let testID: String?
   }
 
+  /// A `+` at the end of the reaction bar.
+  struct PlusButton {
+    let accessibilityLabel: String
+    let testID: String?
+  }
+
   struct Reactions {
-    enum MoreMode: String {
-      case native
-      case callback
-      case none
-    }
     let items: [Reaction]
     let accessibilityLabel: String?
-    let moreMode: MoreMode
-    let hasMoreFallback: Bool
-    let moreAccessibilityLabel: String?
-    let moreTestID: String?
+    /// `<HoldMenu.EmojiPicker>`: opens the system emoji keyboard, where the device has one.
+    let emojiPicker: PlusButton?
+    /// `<HoldMenu.MoreReactions>`: the app's own picker, and the `+` wherever the emoji keyboard isn't there.
+    let moreReactions: PlusButton?
   }
 
   let alignRight: Bool
@@ -51,7 +52,7 @@ struct HoldMenuOffer {
 
   var hasReactions: Bool {
     guard let reactions else { return false }
-    return !reactions.items.isEmpty || reactions.moreMode != .none
+    return !reactions.items.isEmpty || reactions.emojiPicker != nil || reactions.moreReactions != nil
   }
 
   var isEmpty: Bool {

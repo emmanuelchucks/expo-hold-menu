@@ -4,10 +4,8 @@ import android.content.Context
 import android.content.DialogInterface
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -105,7 +103,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -121,7 +118,6 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.facebook.react.common.assets.ReactFontManager
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -457,7 +453,7 @@ class HoldMenuOverlay(
     when (item) {
       is OverlayItem.AnyEmoji -> {
         val reactions = offer.reactions ?: return
-        if (reactions.moreMode == "native") {
+        if (reactions.emojiPicker != null) {
           emojiSheet = EmojiSheetState.UP
         } else {
           if (directTap) tickHaptic()
@@ -522,7 +518,7 @@ class HoldMenuOverlay(
 
   private fun barItems(): List<OverlayItem> {
     val reactions = offer.reactions ?: return emptyList()
-    val hasMore = reactions.moreMode != "none"
+    val hasMore = reactions.plus != null
     val totalSlots = max(1, ((area.width - 2.0 * BAR_PADDING) / CELL).toInt())
     val emojiRoom = if (hasMore) max(0, totalSlots - 1) else totalSlots
     val kept = reactions.items.toMutableList()
@@ -977,7 +973,7 @@ class HoldMenuOverlay(
             )
             val itemTestTag = when (item) {
               is OverlayItem.Reaction -> item.reaction.testID
-              is OverlayItem.AnyEmoji -> reactions.moreTestID
+              is OverlayItem.AnyEmoji -> reactions.plus?.testID
               is OverlayItem.Action -> null
             }
             Box(
@@ -1009,7 +1005,7 @@ class HoldMenuOverlay(
                 .semantics {
                   val desc = when (item) {
                     is OverlayItem.Reaction -> item.reaction.accessibilityLabel
-                    is OverlayItem.AnyEmoji -> reactions.moreAccessibilityLabel
+                    is OverlayItem.AnyEmoji -> reactions.plus?.accessibilityLabel
                     is OverlayItem.Action -> null
                   }
                   if (!desc.isNullOrEmpty()) contentDescription = desc
@@ -1054,32 +1050,15 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun ActionFontGlyph(
-    fontFamilyName: String,
-    glyph: String,
-    tint: Color,
-    autoMirrored: Boolean,
-  ) {
-    val localDensity = LocalDensity.current
-    val family = remember(fontFamilyName, glyph) {
-      val tf = ReactFontManager.getInstance().getTypeface(fontFamilyName, Typeface.NORMAL, context.assets)
-      if (tf == null || (tf == Typeface.DEFAULT && glyph.length > 2)) {
-        Log.w(
-          "HoldMenu",
-          "Android icon font '$fontFamilyName' is not loaded; skipping glyph '$glyph'. Load the font with expo-font or ReactFontManager first.",
-        )
-        null
-      } else {
-        FontFamily(tf)
-      }
-    } ?: return
-    val mirror = offer.rtl && autoMirrored
-    Text(
-      text = glyph,
-      color = tint,
-      fontFamily = family,
-      fontSize = with(localDensity) { 22.dp.toSp() },
+  private fun ActionIcon(icon: Bitmap, tint: Color, mirrorInRtl: Boolean) {
+    val image = remember(icon) { icon.asImageBitmap() }
+    val mirror = offer.rtl && mirrorInRtl
+    Icon(
+      bitmap = image,
+      contentDescription = null,
+      tint = tint,
       modifier = Modifier
+        .size(24.dp)
         .graphicsLayer { if (mirror) scaleX = -1f }
         .clearAndSetSemantics {},
     )
@@ -1125,8 +1104,7 @@ class HoldMenuOverlay(
             }
             val needsFocus = firstFocus != null && !assignedFocus && !action.disabled
             if (needsFocus) assignedFocus = true
-            val fontFamily = action.fontFamily
-            val glyph = action.glyph
+            val icon = action.icon
 
             DropdownMenuItem(
               text = {
@@ -1136,18 +1114,7 @@ class HoldMenuOverlay(
                   fontSize = titleSize,
                 )
               },
-              leadingIcon = if (!fontFamily.isNullOrEmpty() && !glyph.isNullOrEmpty()) {
-                {
-                  ActionFontGlyph(
-                    fontFamilyName = fontFamily,
-                    glyph = glyph,
-                    tint = tint,
-                    autoMirrored = action.autoMirrored,
-                  )
-                }
-              } else {
-                null
-              },
+              leadingIcon = icon?.let { { ActionIcon(it, tint, action.mirrorIconInRtl) } },
               enabled = !action.disabled,
               onClick = { choose(item) },
               modifier = Modifier

@@ -10,7 +10,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@expo-google-fonts/material-symbols": "0.4.54",
     "@legendapp/list": "3.9.0",
     "@shopify/flash-list": "^2.3.3",
     "expo": "~58.0.26",
@@ -18,6 +17,7 @@
     "expo-hold-menu": "workspace:*",
     "expo-modules-core": "*",
     "expo-status-bar": "~58.0.5",
+    "expo-symbols": "~58.0.5",
     "react": "19.3.0",
     "react-aria-components": "^1.22.1",
     "react-dom": "19.3.0",

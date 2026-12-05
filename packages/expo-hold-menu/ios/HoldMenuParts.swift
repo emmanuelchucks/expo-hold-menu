@@ -63,13 +63,16 @@ final class HoldMenuReactionView: HoldMenuPartView {
   var rowTestID: String?
 }
 
-final class HoldMenuMoreReactionsView: HoldMenuPartView {
+final class HoldMenuEmojiPickerView: HoldMenuPartView {
   let onSelect = EventDispatcher()
+  var label = ""
+  var rowTestID: String?
+}
+
+final class HoldMenuMoreReactionsView: HoldMenuPartView {
   let onPress = EventDispatcher()
   var label = ""
   var rowTestID: String?
-  var systemPicker = false
-  var customPicker = false
 }
 
 final class HoldMenuActionsView: HoldMenuPartView {
@@ -125,7 +128,8 @@ final class HoldMenuRegistry {
 struct HoldMenuSources {
   var actions: [HoldMenuItemView] = []
   var reactions: [HoldMenuReactionView] = []
-  var more: HoldMenuMoreReactionsView?
+  var emojiPicker: HoldMenuEmojiPickerView?
+  var moreReactions: HoldMenuMoreReactionsView?
 
   func deliver(_ pick: HoldMenuPick) {
     switch pick {
@@ -134,9 +138,9 @@ struct HoldMenuSources {
     case .reaction(let index):
       if reactions.indices.contains(index) { reactions[index].onSelect([:]) }
     case .emoji(let emoji):
-      more?.onSelect(["emoji": emoji])
+      emojiPicker?.onSelect(["emoji": emoji])
     case .more:
-      more?.onPress([:])
+      moreReactions?.onPress([:])
     }
   }
 }
@@ -187,18 +191,16 @@ extension HoldMenuOffer {
           testID: view.rowTestID
         )
       }
-      let more = bar.parts(HoldMenuMoreReactionsView.self).first
-      sources.more = more
-      let moreMode: Reactions.MoreMode =
-        more.map { $0.systemPicker ? .native : ($0.customPicker ? .callback : .none) } ?? .none
-      if !items.isEmpty || moreMode != .none {
+      sources.emojiPicker = bar.parts(HoldMenuEmojiPickerView.self).first
+      sources.moreReactions = bar.parts(HoldMenuMoreReactionsView.self).first
+      let emojiPicker = sources.emojiPicker.map { PlusButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
+      let moreReactions = sources.moreReactions.map { PlusButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
+      if !items.isEmpty || emojiPicker != nil || moreReactions != nil {
         reactions = Reactions(
           items: items,
           accessibilityLabel: bar.label,
-          moreMode: moreMode,
-          hasMoreFallback: more.map { $0.systemPicker && $0.customPicker } ?? false,
-          moreAccessibilityLabel: more?.label,
-          moreTestID: more?.rowTestID
+          emojiPicker: emojiPicker,
+          moreReactions: moreReactions
         )
       }
     }

@@ -39,3 +39,5 @@ export function View({
   }
   return createElement("div", domProps, children);
 }
+
+export const Platform = { OS: "ios" as string };

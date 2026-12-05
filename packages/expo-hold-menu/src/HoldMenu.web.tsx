@@ -31,6 +31,7 @@ import type {
   HoldMenuItemProps,
   HoldMenuItemTitleProps,
   HoldMenuMoreReactionsProps,
+  HoldMenuEmojiPickerProps,
   HoldMenuOpenOptions,
   HoldMenuReactionProps,
   HoldMenuReactionsProps,
@@ -900,6 +901,13 @@ function HoldMenuReaction({
 }
 HoldMenuReaction.displayName = "HoldMenu.Reaction";
 
+// Browsers have no emoji picker to open, so a sibling `<HoldMenu.MoreReactions>` takes the `+`.
+function HoldMenuEmojiPicker(_props: HoldMenuEmojiPickerProps): ReactNode {
+  useScope("EmojiPicker", "Reactions", "reactions");
+  return null;
+}
+HoldMenuEmojiPicker.displayName = "HoldMenu.EmojiPicker";
+
 function HoldMenuMoreReactions({
   onPress,
   accessibilityLabel,
@@ -909,10 +917,6 @@ function HoldMenuMoreReactions({
 }: HoldMenuMoreReactionsProps): ReactNode {
   useScope("MoreReactions", "Reactions", "reactions");
   const store = useContext(WebRootContext);
-  // On Web, MoreReactions renders only when an app-owned `onPress` handler is provided.
-  if (typeof onPress !== "function") {
-    return null;
-  }
   return (
     <button
       ref={store?.markRow}
@@ -1048,6 +1052,7 @@ export const HoldMenu = {
   Content: HoldMenuContent,
   Reactions: HoldMenuReactions,
   Reaction: HoldMenuReaction,
+  EmojiPicker: HoldMenuEmojiPicker,
   MoreReactions: HoldMenuMoreReactions,
   Actions: HoldMenuActions,
   Group: HoldMenuGroup,

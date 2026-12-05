@@ -2,9 +2,9 @@ export { dismissHoldMenu, HoldMenu, useHoldMenu } from "./HoldMenu.js";
 export type {
   HoldMenuActionsProps,
   HoldMenuAlign,
-  HoldMenuAndroidIcon,
   HoldMenuContentProps,
   HoldMenuContextValue,
+  HoldMenuEmojiPickerProps,
   HoldMenuGroupProps,
   HoldMenuHandle,
   HoldMenuItemIconProps,

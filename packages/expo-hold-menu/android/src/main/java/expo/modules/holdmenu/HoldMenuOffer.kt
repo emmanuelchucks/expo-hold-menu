@@ -2,6 +2,7 @@ package expo.modules.holdmenu
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -63,9 +64,8 @@ data class HoldMenuOffer(
   data class Action(
     val index: Int,
     val title: String,
-    val fontFamily: String?,
-    val glyph: String?,
-    val autoMirrored: Boolean,
+    val icon: Bitmap?,
+    val mirrorIconInRtl: Boolean,
     val destructive: Boolean,
     val disabled: Boolean,
     val testID: String?,
@@ -83,17 +83,27 @@ data class HoldMenuOffer(
     val testID: String?,
   )
 
+  /** A `+` at the end of the reaction bar. */
+  data class PlusButton(
+    val accessibilityLabel: String,
+    val testID: String?,
+  )
+
   data class Reactions(
     val items: List<Reaction>,
     val accessibilityLabel: String?,
-    val moreMode: String, // "native" | "callback" | "none"
-    val moreAccessibilityLabel: String?,
-    val moreTestID: String?,
-  )
+    /** `<HoldMenu.EmojiPicker>`: the system emoji picker sheet. */
+    val emojiPicker: PlusButton?,
+    /** `<HoldMenu.MoreReactions>`: the app's own picker. */
+    val moreReactions: PlusButton?,
+  ) {
+    /** Android always has the system picker, so it's the `+` whenever the app offers it. */
+    val plus: PlusButton? get() = emojiPicker ?: moreReactions
+  }
 
   val hasActions: Boolean get() = groups.any { it.items.isNotEmpty() }
   val hasReactions: Boolean
-    get() = reactions != null && (reactions.items.isNotEmpty() || reactions.moreMode != "none")
+    get() = reactions != null && (reactions.items.isNotEmpty() || reactions.plus != null)
   val isEmpty: Boolean get() = !hasActions && !hasReactions
 }
 

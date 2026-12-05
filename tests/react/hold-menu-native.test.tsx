@@ -100,7 +100,7 @@ function ReplyItem({ onSelect }: { onSelect: () => void }) {
   return (
     <HoldMenu.Item onSelect={onSelect} testID="reply">
       <HoldMenu.ItemTitle>{t.reply}</HoldMenu.ItemTitle>
-      <HoldMenu.ItemIcon ios="arrowshape.turn.up.left" />
+      <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.left" />
     </HoldMenu.Item>
   );
 }
@@ -110,7 +110,8 @@ function Menu({ onReply = () => {}, onCopy = () => {}, onDelete = () => {} }) {
     <HoldMenu.Content>
       <HoldMenu.Reactions>
         <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
-        <HoldMenu.MoreReactions accessibilityLabel="More" onSelect={() => {}} />
+        <HoldMenu.EmojiPicker accessibilityLabel="More" onSelect={() => {}} />
+        <HoldMenu.MoreReactions accessibilityLabel="More" onPress={() => {}} />
       </HoldMenu.Reactions>
       <HoldMenu.Actions>
         <ReplyItem onSelect={onReply} />
@@ -157,6 +158,7 @@ describe("HoldMenu (native)", () => {
       "Content",
       "Reactions",
       "Reaction:👍",
+      "EmojiPicker",
       "MoreReactions",
       "Actions",
       "Item:reply",
@@ -182,6 +184,7 @@ describe("HoldMenu (native)", () => {
     const onReply = vi.fn();
     const onDelete = vi.fn();
     const onEmoji = vi.fn();
+    const onMore = vi.fn();
     function App({ version }: { version: number }) {
       return (
         <HoldMenu.Root>
@@ -190,7 +193,8 @@ describe("HoldMenu (native)", () => {
           </HoldMenu.Trigger>
           <HoldMenu.Content>
             <HoldMenu.Reactions>
-              <HoldMenu.MoreReactions accessibilityLabel="More" onSelect={onEmoji} />
+              <HoldMenu.EmojiPicker accessibilityLabel="More" onSelect={onEmoji} />
+              <HoldMenu.MoreReactions accessibilityLabel="More" onPress={onMore} />
             </HoldMenu.Reactions>
             <HoldMenu.Actions>
               <ReplyItem onSelect={() => onReply(version)} />
@@ -209,12 +213,11 @@ describe("HoldMenu (native)", () => {
     fire(container, '[data-part="Item"]');
     expect(onReply).toHaveBeenCalledWith(2);
     expect(onDelete).not.toHaveBeenCalled();
-    fire(container, '[data-part="MoreReactions"]', "onSelect", { emoji: "🦄" });
+    fire(container, '[data-part="EmojiPicker"]', "onSelect", { emoji: "🦄" });
     expect(onEmoji).toHaveBeenCalledWith("🦄");
-    expect(partProps.get(container.querySelector('[data-part="MoreReactions"]')!)).toMatchObject({
-      systemPicker: true,
-      customPicker: false,
-    });
+    expect(onMore).not.toHaveBeenCalled();
+    fire(container, '[data-part="MoreReactions"]', "onPress");
+    expect(onMore).toHaveBeenCalledTimes(1);
   });
 
   it("closes the native menu when an <Activity> hides the trigger, and keeps one ref across renders", () => {
