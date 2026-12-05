@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode, Ref, RefObject } from "react";
 import type { ViewProps } from "react-native";
-import type { AndroidSymbol } from "expo-symbols";
 import type { SFSymbol } from "sf-symbols-typescript";
+import type { MaterialSymbol } from "./materialSymbolName.js";
 
 export type HoldMenuAlign = "start" | "end";
 
@@ -77,10 +77,10 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
 
 /**
  * A `+` that opens the system emoji picker: the emoji keyboard on iOS, the picker sheet on Android.
- * Hidden on Web and on an iPhone without the emoji keyboard, where a sibling
+ * Hidden on Web and on an iPhone without the emoji keyboard or with a hardware keyboard, where a sibling
  * `<HoldMenu.MoreReactions>` takes the `+` instead.
  */
-export interface HoldMenuEmojiPickerProps extends HoldMenuWebStyleProps {
+export interface HoldMenuEmojiPickerProps {
   /** Receives the picked emoji after the menu has closed. */
   onSelect: (emoji: string) => void;
   /** Localized label for the `+`. */
@@ -90,7 +90,7 @@ export interface HoldMenuEmojiPickerProps extends HoldMenuWebStyleProps {
 
 /**
  * A `+` that runs your own picker. Next to `<HoldMenu.EmojiPicker>` it's the `+` only where the
- * system picker isn't available (Web, an iPhone without the emoji keyboard).
+ * system picker isn't available (Web, or an iPhone without the emoji keyboard or with a hardware keyboard).
  */
 export interface HoldMenuMoreReactionsProps extends HoldMenuWebStyleProps {
   /** Runs after the menu has closed. */
@@ -137,7 +137,7 @@ export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
    * Material Symbol drawn on Android (requires `expo-symbols`, as Expo Router's `md` icons do).
    * Directional symbols such as `reply` flip in right-to-left layouts.
    */
-  md?: AndroidSymbol | undefined;
+  md?: MaterialSymbol | undefined;
   /** Icon drawn on Web. */
   children?: ReactNode | undefined;
 }

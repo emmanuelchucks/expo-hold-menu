@@ -193,15 +193,12 @@ extension HoldMenuOffer {
       }
       sources.emojiPicker = bar.parts(HoldMenuEmojiPickerView.self).first
       sources.moreReactions = bar.parts(HoldMenuMoreReactionsView.self).first
-      let emojiPicker = sources.emojiPicker.map { PlusButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
-      let moreReactions = sources.moreReactions.map { PlusButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
-      if !items.isEmpty || emojiPicker != nil || moreReactions != nil {
-        reactions = Reactions(
-          items: items,
-          accessibilityLabel: bar.label,
-          emojiPicker: emojiPicker,
-          moreReactions: moreReactions
-        )
+      let plus = Plus.resolve(
+        emojiPicker: sources.emojiPicker.map { PlusButton(accessibilityLabel: $0.label, testID: $0.rowTestID) },
+        moreReactions: sources.moreReactions.map { PlusButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
+      )
+      if !items.isEmpty || plus != nil {
+        reactions = Reactions(items: items, accessibilityLabel: bar.label, plus: plus)
       }
     }
 

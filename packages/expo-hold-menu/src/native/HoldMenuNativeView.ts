@@ -66,6 +66,7 @@ interface NativeParts {
     PartProps & {
       sf?: string | undefined;
       md?: string | undefined;
+      mdPending: boolean;
       mdSource?: string | undefined;
     }
   >;

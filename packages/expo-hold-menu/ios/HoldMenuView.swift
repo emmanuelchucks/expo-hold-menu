@@ -448,7 +448,7 @@ final class HoldMenuView: ExpoView {
       return
     }
     let hostView = resolveHostView(in: window)
-    let rtl = UIView.userInterfaceLayoutDirection(for: semanticContentAttribute) == .rightToLeft
+    let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
     let (offer, sources) = HoldMenuOffer.from(content: menuContent, rtl: rtl)
     if offer.isEmpty {
       resetToResting(emitClose: true)

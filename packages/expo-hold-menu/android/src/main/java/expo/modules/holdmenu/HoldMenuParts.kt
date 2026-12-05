@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
 import expo.modules.kotlin.AppContext
@@ -54,6 +55,22 @@ class HoldMenuContentView(context: Context, appContext: AppContext) : HoldMenuPa
       if (isAttachedToWindow) HoldMenuRegistry.trigger(menuId)?.contentArrived(this)
     }
   }
+
+  /** Any `md` icon below still being drawn. */
+  val drawingIcons: Boolean get() = hasPendingIcon(this)
+
+  fun iconDrawn() {
+    if (isAttachedToWindow && !drawingIcons) HoldMenuRegistry.trigger(menuId)?.contentArrived(this)
+  }
+
+  private fun hasPendingIcon(group: ViewGroup): Boolean {
+    for (i in 0 until group.childCount) {
+      val child = group.getChildAt(i)
+      if (child is HoldMenuItemIconView && child.mdPending) return true
+      if (child is ViewGroup && hasPendingIcon(child)) return true
+    }
+    return false
+  }
 }
 
 class HoldMenuReactionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
@@ -101,12 +118,36 @@ class HoldMenuItemTitleView(context: Context, appContext: AppContext) : HoldMenu
 class HoldMenuItemIconView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
   var md: String? = null
 
+  /** The symbol is still being drawn: the trigger waits for it before presenting. */
+  var mdPending = false
+    private set
+
+  fun setPending(pending: Boolean) {
+    val wasPending = mdPending
+    mdPending = pending
+    if (wasPending && !pending) post { content()?.iconDrawn() }
+  }
+
+  private fun content(): HoldMenuContentView? {
+    var view = parent
+    while (view != null && view !is HoldMenuContentView) view = view.parent
+    return view as? HoldMenuContentView
+  }
+
   /** The symbol drawn white by expo-symbols, tinted when the menu draws it. */
   var mdImage: Bitmap? = null
     private set
 
   fun setMdSource(uri: String?) {
-    mdImage = uri?.let { Uri.parse(it).path }?.let { BitmapFactory.decodeFile(it) }
+    mdImage = uri?.let { Uri.parse(it).path }?.let(::decoded)
+  }
+
+  private companion object {
+    /** Each symbol is decoded once per process, not on every menu (24 dp PNGs, a few KB each). */
+    val images = LruCache<String, Bitmap>(64)
+
+    fun decoded(path: String): Bitmap? =
+      images.get(path) ?: BitmapFactory.decodeFile(path)?.also { images.put(path, it) }
   }
 }
 

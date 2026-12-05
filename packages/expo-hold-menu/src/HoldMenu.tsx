@@ -28,7 +28,12 @@ import type {
   HoldMenuTriggerProps,
 } from "./types.js";
 import { itemTitleText } from "./types.js";
-import { materialSymbolUri } from "./materialSymbol.js";
+import {
+  materialSymbol,
+  retryFailedSymbols,
+  subscribeMaterialSymbols,
+  warmMaterialSymbols,
+} from "./materialSymbol.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
 // Native owns the menu; this store only mirrors its events so `Content` mounts while a hold
@@ -63,6 +68,7 @@ function createRootStore() {
     getIsOpen: () => isOpen,
     holdStarted(event: { nativeEvent: { token: number } }) {
       holdToken = event.nativeEvent.token;
+      retryFailedSymbols();
       emit();
     },
     setOpenChangeHandler(handler: (open: boolean) => void) {
@@ -80,6 +86,7 @@ function createRootStore() {
     // settle the state here.
     attach(next: NativeHoldMenuHandle | null) {
       handle = next;
+      if (Platform.OS === "android") warmMaterialSymbols();
       return () => {
         if (handle === next) handle = null;
         if (holdToken === null && !isOpen) return;
@@ -332,10 +339,20 @@ HoldMenuItemTitle.displayName = "HoldMenu.ItemTitle";
 
 function HoldMenuItemIcon({ sf, md }: HoldMenuItemIconProps): ReactNode {
   useScope("ItemIcon", "Item", "item");
-  // Suspends the menu's content (not the trigger) until the symbol is drawn, once per symbol.
-  const mdSource = Platform.OS === "android" && md !== undefined ? use(materialSymbolUri(md)) : null;
+  // Asking starts the drawing (cached per symbol); Android holds the menu back while any icon is
+  // pending, so it presents once with every icon in place, without suspending.
+  const mdSource = useSyncExternalStore(subscribeMaterialSymbols, () =>
+    Platform.OS === "android" && md !== undefined ? materialSymbol(md) : null,
+  );
   if (NativeParts === null) return null;
-  return <NativeParts.ItemIcon md={md} mdSource={mdSource ?? undefined} sf={sf} />;
+  return (
+    <NativeParts.ItemIcon
+      md={md}
+      mdPending={mdSource === undefined}
+      mdSource={mdSource ?? undefined}
+      sf={sf}
+    />
+  );
 }
 HoldMenuItemIcon.displayName = "HoldMenu.ItemIcon";
 

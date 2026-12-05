@@ -100,7 +100,7 @@ function ReplyItem({ onSelect }: { onSelect: () => void }) {
   return (
     <HoldMenu.Item onSelect={onSelect} testID="reply">
       <HoldMenu.ItemTitle>{t.reply}</HoldMenu.ItemTitle>
-      <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.left" />
+      <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.backward" />
     </HoldMenu.Item>
   );
 }

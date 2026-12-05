@@ -1,4 +1,3 @@
-import GameController
 import UIKit
 
 private enum HoldMenuItem: Equatable {
@@ -368,34 +367,11 @@ final class HoldMenuOverlay: UIView {
     return UIBlurEffect(style: .systemThickMaterial)
   }
 
-
-  private static var canUseNativeEmojiKeyboard: Bool {
-    guard GCKeyboard.coalesced == nil else { return false }
-    return UITextInputMode.activeInputModes.contains { $0.primaryLanguage == "emoji" }
-  }
-
-  private enum Plus {
-    case emojiKeyboard(HoldMenuOffer.PlusButton)
-    case moreReactions(HoldMenuOffer.PlusButton)
-
-    var button: HoldMenuOffer.PlusButton {
-      switch self {
-      case .emojiKeyboard(let button), .moreReactions(let button): return button
-      }
-    }
-  }
-
-  /// The system emoji keyboard when the app offers it and the device has one, else the app's own picker.
-  private func plus(for reactions: HoldMenuOffer.Reactions) -> Plus? {
-    if let picker = reactions.emojiPicker, Self.canUseNativeEmojiKeyboard { return .emojiKeyboard(picker) }
-    return reactions.moreReactions.map(Plus.moreReactions)
-  }
-
   // MARK: - Building Bar & Panel
 
   private func buildBar(width: CGFloat) -> CGSize? {
     guard let reactions = offer.reactions else { return nil }
-    let plusButton = plus(for: reactions)?.button
+    let plusButton = reactions.plus?.button
     let hasMore = plusButton != nil
     let totalSlots = max(1, Int((width - 2 * Self.barPadding) / Self.cell))
     let emojiRoom = hasMore ? max(0, totalSlots - 1) : totalSlots
@@ -984,7 +960,7 @@ final class HoldMenuOverlay: UIView {
     let directTap = slide == nil
     switch item {
     case .anyEmoji:
-      guard let reactions = offer.reactions, let plus = plus(for: reactions) else { return }
+      guard let plus = offer.reactions?.plus else { return }
       switch plus {
       case .emojiKeyboard:
         startTypingEmoji()

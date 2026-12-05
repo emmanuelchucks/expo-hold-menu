@@ -286,6 +286,11 @@ const DEFAULT_STYLES = `@layer base {
     transition: none;
   }
 }
+/* Last, so it wins over the display rules above: a part with nothing to show takes no space. */
+:where([data-hold-menu-reactions]:not(:has([data-hold-menu-reaction], [data-hold-menu-more]))),
+:where([data-hold-menu-actions]:not(:has([data-hold-menu-item]))) {
+  display: none;
+}
 }
 `;
 

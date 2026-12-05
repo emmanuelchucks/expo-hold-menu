@@ -60,7 +60,7 @@ class HoldMenuModule : Module() {
     View(HoldMenuReactionView::class) {
       Name("HoldMenuReactionView")
       Events("onSelect")
-      Prop("emoji") { view: HoldMenuReactionView, emoji: String -> view.emoji = emoji }
+      Prop("emoji") { view: HoldMenuReactionView, emoji: String? -> view.emoji = emoji ?: "" }
       Prop("selected") { view: HoldMenuReactionView, selected: Boolean? -> view.isPicked = selected ?: false }
       Prop("label") { view: HoldMenuReactionView, label: String? -> view.label = label }
       Prop("rowTestID") { view: HoldMenuReactionView, id: String? -> view.rowTestID = id }
@@ -69,14 +69,14 @@ class HoldMenuModule : Module() {
     View(HoldMenuEmojiPickerView::class) {
       Name("HoldMenuEmojiPickerView")
       Events("onSelect")
-      Prop("label") { view: HoldMenuEmojiPickerView, label: String -> view.label = label }
+      Prop("label") { view: HoldMenuEmojiPickerView, label: String? -> view.label = label ?: "" }
       Prop("rowTestID") { view: HoldMenuEmojiPickerView, id: String? -> view.rowTestID = id }
     }
 
     View(HoldMenuMoreReactionsView::class) {
       Name("HoldMenuMoreReactionsView")
       Events("onPress")
-      Prop("label") { view: HoldMenuMoreReactionsView, label: String -> view.label = label }
+      Prop("label") { view: HoldMenuMoreReactionsView, label: String? -> view.label = label ?: "" }
       Prop("rowTestID") { view: HoldMenuMoreReactionsView, id: String? -> view.rowTestID = id }
     }
 
@@ -106,6 +106,7 @@ class HoldMenuModule : Module() {
       Name("HoldMenuItemIconView")
       Prop("md") { view: HoldMenuItemIconView, name: String? -> view.md = name }
       Prop("mdSource") { view: HoldMenuItemIconView, uri: String? -> view.setMdSource(uri) }
+      Prop("mdPending") { view: HoldMenuItemIconView, pending: Boolean? -> view.setPending(pending ?: false) }
     }
   }
 }

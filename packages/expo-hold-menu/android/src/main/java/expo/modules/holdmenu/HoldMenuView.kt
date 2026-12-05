@@ -477,7 +477,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val hardTimeout = Runnable {
       val current = stage as? Stage.Waiting ?: return@Runnable
       if (current.holdToken != token) return@Runnable
-      resetToResting(emitClose = true)
+      // Content that's only waiting on icons opens without them rather than not at all.
+      if (current.content != null && current.keyboardReady) {
+        presentIfReady(token, waitForIcons = false)
+      } else {
+        resetToResting(emitClose = true)
+      }
     }
 
     var keyboardReady = true
@@ -526,10 +531,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
-  private fun presentIfReady(expectedToken: Long) {
+  private fun presentIfReady(expectedToken: Long, waitForIcons: Boolean = true) {
     val waiting = stage as? Stage.Waiting ?: return
     if (waiting.holdToken != expectedToken || !waiting.keyboardReady) return
     val menuContent = waiting.content ?: return
+    // Its icons are being drawn (first use of a symbol); the last one to finish calls back here.
+    if (waitForIcons && menuContent.drawingIcons) return
     waiting.keyboardCap?.let { removeCallbacks(it) }
     removeCallbacks(waiting.hardTimeout)
     clearImeListener()

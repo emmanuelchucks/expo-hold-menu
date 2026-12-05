@@ -53,7 +53,7 @@ public class HoldMenuModule: Module {
     View(HoldMenuReactionView.self) {
       ViewName("HoldMenuReactionView")
       Events("onSelect")
-      Prop("emoji") { (view, emoji: String) in view.emoji = emoji }
+      Prop("emoji") { (view, emoji: String?) in view.emoji = emoji ?? "" }
       Prop("selected") { (view, selected: Bool?) in view.selected = selected ?? false }
       Prop("label") { (view, label: String?) in view.label = label }
       Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
@@ -62,14 +62,14 @@ public class HoldMenuModule: Module {
     View(HoldMenuEmojiPickerView.self) {
       ViewName("HoldMenuEmojiPickerView")
       Events("onSelect")
-      Prop("label") { (view, label: String) in view.label = label }
+      Prop("label") { (view, label: String?) in view.label = label ?? "" }
       Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
     }
 
     View(HoldMenuMoreReactionsView.self) {
       ViewName("HoldMenuMoreReactionsView")
       Events("onPress")
-      Prop("label") { (view, label: String) in view.label = label }
+      Prop("label") { (view, label: String?) in view.label = label ?? "" }
       Prop("rowTestID") { (view, id: String?) in view.rowTestID = id }
     }
 

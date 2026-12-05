@@ -48,7 +48,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
       <HoldMenu.Group>
         <HoldMenu.Item onSelect={() => reply(message)}>
           <HoldMenu.ItemTitle>{t("reply")}</HoldMenu.ItemTitle>
-          <HoldMenu.ItemIcon sf="arrowshape.turn.up.left" md="reply">
+          <HoldMenu.ItemIcon sf="arrowshape.turn.up.backward" md="reply">
             <ReplyIcon />
           </HoldMenu.ItemIcon>
         </HoldMenu.Item>
@@ -75,7 +75,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`.
 
 - Pass `recyclingKey={item.id}` on `HoldMenu.Root` inside LegendList, FlashList, or any recycling list so a recycled row cancels an active hold cleanly.
-- The `+`: `HoldMenu.EmojiPicker` (`onSelect(emoji)`) opens the system emoji picker; `HoldMenu.MoreReactions` (`onPress`) opens your own. Both need `accessibilityLabel`. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard; only one `+` shows.
+- The `+`: `HoldMenu.EmojiPicker` (`onSelect(emoji)`) opens the system emoji picker; `HoldMenu.MoreReactions` (`onPress`) opens your own. Both need `accessibilityLabel`. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard or with a hardware keyboard; only one `+` shows.
 - `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`) and children (Web). Don't load an icon font yourself.
 - On Web, attach a hover pill button with `const { open } = useHoldMenu(); open({ anchorRef })`.
 - `onSelect` always fires *after* the overlay has fully closed and any keyboard is dismissed, followed by `onOpenChange(false)`.

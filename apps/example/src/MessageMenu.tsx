@@ -61,7 +61,7 @@ function ReplyActionItem({ onSelect }: { onSelect: () => void }): ReactNode {
       <HoldMenu.ItemTitle>{t.reply}</HoldMenu.ItemTitle>
       <HoldMenu.ItemIcon
         md="reply"
-        sf="arrowshape.turn.up.left"
+        sf="arrowshape.turn.up.backward"
       >
         <WebSvgIcon paths={ICON_PATHS.reply} />
       </HoldMenu.ItemIcon>

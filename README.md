@@ -16,7 +16,7 @@ pnpm add expo-hold-menu
 
 Requires a development build (not Expo Go) on iOS and Android, plus React 19.2+ / React Native 0.82+ / Expo SDK 55+ (tested on Expo SDK 58 / React Native 0.88 / React 19.3).
 
-No provider, no config plugin and no theme setup. The one optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router.
+No provider, no config plugin and no theme setup. The one optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router (bare React Native apps without `expo` also need its peer `expo-font`).
 
 ## Usage
 
@@ -56,7 +56,7 @@ function MessageRow({ message, onReact, onReply, onCopy, onDelete }) {
           <HoldMenu.Group>
             <HoldMenu.Item onSelect={() => onReply(message)}>
               <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
-              <HoldMenu.ItemIcon sf="arrowshape.turn.up.left" md="reply">
+              <HoldMenu.ItemIcon sf="arrowshape.turn.up.backward" md="reply">
                 <ReplySvg />
               </HoldMenu.ItemIcon>
             </HoldMenu.Item>
