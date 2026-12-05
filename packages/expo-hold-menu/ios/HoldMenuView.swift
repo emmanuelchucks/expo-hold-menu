@@ -305,7 +305,15 @@ final class HoldMenuView: ExpoView {
       keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
     )
     if keyboardReady {
-      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
+      // When a finger hold cancels an inner RN Pressable/touch handler in `begin()`, allow ~2
+      // display frames for Fabric to commit the un-highlighted state before snapshotting.
+      if finger != nil {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self] in
+          self?.presentIfReady(expectedToken: token)
+        }
+      } else {
+        DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
+      }
     }
   }
 

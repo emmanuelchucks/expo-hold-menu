@@ -591,16 +591,21 @@ function HoldMenuContentBody({
 
       const toRecord = (entry: CollectedActionEntry): NativeActionItemRecord => {
         actionCallbacks.push(entry.onSelect);
-        return {
+        const record: NativeActionItemRecord = {
           title: entry.title,
-          iosIcon: entry.iosIcon,
-          androidFontFamily: entry.androidFontFamily,
-          androidGlyph: entry.androidGlyph,
-          androidAutoMirrored: entry.androidAutoMirrored,
           destructive: entry.destructive,
           disabled: entry.disabled,
-          testID: entry.testID,
         };
+        if (entry.iosIcon !== undefined) record.iosIcon = entry.iosIcon;
+        if (entry.androidFontFamily !== undefined) {
+          record.androidFontFamily = entry.androidFontFamily;
+        }
+        if (entry.androidGlyph !== undefined) record.androidGlyph = entry.androidGlyph;
+        if (entry.androidAutoMirrored !== undefined) {
+          record.androidAutoMirrored = entry.androidAutoMirrored;
+        }
+        if (entry.testID !== undefined) record.testID = entry.testID;
+        return record;
       };
 
       for (const node of collector.actions.nodes) {
@@ -624,12 +629,15 @@ function HoldMenuContentBody({
     if (collector.reactions !== null) {
       const reactionItems: NativeReactionItemRecord[] = collector.reactions.items.map((entry) => {
         reactionCallbacks.push(entry.onSelect);
-        return {
+        const itemRecord: NativeReactionItemRecord = {
           emoji: entry.emoji,
           selected: entry.selected,
-          accessibilityLabel: entry.accessibilityLabel,
-          testID: entry.testID,
         };
+        if (entry.accessibilityLabel !== undefined) {
+          itemRecord.accessibilityLabel = entry.accessibilityLabel;
+        }
+        if (entry.testID !== undefined) itemRecord.testID = entry.testID;
+        return itemRecord;
       });
 
       const more = collector.reactions.more;
@@ -646,14 +654,17 @@ function HoldMenuContentBody({
       }
 
       if (reactionItems.length > 0 || moreMode !== "none") {
+        const reactionsA11y = collector.reactions.getAccessibilityLabel();
         reactionsRecord = {
           items: reactionItems,
-          accessibilityLabel: collector.reactions.getAccessibilityLabel(),
           moreMode,
           hasMoreFallback: more !== null && more.hasSelect && more.hasPress,
-          moreAccessibilityLabel: more?.accessibilityLabel,
-          moreTestID: more?.testID,
         };
+        if (reactionsA11y !== undefined) reactionsRecord.accessibilityLabel = reactionsA11y;
+        if (more?.accessibilityLabel !== undefined) {
+          reactionsRecord.moreAccessibilityLabel = more.accessibilityLabel;
+        }
+        if (more?.testID !== undefined) reactionsRecord.moreTestID = more.testID;
       }
     }
 
@@ -662,14 +673,15 @@ function HoldMenuContentBody({
       return;
     }
 
+    const actionsA11y = collector.actions?.getAccessibilityLabel();
     const payload: NativeMenuPayload = {
       token: holdToken,
       align,
-      testID,
-      actionsAccessibilityLabel: collector.actions?.getAccessibilityLabel(),
       groups,
-      reactions: reactionsRecord,
     };
+    if (testID !== undefined) payload.testID = testID;
+    if (actionsA11y !== undefined) payload.actionsAccessibilityLabel = actionsA11y;
+    if (reactionsRecord !== null) payload.reactions = reactionsRecord;
 
     store.present(holdToken, payload, {
       actions: actionCallbacks,

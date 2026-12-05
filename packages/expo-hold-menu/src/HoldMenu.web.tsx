@@ -115,9 +115,13 @@ function ensureDefaultStyles(): void {
   outline: none;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   animation: expoHoldMenuPop 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+:where([data-hold-menu-content][data-align="end"]) {
+  align-items: flex-end;
 }
 :where([data-hold-menu-reactions]) {
   display: inline-flex;
@@ -131,10 +135,6 @@ function ensureDefaultStyles(): void {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  align-self: flex-start;
-}
-:where([data-hold-menu-content][data-align="end"] [data-hold-menu-reactions]) {
-  align-self: flex-end;
 }
 :where([data-hold-menu-reaction]) {
   width: 38px;

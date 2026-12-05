@@ -251,6 +251,7 @@ final class HoldMenuOverlay: UIView {
       barGlyphs.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       barGlyphs.clipsToBounds = false
       barGlyphs.isUserInteractionEnabled = false
+      barGlyphs.accessibilityElementsHidden = true
       bar.addSubview(barGlyphs)
       lifted.addSubview(bar)
     }
@@ -1190,13 +1191,25 @@ final class HoldMenuOverlay: UIView {
     return true
   }
 
+  override var accessibilityElements: [Any]? {
+    get {
+      var elements: [Any] = cells.map { $0.view }
+      if !phase.isTypingEmoji {
+        elements.append(contentsOf: rows.map { $0.view })
+      }
+      return elements
+    }
+    set {}
+  }
+
   // MARK: - Native "+" Emoji Keyboard with Root-Snapshot Shield
 
   private func installRootShieldIfNeeded() {
     guard rootShield == nil, let hostView else { return }
-    // Capture the underlying root view behind our overlay before the keyboard rises so
-    // KeyboardAvoidingView or react-native-keyboard-controller shifts stay completely hidden.
-    if let underlying = hostView.subviews.first(where: { $0 !== self }),
+    // Capture the topmost underlying view behind our overlay before the keyboard rises so
+    // KeyboardAvoidingView or react-native-keyboard-controller shifts stay completely hidden
+    // (including when presented over a React Native <Modal>).
+    if let underlying = hostView.subviews.last(where: { $0 !== self && !$0.isHidden && $0.alpha > 0 }),
       let snap = underlying.snapshotView(afterScreenUpdates: false)
     {
       snap.frame = bounds

@@ -159,12 +159,25 @@ describe("HoldMenu (native)", () => {
     expect(nv.presented).toHaveLength(1);
 
     const payload = nv.presented[0]!;
+    const assertNoUndefinedOwnKeys = (value: unknown, path = "payload"): void => {
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => assertNoUndefinedOwnKeys(item, `${path}[${index}]`));
+        return;
+      }
+      if (value !== null && typeof value === "object") {
+        for (const [k, v] of Object.entries(value)) {
+          expect(v, `${path}.${k} must be omitted rather than undefined`).not.toBeUndefined();
+          assertNoUndefinedOwnKeys(v, `${path}.${k}`);
+        }
+      }
+    };
+    assertNoUndefinedOwnKeys(payload);
     expect(payload.token).toBe(42);
     expect(payload.align).toBe("end");
     expect(payload.testID).toBe("menu-1");
-    expect(payload.reactions?.items).toEqual([
-      { emoji: "❤️", selected: true, accessibilityLabel: undefined, testID: "rx-0" },
-      { emoji: "❤️", selected: false, accessibilityLabel: undefined, testID: "rx-1" },
+    expect(payload.reactions?.items).toStrictEqual([
+      { emoji: "❤️", selected: true, testID: "rx-0" },
+      { emoji: "❤️", selected: false, testID: "rx-1" },
     ]);
     expect(payload.reactions?.moreMode).toBe("native");
     expect(payload.reactions?.hasMoreFallback).toBe(false);

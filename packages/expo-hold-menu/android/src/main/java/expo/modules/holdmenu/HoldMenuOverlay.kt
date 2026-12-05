@@ -1,6 +1,7 @@
 package expo.modules.holdmenu
 
 import android.content.Context
+import android.content.DialogInterface
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -12,10 +13,13 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -154,6 +158,7 @@ class HoldMenuOverlay(
   private val themeContext: Context,
   private val hostContainer: ViewGroup,
   private val contentRoot: View,
+  private val isModalHost: Boolean,
   private val fallbackLifecycleOwner: LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
   private val from: Rect,
@@ -171,6 +176,7 @@ class HoldMenuOverlay(
 ) {
   private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext)
   private val composeView = ComposeView(context)
+  private var modalDialog: ComponentDialog? = null
   private val hostFrame = object : FrameLayout(context) {
     init {
       isFocusable = true
@@ -178,11 +184,14 @@ class HoldMenuOverlay(
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-      if ((event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) &&
-        event.action == KeyEvent.ACTION_UP
-      ) {
-        back()
-        return true
+      if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+          return true
+        }
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+          back()
+          return true
+        }
       }
       return super.dispatchKeyEvent(event)
     }
@@ -226,10 +235,14 @@ class HoldMenuOverlay(
     scale == 0f
   }
 
-  private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
+  private val origin = if (isModalHost) {
+    intArrayOf(0, 0)
+  } else {
+    IntArray(2).also { hostContainer.getLocationInWindow(it) }
+  }
   private val windowSize = HoldMenuSize(
-    hostContainer.width / density.toDouble(),
-    hostContainer.height / density.toDouble(),
+    (if (isModalHost) hostContainer.rootView.width else hostContainer.width) / density.toDouble(),
+    (if (isModalHost) hostContainer.rootView.height else hostContainer.height) / density.toDouble(),
   )
   private val safe = run {
     val insets = contentRoot.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, contentRoot) }
@@ -250,31 +263,67 @@ class HoldMenuOverlay(
   private val area = HoldMenuLayout.area(windowSize, safe)
 
   fun attach() {
-    if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
-      hostContainer.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
-    }
-    if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
-      hostContainer.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
-    }
+    hostFrame.alpha = 0f
+    composeView.setContent { OverlayContent() }
 
-    val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
-      ?: (fallbackLifecycleOwner as? OnBackPressedDispatcherOwner)
-    if (backOwner != null) {
+    if (isModalHost) {
+      val dialog = ComponentDialog(themeContext, android.R.style.Theme_Translucent_NoTitleBar)
+      dialog.setCancelable(false)
+      dialog.window?.let { win ->
+        win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        win.setDimAmount(0f)
+        win.setWindowAnimations(0)
+        win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        WindowCompat.setDecorFitsSystemWindows(win, false)
+      }
       val cb = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
           back()
         }
       }
       backCallback = cb
-      backOwner.onBackPressedDispatcher.addCallback(cb)
-    }
+      dialog.onBackPressedDispatcher.addCallback(dialog, cb)
+      dialog.setOnKeyListener { _: DialogInterface, keyCode: Int, event: KeyEvent ->
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+          if (event.action == KeyEvent.ACTION_DOWN) return@setOnKeyListener true
+          if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+            back()
+            return@setOnKeyListener true
+          }
+        }
+        false
+      }
+      dialog.setContentView(
+        hostFrame,
+        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+      )
+      modalDialog = dialog
+      dialog.show()
+    } else {
+      if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
+        hostContainer.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
+      }
+      if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
+        hostContainer.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
+      }
 
-    hostFrame.alpha = 0f
-    composeView.setContent { OverlayContent() }
-    hostContainer.addView(
-      hostFrame,
-      ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-    )
+      val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
+        ?: (fallbackLifecycleOwner as? OnBackPressedDispatcherOwner)
+      if (backOwner != null) {
+        val cb = object : OnBackPressedCallback(true) {
+          override fun handleOnBackPressed() {
+            back()
+          }
+        }
+        backCallback = cb
+        backOwner.onBackPressedDispatcher.addCallback(cb)
+      }
+
+      hostContainer.addView(
+        hostFrame,
+        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+      )
+    }
     hostFrame.requestFocus()
 
     val listener = object : ViewTreeObserver.OnPreDrawListener {
@@ -354,7 +403,15 @@ class HoldMenuOverlay(
     backCallback = null
     contentRoot.importantForAccessibility = previousRootAccessibility
     hostFrame.visibility = View.GONE
-    hostContainer.post { hostContainer.removeView(hostFrame) }
+    val dialog = modalDialog
+    modalDialog = null
+    if (dialog != null) {
+      hostFrame.post {
+        if (dialog.isShowing) dialog.dismiss()
+      }
+    } else {
+      hostContainer.post { hostContainer.removeView(hostFrame) }
+    }
   }
 
   private fun finish() {
@@ -397,7 +454,7 @@ class HoldMenuOverlay(
   }
 
   private fun itemAt(point: HoldMenuPoint): String? {
-    val screen = IntArray(2).also { hostContainer.rootView.getLocationOnScreen(it) }
+    val screen = IntArray(2).also { hostFrame.rootView.getLocationOnScreen(it) }
     val x = (point.x * density).toFloat() - screen[0]
     val y = (point.y * density).toFloat() - screen[1]
     return items.values.firstOrNull { (item, coords) ->

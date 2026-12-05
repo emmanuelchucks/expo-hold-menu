@@ -94,6 +94,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private var coordinatorToken: Long? = null
   private var imeLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
   private var imeRootView: View? = null
+  private var hideSourceForOverlay = false
 
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
@@ -103,11 +104,23 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     clipChildren = false
     clipToPadding = false
     isLongClickable = true
+    setWillNotDraw(false)
     super.addView(
       content,
       0,
       LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
     )
+  }
+
+  private fun setSourceHidden(hidden: Boolean) {
+    if (hideSourceForOverlay == hidden) return
+    hideSourceForOverlay = hidden
+    invalidate()
+  }
+
+  override fun draw(canvas: Canvas) {
+    if (hideSourceForOverlay) return
+    super.draw(canvas)
   }
 
   // MARK: - GroupView Inner Container Delegation
@@ -357,7 +370,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         content.animate().cancel()
         content.scaleX = 1f
         content.scaleY = 1f
-        content.alpha = 1f
+        setSourceHidden(false)
       }
       is Stage.Pressing -> stopPressing(now)
       is Stage.Waiting -> {
@@ -395,7 +408,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     content.animate().cancel()
     content.scaleX = 1f
     content.scaleY = 1f
-    content.alpha = 1f
+    setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
     if (emitClose) {
@@ -529,6 +542,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         themeContext = themeContext,
         hostContainer = host.container,
         contentRoot = host.contentRoot,
+        isModalHost = host.isModal,
         fallbackLifecycleOwner = host.activity as? LifecycleOwner,
         fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
         from = frame,
@@ -542,13 +556,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         restingClip = { if (isAttachedToWindow) computeSourceClipRect(host.container) else null },
         ready = {
           if ((stage as? Stage.Open)?.holdToken == expectedToken) {
-            content.alpha = 0f
+            setSourceHidden(true)
             content.scaleX = 1f
             content.scaleY = 1f
             onOpen(emptyMap())
           }
         },
-        fading = { content.alpha = 1f },
+        fading = { setSourceHidden(false) },
         closed = { picked -> overlayClosed(picked, previousFocus) },
       )
       stage = Stage.Open(expectedToken, overlay, fingerDown = waiting.finger != null)
@@ -559,7 +573,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun overlayClosed(picked: HoldMenuPick?, previousFocus: View?) {
     content.scaleX = 1f
     content.scaleY = 1f
-    content.alpha = 1f
+    setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
     if (previousFocus != null && previousFocus.isAttachedToWindow) {
@@ -585,6 +599,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val contentRoot: View,
     val window: Window?,
     val activity: Activity?,
+    val isModal: Boolean,
   )
 
   private fun resolveHost(): HostWindow? {
@@ -592,12 +607,14 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val contentGroup = decor.findViewById<ViewGroup>(android.R.id.content) ?: decor
     val contentRoot = contentGroup.getChildAt(0) ?: contentGroup
     val activity = appContext.currentActivity ?: findActivity(context)
-    val window = if (decor === activity?.window?.decorView) activity.window else null
+    val isActivityWindow = decor === activity?.window?.decorView
+    val window = if (isActivityWindow) activity?.window else null
     return HostWindow(
       container = contentGroup,
       contentRoot = contentRoot,
       window = window,
       activity = activity,
+      isModal = !isActivityWindow,
     )
   }
 
@@ -681,11 +698,27 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     done(drawSoftwareFallback(w, captureHeight))
   }
 
+  private fun drawTriggerUnscaled(canvas: Canvas) {
+    val prevSX = content.scaleX
+    val prevSY = content.scaleY
+    val prevHidden = hideSourceForOverlay
+    content.scaleX = 1f
+    content.scaleY = 1f
+    hideSourceForOverlay = false
+    try {
+      super.draw(canvas)
+    } finally {
+      content.scaleX = prevSX
+      content.scaleY = prevSY
+      hideSourceForOverlay = prevHidden
+    }
+  }
+
   private fun drawSoftwareFallback(w: Int, captureHeight: Int): List<Bitmap> {
     return runCatching {
       val bitmap = Bitmap.createBitmap(w, captureHeight, Bitmap.Config.ARGB_8888)
       val canvas = Canvas(bitmap)
-      content.draw(canvas)
+      drawTriggerUnscaled(canvas)
       listOf(bitmap)
     }.getOrDefault(emptyList())
   }
@@ -703,7 +736,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     stripNode.setPosition(0, 0, w, stripHeight)
     val canvas = stripNode.beginRecording(w, stripHeight)
     canvas.translate(0f, -top.toFloat())
-    content.draw(canvas)
+    drawTriggerUnscaled(canvas)
     stripNode.endRecording()
 
     val reader = ImageReader.newInstance(
