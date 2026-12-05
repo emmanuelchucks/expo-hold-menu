@@ -355,7 +355,9 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
-  private var barSurfaceEffect: UIVisualEffect {
+  /// The system material for both the reaction bar and the action panel: Liquid Glass on iOS 26+,
+  /// which keeps its own legibility over any content, and the thick blur material before it.
+  private var surfaceEffect: UIVisualEffect {
     #if compiler(>=6.2)
     if Self.hasGlass, #available(iOS 26.0, *) {
       let glass = UIGlassEffect(style: .regular)
@@ -366,19 +368,6 @@ final class HoldMenuOverlay: UIView {
     return UIBlurEffect(style: .systemThickMaterial)
   }
 
-  private var panelSurfaceEffect: UIVisualEffect {
-    #if compiler(>=6.2)
-    if Self.hasGlass, #available(iOS 26.0, *) {
-      let glass = UIGlassEffect(style: .regular)
-      glass.isInteractive = true
-      glass.tintColor = isDark
-        ? UIColor(white: 0.16, alpha: 0.80)
-        : UIColor(white: 0.96, alpha: 0.84)
-      return glass
-    }
-    #endif
-    return UIBlurEffect(style: .systemThickMaterial)
-  }
 
   private static var canUseNativeEmojiKeyboard: Bool {
     guard GCKeyboard.coalesced == nil else { return false }
@@ -599,9 +588,6 @@ final class HoldMenuOverlay: UIView {
         panelMaterial.cornerConfiguration = .uniformCorners(
           radius: UICornerRadius(floatLiteral: Double(panelRadius))
         )
-        panelMaterial.contentView.backgroundColor = isDark
-          ? UIColor(white: 0.15, alpha: 0.62)
-          : UIColor(white: 0.97, alpha: 0.68)
         panelMaterial.contentView.layer.cornerRadius = panelRadius
         panelMaterial.contentView.layer.cornerCurve = .continuous
         panelMaterial.contentView.clipsToBounds = true
@@ -849,12 +835,12 @@ final class HoldMenuOverlay: UIView {
         self.scrim.alpha = 1
       }
       if self.offer.hasReactions {
-        self.barMaterial.effect = self.barSurfaceEffect
+        self.barMaterial.effect = self.surfaceEffect
         self.bar.transform = .identity
         self.bar.alpha = 1
       }
       if self.offer.hasActions {
-        self.panelMaterial.effect = self.panelSurfaceEffect
+        self.panelMaterial.effect = self.surfaceEffect
         self.panel.transform = .identity
         self.panel.alpha = 1
       }
