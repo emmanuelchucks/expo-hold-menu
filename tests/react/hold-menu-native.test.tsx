@@ -255,6 +255,98 @@ describe("HoldMenu (native)", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it("splits fixed-size Trigger layout styles from visual styles with flexGrow: 1 on the inner wrapper", () => {
+    const { container } = render(
+      <HoldMenu.Root>
+        <HoldMenu.Trigger
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: 240,
+            height: 180,
+            borderRadius: 16,
+            overflow: "hidden",
+            backgroundColor: "#5856D6",
+          }}
+          testID="photo-trigger"
+        >
+          <span data-testid="photo-child">Photo</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Actions>
+            <HoldMenu.Item onSelect={() => {}}>
+              <HoldMenu.ItemTitle>Save</HoldMenu.ItemTitle>
+            </HoldMenu.Item>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+
+    const nv = nativeViews[0]!;
+    expect(nv.props.style).toEqual({
+      position: "absolute",
+      inset: 0,
+      width: 240,
+      height: 180,
+    });
+    const innerWrapper = container.querySelector("[data-testid='photo-child']")?.parentElement;
+    expect(innerWrapper).not.toBeNull();
+    expect(innerWrapper?.style.flexGrow).toBe("1");
+    expect(innerWrapper?.style.borderRadius).toBe("16px");
+    expect(innerWrapper?.style.overflow).toBe("hidden");
+  });
+
+  it("waits for a suspending child inside Content instead of cancelling before resolution", async () => {
+    let resolveData!: () => void;
+    let ready = false;
+    const pending = new Promise<void>((resolve) => {
+      resolveData = () => {
+        ready = true;
+        resolve();
+      };
+    });
+
+    function AsyncLabelItem() {
+      if (!ready) throw pending;
+      return (
+        <HoldMenu.Item onSelect={() => {}}>
+          <HoldMenu.ItemTitle>Loaded</HoldMenu.ItemTitle>
+        </HoldMenu.Item>
+      );
+    }
+
+    render(
+      <HoldMenu.Root>
+        <HoldMenu.Trigger testID="suspense-trigger">
+          <span>Async</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content>
+          <HoldMenu.Actions>
+            <AsyncLabelItem />
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+
+    const nv = nativeViews[0]!;
+    act(() => {
+      nv.props.onHoldStart?.({ nativeEvent: { token: 19 } });
+    });
+
+    // Must NOT cancel while Suspense is pending.
+    expect(nv.cancelledTokens).toEqual([]);
+    expect(nv.presented).toHaveLength(0);
+
+    await act(async () => {
+      resolveData();
+      await pending;
+    });
+
+    expect(nv.cancelledTokens).toEqual([]);
+    expect(nv.presented).toHaveLength(1);
+    expect(nv.presented[0]?.groups[0]?.items[0]?.title).toBe("Loaded");
+  });
+
   it("works cleanly under StrictMode and preserves JSX order for bare items mixed with groups", () => {
     render(
       <StrictMode>

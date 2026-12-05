@@ -331,10 +331,10 @@ final class HoldMenuView: ExpoView {
   func present(payload: HoldMenuPayloadRecord) {
     guard case .waiting(let token, let finger, _, let keyboardReady, let cap, let timeout) = stage,
       payload.token.isFinite,
-      payload.token > 0
+      payload.token > 0,
+      let payloadToken = UInt64(exactly: payload.token.rounded(.towardZero)),
+      payloadToken == token
     else { return }
-    let payloadToken = UInt64(min(payload.token, Double(UInt64.max)))
-    guard payloadToken == token else { return }
     stage = .waiting(
       holdToken: token, finger: finger, payload: payload,
       keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout

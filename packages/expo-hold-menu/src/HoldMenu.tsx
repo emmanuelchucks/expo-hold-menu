@@ -68,6 +68,8 @@ interface RootStore {
   present: (token: number, payload: NativeMenuPayload, callbacks: ActiveCallbacks) => void;
   cancelHold: (token: number) => void;
   hasHandledToken: (token: number) => boolean;
+  markContentMounted: (token: number) => void;
+  hasContentMounted: (token: number) => boolean;
   handleUnmountOrHide: () => void;
 }
 
@@ -75,6 +77,7 @@ function createRootStore(): RootStore {
   let holdToken: number | null = null;
   let isOpen = false;
   let handledToken: number | null = null;
+  let mountedContentToken: number | null = null;
   let nativeHandle: NativeHoldMenuHandle | null = null;
   let callbacks: ActiveCallbacks | null = null;
   let onOpenChange: (open: boolean) => void = () => {};
@@ -177,6 +180,10 @@ function createRootStore(): RootStore {
       void nativeHandle?.cancelHold(token);
     },
     hasHandledToken: (token) => handledToken === token,
+    markContentMounted: (token) => {
+      mountedContentToken = token;
+    },
+    hasContentMounted: (token) => mountedContentToken === token,
     handleUnmountOrHide: () => {
       if (holdToken !== null || isOpen) {
         const handle = nativeHandle;
@@ -449,7 +456,11 @@ function ContentPresenceGuard({ store }: { store: RootStore }): null {
   const holdToken = useSyncExternalStore(store.subscribeHold, store.getHoldToken, returnNull);
 
   useEffect(() => {
-    if (holdToken !== null && !store.hasHandledToken(holdToken)) {
+    if (
+      holdToken !== null &&
+      !store.hasHandledToken(holdToken) &&
+      !store.hasContentMounted(holdToken)
+    ) {
       store.cancelHold(holdToken);
     }
   }, [holdToken, store]);
@@ -519,11 +530,24 @@ const OUTER_LAYOUT_KEYS = new Set([
   "flexGrow",
   "flexShrink",
   "height",
+  "inset",
+  "insetBlock",
+  "insetBlockEnd",
+  "insetBlockStart",
+  "insetInline",
+  "insetInlineEnd",
+  "insetInlineStart",
   "left",
   "margin",
+  "marginBlock",
+  "marginBlockEnd",
+  "marginBlockStart",
   "marginBottom",
   "marginEnd",
   "marginHorizontal",
+  "marginInline",
+  "marginInlineEnd",
+  "marginInlineStart",
   "marginLeft",
   "marginRight",
   "marginStart",
@@ -627,7 +651,11 @@ function HoldMenuTrigger({
       }}
       style={outerStyle}
     >
-      {innerStyle !== undefined ? <View style={innerStyle}>{content}</View> : content}
+      {innerStyle !== undefined ? (
+        <View style={[{ flexGrow: 1 }, innerStyle]}>{content}</View>
+      ) : (
+        content
+      )}
     </NativeHoldMenuView>
   );
 }
@@ -778,6 +806,10 @@ function HoldMenuContentBody({
   children: ReactNode;
 }): ReactNode {
   const [collector] = useState(createContentCollector);
+
+  useLayoutEffect(() => {
+    store.markContentMounted(holdToken);
+  }, [holdToken, store]);
 
   return (
     <ContentCollectorContext value={collector}>

@@ -13,15 +13,20 @@ export const StyleSheet = {
 export function View({
   dataSet,
   testID,
+  style,
   children,
   ...rest
 }: {
   dataSet?: Record<string, string | undefined>;
   testID?: string;
+  style?: unknown;
   children?: ReactNode;
   [key: string]: unknown;
 }): ReactNode {
   const domProps: Record<string, unknown> = { ...rest };
+  if (style !== undefined) {
+    domProps.style = StyleSheet.flatten(style);
+  }
   if (testID !== undefined) {
     domProps["data-testid"] = testID;
   }

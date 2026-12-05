@@ -64,7 +64,8 @@ const CLOSED_STATE: WebOpenState = {
 };
 
 interface WebRootStore {
-  triggerId: string;
+  getTriggerId: () => string;
+  setTriggerId: (id: string | undefined) => void;
   getState: () => WebOpenState;
   getIsOpen: () => boolean;
   subscribe: (listener: () => void) => () => void;
@@ -322,10 +323,11 @@ function appendScaleTransform(
   return { transform: [{ scale }] };
 }
 
-function createWebRootStore(triggerId: string): WebRootStore {
+function createWebRootStore(defaultTriggerId: string): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
   let nextSeq = 1;
   let announcedOpen = false;
+  let activeTriggerId = defaultTriggerId;
   let triggerElement: Element | null = null;
   let contentAlign: "start" | "end" = "start";
   let disabled = false;
@@ -337,7 +339,10 @@ function createWebRootStore(triggerId: string): WebRootStore {
   };
 
   const store: WebRootStore = {
-    triggerId,
+    getTriggerId: () => activeTriggerId,
+    setTriggerId: (nextId) => {
+      activeTriggerId = nextId ?? defaultTriggerId;
+    },
     getState: () => state,
     getIsOpen: () => state.isOpen,
     subscribe: (listener) => {
@@ -647,6 +652,10 @@ function HoldMenuTrigger({
   const userDataSet = userProps.dataSet as Record<string, string | undefined> | undefined;
   const userId = userProps.id as string | undefined;
 
+  useLayoutEffect(() => {
+    store?.setTriggerId(userId);
+  }, [store, userId]);
+
   const viewDomProps = {
     ...rest,
     ...contextMenuProps,
@@ -701,7 +710,7 @@ function HoldMenuTrigger({
       ...(isOpen ? { holdMenuOpen: "" } : {}),
       ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
     },
-    id: userId ?? store?.triggerId,
+    id: userId ?? store?.getTriggerId(),
     ...(disabled ? {} : tabIndex !== undefined ? { tabIndex } : {}),
     style: composedStyle,
     ref: (node: unknown) => {
@@ -800,7 +809,7 @@ function HoldMenuContentOpen({
       <Popover
         {...(className !== undefined ? { className } : {})}
         {...(style !== undefined ? { style } : {})}
-        aria-labelledby={store.triggerId}
+        aria-labelledby={store.getTriggerId()}
         containerPadding={12}
         data-align={align}
         data-hold-menu-content=""
@@ -877,7 +886,7 @@ function HoldMenuReactions({
   children,
 }: HoldMenuReactionsProps): ReactNode {
   const store = useContext(WebRootContext);
-  const labelledBy = accessibilityLabel === undefined ? store?.triggerId : undefined;
+  const labelledBy = accessibilityLabel === undefined ? store?.getTriggerId() : undefined;
   return (
     <Toolbar
       {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
@@ -977,7 +986,7 @@ function HoldMenuActions({
     store ? store.getState : returnClosedState,
     returnClosedState,
   );
-  const labelledBy = accessibilityLabel === undefined ? store?.triggerId : undefined;
+  const labelledBy = accessibilityLabel === undefined ? store?.getTriggerId() : undefined;
   return (
     <Menu
       {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
