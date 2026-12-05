@@ -542,7 +542,7 @@ final class HoldMenuView: ExpoView {
   }
 
   private func sourceLinearTransform(to hostView: UIView) -> CGAffineTransform {
-    let o = convert(.zero, to: hostView)
+    let o = convert(CGPoint.zero, to: hostView)
     let px = convert(CGPoint(x: 100, y: 0), to: hostView)
     let py = convert(CGPoint(x: 0, y: 100), to: hostView)
     let t = CGAffineTransform(
