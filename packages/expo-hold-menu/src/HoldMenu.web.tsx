@@ -106,8 +106,16 @@ function ensureDefaultStyles(): void {
   user-select: none;
 }
 :where([data-hold-menu-trigger][data-hold-menu-open]) {
-  outline: 2px solid #0F172A;
-  outline-offset: -2px;
+  position: relative;
+}
+:where([data-hold-menu-trigger][data-hold-menu-open])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px #0F172A;
+  pointer-events: none;
+  z-index: 1;
 }
 :where([data-hold-menu-content]) {
   z-index: 9999;
@@ -264,8 +272,8 @@ function ensureDefaultStyles(): void {
   :where([data-hold-menu-item]) {
     color: #F5F5F7;
   }
-  :where([data-hold-menu-trigger][data-hold-menu-open]) {
-    outline-color: #E0F2FE;
+  :where([data-hold-menu-trigger][data-hold-menu-open])::after {
+    box-shadow: inset 0 0 0 2px #E0F2FE;
   }
   :where([data-hold-menu-item][data-destructive]) {
     color: #FF6961;
