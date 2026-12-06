@@ -2,14 +2,14 @@ import type { ReactNode } from "react";
 import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { EXTRA_EMOJIS } from "./data";
 
-export interface WebEmojiSheetProps {
+export interface EmojiSheetProps {
   open: boolean;
   dark: boolean;
   onPick: (emoji: string) => void;
   onClose: () => void;
 }
 
-export function WebEmojiSheet({ open, dark, onPick, onClose }: WebEmojiSheetProps): ReactNode {
+export function EmojiSheet({ open, dark, onPick, onClose }: EmojiSheetProps): ReactNode {
   return (
     <ModalOverlay
       isDismissable

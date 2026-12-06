@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
-import { WebEmojiSheet } from "./WebEmojiSheet";
+import { EmojiSheet } from "./EmojiSheet";
 
 /**
  * Plain KeyboardAvoidingView + FlashList screen with zero hand-written keyboard adapter.
@@ -176,7 +176,7 @@ export function KavFlashScreen(): ReactNode {
         </Pressable>
       </View>
 
-      <WebEmojiSheet
+      <EmojiSheet
         dark={dark}
         onClose={() => setSheetTargetId(null)}
         onPick={(emoji) => {

@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
-import { WebEmojiSheet } from "./WebEmojiSheet";
+import { EmojiSheet } from "./EmojiSheet";
 
 const HOVER_PILL_STYLE_ID = "example-chat-hover-pill";
 
@@ -355,7 +355,7 @@ export function ChatScreen(): ReactNode {
         </View>
       </KeyboardStickyView>
 
-      <WebEmojiSheet
+      <EmojiSheet
         dark={dark}
         onClose={() => setSheetTargetId(null)}
         onPick={(emoji) => {
