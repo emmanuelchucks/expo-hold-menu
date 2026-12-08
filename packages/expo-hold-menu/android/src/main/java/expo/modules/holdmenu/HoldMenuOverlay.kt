@@ -578,7 +578,9 @@ class HoldMenuOverlay(
         } else {
           progress.animateTo(0f, closeMotion)
         }
-        snapshotFlow { emojiSheet }.first { it == EmojiSheetState.NONE }
+        // Wait for the emoji sheet to leave the screen, not for its spring to settle: the last
+        // ~0.13 s of a 1,200 px spring is sub-pixel motion off-screen, and the pick waited on it.
+        snapshotFlow { emojiSheet == EmojiSheetState.NONE || sheetHiddenTop - sheetTop.value < 1f }.first { it }
         finish()
       }
     }
