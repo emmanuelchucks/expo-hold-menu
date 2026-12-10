@@ -328,11 +328,13 @@ class HoldMenuOverlay(
       modalDialog = dialog
       dialog.show()
     } else {
+      // Compose needs these owners above it; where the app's tree has none, our own frame carries
+      // the activity's, so the app's views are never changed.
       if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
-        hostContainer.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
+        hostFrame.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
       }
       if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
-        hostContainer.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
+        hostFrame.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
       }
 
       val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
