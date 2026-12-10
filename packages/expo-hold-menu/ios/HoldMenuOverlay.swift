@@ -47,7 +47,7 @@ final class HoldMenuOverlay: UIView {
   private let scrim = UIView()
   private let dismiss = UIControl()
   private let clip = ClipView()
-  private let bar = UIView()
+  private let bar = ShownView()
   private let barMaterial = UIVisualEffectView(effect: nil)
   private let barGlyphs = PassThroughView()
   /// The emoji, at rest in the bar's coordinates; on 26+ they ride down with the glass as it folds on close.
@@ -56,7 +56,7 @@ final class HoldMenuOverlay: UIView {
   private let cellRow = UIView()
   private let barWindow = UIView()
   private let barShape = UIView()
-  private let panel = UIView()
+  private let panel = ShownView()
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
   private let copyClipHost = PassThroughView()
@@ -1194,11 +1194,15 @@ final class HoldMenuOverlay: UIView {
     }
     if offer.hasReactions {
       let onBar = inSurface(bar)
-      if let cell = cells.first(where: { resting($0.view).contains(onBar) }) { return cell.item }
+      if bar.point(inside: onBar, with: nil), barMaterial.frame.contains(onBar),
+        let cell = cells.first(where: { resting($0.view).contains(onBar) })
+      {
+        return cell.item
+      }
     }
     guard offer.hasActions, !phase.isTypingEmoji else { return nil }
     let onPanel = inSurface(panel)
-    guard panel.bounds.contains(onPanel) else { return nil }
+    guard panel.point(inside: onPanel, with: nil) else { return nil }
     let inList = CGPoint(x: onPanel.x + rowList.contentOffset.x, y: onPanel.y + rowList.contentOffset.y)
     return rows.first(where: { !$0.disabled && resting($0.view).contains(inList) })?.item
   }
@@ -1609,6 +1613,16 @@ private final class PassThroughView: UIView {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     return hit === self ? nil : hit
+  }
+}
+
+/// Takes touches only where it's drawn. Mid-open, UIKit has already committed the end frame and alpha that hit
+/// tests read, so a tap could pick an emoji or row that isn't shown yet.
+private final class ShownView: UIView {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    guard super.point(inside: point, with: event) else { return false }
+    guard let shown = layer.presentation(), let holder = superview else { return true }
+    return shown.opacity > 0.01 && shown.frame.contains(convert(point, to: holder))
   }
 }
 
