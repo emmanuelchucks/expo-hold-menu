@@ -127,9 +127,19 @@ function MessageRow({
     <View {...rowWebProps} style={[styles.row, message.mine ? styles.rowMine : styles.rowOther]}>
       <HoldMenu.Root recyclingKey={message.id}>
         <View style={[styles.rowInner, message.mine ? styles.rowInnerMine : styles.rowInnerOther]}>
+          {/* One element for screen readers, so VoiceOver reads the bubble in one stop and offers
+              its actions; links inside it are offered as actions too, since VoiceOver can't reach them. */}
           <HoldMenu.Trigger
-            accessibilityActions={[{ name: "longpress", label: t.showMenu }]}
+            accessibilityActions={[
+              { name: "longpress", label: t.showMenu },
+              ...(message.collapsible ? [{ name: "expand", label: expanded ? "Show less" : "Read more" }] : []),
+              ...(message.id === "msg-1" ? [{ name: "openLink", label: "osu-dinner.example" }] : []),
+            ]}
             accessible
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === "expand") setExpanded((prev) => !prev);
+              if (event.nativeEvent.actionName === "openLink") onInnerTap();
+            }}
             style={styles.trigger}
             tabIndex={0}
             testID={`bubble-${message.id}`}
