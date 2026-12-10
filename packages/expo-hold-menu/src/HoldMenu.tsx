@@ -172,12 +172,14 @@ const OPEN_ACTION = "longpress";
 // The open action is RN's own `longpress`, named by the app's label. Android's TalkBack has its own
 // words for an unlabelled one; on iOS an unlabelled action would read out "longpress", so it's left
 // to VoiceOver's double-tap-and-hold, which reaches the hold like a finger does.
+// Disabled gives a list, never `undefined`: React Native's Android view manager skips a missing
+// list and keeps offering the old one.
 function openActions(
   appActions: readonly AccessibilityActionInfo[] | undefined,
   disabled: boolean,
 ): readonly AccessibilityActionInfo[] | undefined {
   const others = appActions?.filter((action) => action.name !== OPEN_ACTION) ?? [];
-  if (disabled) return appActions === undefined ? undefined : others;
+  if (disabled) return others;
   const named = appActions?.find((action) => action.name === OPEN_ACTION);
   if (named !== undefined) return appActions;
   if (Platform.OS === "android") return [...others, { name: OPEN_ACTION }];

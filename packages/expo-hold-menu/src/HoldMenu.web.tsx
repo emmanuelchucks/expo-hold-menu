@@ -553,8 +553,9 @@ function HoldMenuTrigger({
         },
   );
 
-  const shrinkStyle =
-    pressedScale !== null ? appendScaleTransform(style, pressedScale) : undefined;
+  // Read with `disabled`, so turning it on mid-press ends the shrink.
+  const pressing = !disabled && pressedScale !== null;
+  const shrinkStyle = pressing ? appendScaleTransform(style, pressedScale) : undefined;
   const composedStyle = shrinkStyle !== undefined ? [style, shrinkStyle] : style;
 
   const content =
@@ -666,7 +667,7 @@ function HoldMenuTrigger({
       ...userDataSet,
       holdMenuTrigger: "",
       ...(isOpen ? { holdMenuOpen: "" } : {}),
-      ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
+      ...(pressing ? { holdMenuPressing: "" } : {}),
     },
     // Reactions and Actions are labelled by the trigger, so its id comes from the Root.
     id: triggerId,

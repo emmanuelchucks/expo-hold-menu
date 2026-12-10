@@ -239,6 +239,29 @@ describe("HoldMenu (web)", () => {
     expect(events).toEqual(["B 👍", "B closed", "A open"]);
   });
 
+  it("ends a press-shrink when disabled turns on mid-press", () => {
+    vi.useFakeTimers();
+    function App({ disabled }: { disabled: boolean }) {
+      return (
+        <HoldMenu.Root>
+          <HoldMenu.Trigger disabled={disabled}>
+            <span>Row</span>
+          </HoldMenu.Trigger>
+        </HoldMenu.Root>
+      );
+    }
+    const { container, rerender } = render(<App disabled={false} />);
+    const trigger = () => container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.pointerDown(trigger(), { pointerType: "touch", clientX: 10, clientY: 10 });
+    rerender(<App disabled />);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(trigger().hasAttribute("data-hold-menu-pressing")).toBe(false);
+    expect(trigger().style.transform).toBe("");
+    vi.useRealTimers();
+  });
+
   it("drops a press-shrink when an <Activity> hides the trigger mid-press", () => {
     vi.useFakeTimers();
     function App({ mode }: { mode: "visible" | "hidden" }) {

@@ -60,6 +60,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       field = value
     }
   var disabled: Boolean = false
+    set(value) {
+      field = value
+      (stage as? Stage.Pressing)?.let { if (value) stopPressing(it) }
+    }
   var menuId: String = ""
     set(value) {
       if (field == value) return

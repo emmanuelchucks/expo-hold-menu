@@ -419,6 +419,25 @@ describe("HoldMenu (native)", () => {
     expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }]);
   });
 
+  it("stops offering the open action when a Trigger with no actions of its own turns disabled", () => {
+    Platform.OS = "android";
+    function App({ disabled }: { disabled: boolean }) {
+      return (
+        <HoldMenu.Root>
+          <HoldMenu.Trigger disabled={disabled}>
+            <span />
+          </HoldMenu.Trigger>
+          <Menu />
+        </HoldMenu.Root>
+      );
+    }
+    const { rerender } = render(<App disabled={false} />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "longpress" }]);
+    // An empty list, not undefined: Android's view manager ignores a missing list and keeps the old one.
+    rerender(<App disabled />);
+    expect(trigger().props.accessibilityActions).toEqual([]);
+  });
+
   it("throws a clear error for parts used outside their parent", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() =>
