@@ -78,7 +78,7 @@ describe("HoldMenu (web)", () => {
     expect(screen.getByTestId("web-menu").className).toContain("custom-popover");
     expect(screen.getByTestId("copy-item").className).toContain("custom-item");
 
-    // Browsers have no system emoji picker, so EmojiPicker alone shows no "+".
+    // Browsers have no system emoji picker, so EmojiPicker alone shows no emoji button.
     expect(document.querySelector("[data-hold-menu-more]")).toBeNull();
 
     // Zero hard-coded English aria-labels ("Reactions", "Actions", "React with").

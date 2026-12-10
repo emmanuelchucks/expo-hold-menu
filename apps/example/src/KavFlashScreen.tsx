@@ -21,7 +21,7 @@ import { EmojiSheet } from "./EmojiSheet";
 /**
  * Plain KeyboardAvoidingView + FlashList screen with zero hand-written keyboard adapter.
  * Exercises FlashList recycling (`recyclingKey`), native keyboard dismissal at hold start,
- * and native iOS root-snapshot shield on "+".
+ * and native iOS root-snapshot shield on the emoji button.
  */
 export function KavFlashScreen(): ReactNode {
   const dark = useDark();

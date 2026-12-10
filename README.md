@@ -4,7 +4,7 @@ The long-press hold menu on a chat message, for React Native and Expo: the messa
 
 ## Why I built this
 
-Every hold-menu library I tried for a chat app broke somewhere: private UIKit APIs, frozen or janky open animations, tall messages running off the screen, LegendList or FlashList recycling a row mid-hold, or keyboard avoidance fighting the `+` emoji keyboard. `expo-hold-menu` owns the gesture, the snapshot, the layout, the keyboard handoff and the animation natively on iOS and Android, and renders real React Aria parts on Web.
+Every hold-menu library I tried for a chat app broke somewhere: private UIKit APIs, frozen or janky open animations, tall messages running off the screen, LegendList or FlashList recycling a row mid-hold, or keyboard avoidance fighting the emoji keyboard. `expo-hold-menu` owns the gesture, the snapshot, the layout, the keyboard handoff and the animation natively on iOS and Android, and renders real React Aria parts on Web.
 
 ### Why not the system context menu (Expo UI, Zeego)?
 
@@ -106,10 +106,10 @@ Single entry point: `expo-hold-menu`.
 | `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. See `recyclingKey` below. |
 | `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `children: ReactNode \| (({ isOpen, open, close }) => ReactNode)` | A layout wrapper: `style` sizes and places it. Give your bubble its own look (background, border, padding) on the child, the part that's pressed, lifted and captured. `disabled` turns off the user's ways to open it (hold, secondary click, `Shift+F10`, the accessibility action) and the press feedback; your own `open()` still works, so a menu can open only from your own button. |
 | `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while holding or open. Empty content cancels silently. |
-| `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Overflow drops trailing unselected reactions first. |
+| `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | On iOS and Android, short of room across the screen, the ends and then the cells close in, down to the platform's least touch target (44 pt, 48 dp); only then are trailing unselected reactions left out. |
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | The label defaults to the emoji, which screen readers name in the user's language. |
-| `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | A `+` that opens the system emoji picker (see below). |
-| `HoldMenu.MoreReactions` | `onSelect()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | A `+` that opens your own picker (see below). |
+| `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | The emoji button that opens the system emoji picker (see below). |
+| `HoldMenu.MoreReactions` | `onSelect()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | The emoji button that opens your own picker (see below). |
 | `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Direct `Item` children coalesce into one group. |
 | `HoldMenu.Group` | `className?`, `style?` | The platform draws the separator between groups. |
 | `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` runs after the menu has closed and any keyboard is down, so it can focus a composer. |
@@ -124,17 +124,17 @@ Every pick (`Reaction`, `EmojiPicker`, `MoreReactions`, `Item`) is an `onSelect`
 
 The same name, type (`string | null`) and job as [`expo-image`'s](https://docs.expo.dev/versions/latest/sdk/image/#recyclingkey): in a list that reuses row views for other items (LegendList, FlashList), pass the item's id. When the row is reused for another item while its menu is pressing or open, the menu closes with a fade, the row shows the new item at once, and a pick made for the old item is dropped rather than sent to the new one.
 
-### The `+` button
+### The emoji button
 
-`HoldMenu.EmojiPicker` opens the system emoji picker: the emoji keyboard on iOS, the `EmojiPickerView` sheet on Android. `HoldMenu.MoreReactions` runs your own picker. Use either one, or both: the bar shows a single `+`, and the system picker wins wherever it exists.
+`HoldMenu.EmojiPicker` opens the system emoji picker: the emoji keyboard on iOS, the `EmojiPickerView` sheet on Android. `HoldMenu.MoreReactions` runs your own picker. Use either one, or both: the bar ends with a single emoji button, and the system picker wins wherever it exists. The button is what each platform's messaging app ends its reactions with: a grey smiley on iOS, as in Messages; Material's `add_reaction` on Android, as in Google Messages; and a `+` on Web.
 
 | Parts in `Reactions` | iOS with the emoji keyboard | iOS without it (or a hardware keyboard) | Android | Web |
 | --- | --- | --- | --- | --- |
-| `EmojiPicker` | Emoji keyboard | No `+` | Picker sheet | No `+` |
+| `EmojiPicker` | Emoji keyboard | No button | Picker sheet | No button |
 | `MoreReactions` | Your picker | Your picker | Your picker | Your picker |
 | Both | Emoji keyboard | Your picker | Picker sheet | Your picker |
 
-Both `+` parts require `accessibilityLabel`: the `+` shows no text, so a screen reader has nothing else to say (React Aria requires a label on icon-only buttons for the same reason).
+Both parts require `accessibilityLabel`: the button shows only an icon, so a screen reader has nothing else to say (React Aria requires a label on icon-only buttons for the same reason).
 
 ### Opening it yourself
 
@@ -146,7 +146,7 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
 
 - Holding a message puts the keyboard down before the menu opens, and it stays down after a reaction. A pick runs after the keyboard is down, so Reply can bring it back by focusing your composer in its `onSelect`.
 - Reacting to a message whose bottom is off-screen doesn't scroll the list, as in WhatsApp, Telegram, Google Messages and iMessage. If you want the new reaction seen, scroll to it in your `onSelect`.
-- Tapping outside the `+` emoji sheet closes the whole menu, on iOS and Android. On Android, Back or dragging the sheet down closes only the sheet, back to the menu, as Android's sheets do.
+- Tapping outside the emoji sheet closes the whole menu, on iOS and Android. On Android, Back or dragging the sheet down closes only the sheet, back to the menu, as Android's sheets do.
 - A tall message lifts showing its start, faded where it's cut.
 - One menu is open at a time. Opening another, from a hold or your own `open()`, ends the open one at once: a pick already made in it runs, its `onOpenChange(false)` fires, then the new menu opens.
 
@@ -164,7 +164,7 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
 
 ## Platform details
 
-- **iOS:** 0.4 s / 10 pt hold; from 0.16 s the bubble grows as UIKit's own context menu grows it on that iOS version (a few points on its longest side, so a tall bubble barely moves) and goes back as UIKit's does if you let go or scroll first. It grows in place, so the next row, or a row wrapper with `overflow: hidden`, can cover or clip a few points of its edge until the menu lifts it; UIKit draws its pressed view above the screen through a private live portal, and the public stand-in, a snapshot, would freeze the bubble (a pressed link, a playing video) on every press. Secondary click on iPad, haptic on lift, slide-to-select with iOS's stretch, Liquid Glass (`UIGlassEffect`) on iOS 26+ and `UIBlurEffect` before, keyboard put down before the snapshot, the screen behind frozen while the `+` emoji keyboard is up, VoiceOver escape and focus restore.
+- **iOS:** 0.4 s / 10 pt hold; from 0.16 s the bubble grows as UIKit's own context menu grows it on that iOS version (a few points on its longest side, so a tall bubble barely moves) and goes back as UIKit's does if you let go or scroll first. It grows in place, so the next row, or a row wrapper with `overflow: hidden`, can cover or clip a few points of its edge until the menu lifts it; UIKit draws its pressed view above the screen through a private live portal, and the public stand-in, a snapshot, would freeze the bubble (a pressed link, a playing video) on every press. Secondary click on iPad, haptic on lift, slide-to-select with iOS's stretch, Liquid Glass (`UIGlassEffect`) on iOS 26+ and `UIBlurEffect` before, keyboard put down before the snapshot, the screen behind frozen while the emoji keyboard is up, VoiceOver escape and focus restore.
 - **Android:** the system's long-press timeout and touch slop, no press feedback before the menu lifts (as in Google Messages), `OnBackPressedCallback` (works inside React Native's `<Modal>` and closes the emoji sheet before the menu), Material 3's 32% scrim and Material You colours on Android 12+ (the Material 3 baseline on API 26–30), Material Symbols drawn by `expo-symbols` (without it, development logs one warning and the icon is left out), strip capture straight into GPU (hardware) bitmaps with `SurfaceView` content drawn in, keyboard put down before capture.
 - **Web:** React Aria's `useContextMenu` (right-click, Ctrl+click, Ctrl+Enter, `Shift+F10` / `ContextMenu`, mobile long press) on a single React Native Web `View` trigger (keeping its React Native styles, desktop text selection and link clicks), a 150 ms touch-only rest before the press-shrink.
 - **How content reaches native:** on iOS and Android, `<HoldMenu.Content>` mounts when a hold starts and each part renders as a native view, so React keeps order, conditional items and `<Suspense>` as written. The menu opens once that content has mounted (after anything suspending inside it resolves) and shows it as it was at that moment.
