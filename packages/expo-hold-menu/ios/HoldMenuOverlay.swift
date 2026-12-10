@@ -49,6 +49,8 @@ final class HoldMenuOverlay: UIView {
   private let bar = UIView()
   private let barMaterial = UIVisualEffectView(effect: nil)
   private let barGlyphs = PassThroughView()
+  private let barWindow = UIView()
+  private let barShape = UIView()
   private let panel = UIView()
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
@@ -57,7 +59,9 @@ final class HoldMenuOverlay: UIView {
   private var windowMask: WindowMask?
   private let anyEmoji = EmojiField(frame: .zero)
 
-  private var cells: [(item: HoldMenuItem, view: UIControl, glyphHolder: UIView, glyph: UIView, selected: Bool)] = []
+  private var cells: [
+    (item: HoldMenuItem, view: UIControl, glyphHolder: UIView, glyph: UIView, room: UIView, selected: Bool)
+  ] = []
   private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = []
   private var placement = HoldMenuPlacement.unplaced
   private var barRest = CGRect.zero
@@ -253,16 +257,17 @@ final class HoldMenuOverlay: UIView {
         height: max(0, barSpace.height - Self.focusReach)
       )
       bar.frame = barRest
-      barMaterial.frame = bar.bounds
-      barMaterial.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       bar.insertSubview(barMaterial, at: 0)
       barGlyphs.frame = bar.bounds
-      barGlyphs.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      barGlyphs.clipsToBounds = false
       barGlyphs.isUserInteractionEnabled = false
       barGlyphs.accessibilityElementsHidden = true
+      barShape.backgroundColor = .black
+      barWindow.insertSubview(barShape, at: 0)
+      barWindow.frame = bar.bounds
+      barGlyphs.mask = barWindow
       bar.addSubview(barGlyphs)
       rides.addSubview(bar)
+      layOutBar(bar.bounds)
     }
 
     roundSurfaces()
@@ -327,6 +332,7 @@ final class HoldMenuOverlay: UIView {
   /// Ours starts at the 32 pt bead: a glass can't take a size spring on top of another without its radius lagging.
   private static let barBead: CGFloat = 32
   private static let glassPanelSeed: CGFloat = 0.5
+  private static let roomShut = CGAffineTransform(scaleX: 1, y: 0.001)
 
   private struct PanelLook {
     let radius: CGFloat
@@ -415,17 +421,25 @@ final class HoldMenuOverlay: UIView {
         width: Self.cell,
         height: Self.cell
       )
-      // Place interactive tap target inside `barMaterial.contentView` so iOS 26+ interactive
-      // UIGlassEffect responds natively to direct taps, while rendering the glyph in the
-      // unclipped `barGlyphs` sibling layer so 1.45x lift never clips against the capsule.
+      // The tap target sits in `barMaterial.contentView` so iOS 26+ interactive glass responds to it; what's
+      // drawn sits in `barGlyphs`, which shows only what's inside the glass, plus each glyph's lift room.
       let control = UIControl(frame: slotFrame)
-      control.layer.cornerRadius = Self.cell / 2
       control.isAccessibilityElement = true
       control.accessibilityTraits = .button
 
       let glyphHolder = UIView(frame: slotFrame)
       glyphHolder.isUserInteractionEnabled = false
-      glyphHolder.clipsToBounds = false
+      glyphHolder.layer.cornerRadius = Self.cell / 2
+
+      // Shut, it shows nothing; open, it shows the lifted glyph above the glass. It opens on the glyph's own
+      // spring, from the bar's middle, and is tall enough that its top stays above the rising glyph's.
+      let room = UIView()
+      room.backgroundColor = .black
+      room.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
+      room.bounds = CGRect(x: 0, y: 0, width: Self.cell * Self.focusScale, height: Self.barHeight + 2 * Self.focusReach)
+      room.center = CGPoint(x: slotFrame.midX, y: Self.barHeight / 2)
+      room.transform = Self.roomShut
+      barWindow.addSubview(room)
 
       let item: HoldMenuItem
       let glyph: UIView
@@ -444,7 +458,7 @@ final class HoldMenuOverlay: UIView {
         control.accessibilityLabel = reaction.accessibilityLabel
         control.accessibilityIdentifier = reaction.testID
         if reaction.selected {
-          control.backgroundColor = reactionSelectedColor
+          glyphHolder.backgroundColor = reactionSelectedColor
           control.accessibilityTraits.insert(.selected)
         }
       case .more:
@@ -464,7 +478,7 @@ final class HoldMenuOverlay: UIView {
       control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
       barMaterial.contentView.addSubview(control)
       barGlyphs.addSubview(glyphHolder)
-      cells.append((item, control, glyphHolder, glyph, isSelected))
+      cells.append((item, control, glyphHolder, glyph, room, isSelected))
     }
 
     return CGSize(
@@ -574,9 +588,6 @@ final class HoldMenuOverlay: UIView {
 
     #if compiler(>=6.2)
     if Self.hasGlass, #available(iOS 26.0, *) {
-      if offer.hasReactions {
-        barMaterial.cornerConfiguration = .capsule()
-      }
       if offer.hasActions {
         let panelRadius = min(look.radius, panel.bounds.height / 2)
         panelMaterial.cornerConfiguration = .uniformCorners(
@@ -680,15 +691,20 @@ final class HoldMenuOverlay: UIView {
     return CGPoint(x: x, y: y)
   }
 
-  /// `view` scaled about the copy's corner beside it (iOS 18), or about its own middle on that side (iOS 26+),
-  /// and carried with the copy.
+  /// `view` scaled about the copy's corner beside it (iOS 18), or about its own middle along the copy's edge it
+  /// faces (iOS 26+), and carried with the copy.
   private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
     let visible = visibleEdgeRect(of: copy, clip: clipRect)
     var corner = anchor(of: resting(view), on: target)
     var moved = anchor(of: resting(view), on: visible)
     if Self.hasGlass {
-      corner.x = view.center.x
-      moved.x = view.center.x + visible.midX - target.midX
+      if placement.arrangement == .beside {
+        corner.y = view.center.y
+        moved.y = view.center.y + visible.midY - target.midY
+      } else {
+        corner.x = view.center.x
+        moved.x = view.center.x + visible.midX - target.midX
+      }
     }
     let dx = corner.x - view.center.x
     let dy = corner.y - view.center.y
@@ -705,21 +721,29 @@ final class HoldMenuOverlay: UIView {
     offer.alignRight ? copy.minX + inset : copy.maxX - inset
   }
 
-  /// iOS 26+: the bar as a bead sitting on the copy's inner corner. The glass is only ever resized, never scaled
-  /// by a transform, which distorts its capsule.
-  private func barBead(on copy: CGRect) -> CGRect {
+  /// iOS 26+: the bar's glass as a bead on the visible copy's inner top corner, within the bar's span (carried
+  /// with the copy's aligned edge) and the stage, in the bar's coordinates.
+  private func barBead(on copy: CGRect, clip clipRect: CGRect) -> CGRect {
+    let visible = visibleEdgeRect(of: copy, clip: clipRect)
     let size = min(Self.barBead, barRest.height)
-    return CGRect(x: innerCorner(of: copy, inset: 4) - size / 2, y: copy.minY + 2 - size, width: size, height: size)
+    let carried = offer.alignRight ? copy.maxX - target.maxX : copy.minX - target.minX
+    let span = barRest.offsetBy(dx: carried, dy: 0).insetBy(dx: size / 2, dy: 0)
+    let midX = min(max(innerCorner(of: visible, inset: 4), span.minX), span.maxX)
+    let y = max(stage.bounds.minY, visible.minY + 2 - size)
+    return CGRect(x: midX - size / 2 - barRest.minX, y: y - barRest.minY, width: size, height: size)
   }
 
-  /// Sizes the iOS 26+ bar with its radius, since a `.capsule()` glass takes its radius from the final size and
-  /// would draw a small bead as a diamond.
-  private func layOutBar(_ frame: CGRect) {
-    bar.bounds.size = frame.size
-    bar.center = CGPoint(x: frame.midX, y: frame.midY)
+  /// Shapes the bar's glass, and the window its glyphs show through, to `glass` in the bar's coordinates. The bar
+  /// itself never moves, so the glyphs and tap targets stay put while the glass grows over them. The glass is
+  /// resized with an explicit radius, never scaled by a transform or given `.capsule()`, which draw a small bead
+  /// as a diamond.
+  private func layOutBar(_ glass: CGRect) {
+    barMaterial.frame = glass
+    barShape.frame = glass
+    barShape.layer.cornerRadius = glass.height / 2
     #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
-      barMaterial.cornerConfiguration = .uniformCorners(radius: UICornerRadius(floatLiteral: Double(frame.height / 2)))
+    if Self.hasGlass, #available(iOS 26.0, *) {
+      barMaterial.cornerConfiguration = .uniformCorners(radius: UICornerRadius(floatLiteral: Double(glass.height / 2)))
     }
     #endif
   }
@@ -797,7 +821,7 @@ final class HoldMenuOverlay: UIView {
     } else {
       if offer.hasReactions {
         if glass {
-          layOutBar(barBead(on: target))
+          layOutBar(barBead(on: target, clip: stage.bounds))
           bar.alpha = 0
           barMaterial.effect = surfaceEffect
         } else {
@@ -809,9 +833,6 @@ final class HoldMenuOverlay: UIView {
       }
     }
 
-    // iOS 26+: the emoji fade in as the pill widens past them, nearest the bead first.
-    let seedX = barBead(on: target).midX - barRest.minX
-    let fromSeed = cells.map { abs($0.view.frame.midX - seedX) }.sorted()
     for (index, cell) in cells.enumerated() {
       cell.view.alpha = 0
       cell.glyphHolder.alpha = 0
@@ -827,8 +848,8 @@ final class HoldMenuOverlay: UIView {
         cell.glyphHolder.transform = .identity
       }
       if glass {
-        let rank = fromSeed.firstIndex(of: abs(cell.view.frame.midX - seedX)) ?? index
-        glassSpring(duration: 0.25, bounce: 0, delay: still ? 0 : 0.27 + 0.02 * Double(rank), reveal)
+        // As Messages': they fade in where they rest, shown only once the widening glass reaches them.
+        glassSpring(duration: 0.25, bounce: 0, delay: still ? 0 : 0.27, reveal)
       } else {
         UIView.animate(
           withDuration: Self.openDuration * 0.72,
@@ -894,7 +915,7 @@ final class HoldMenuOverlay: UIView {
         glassSpring(duration: 0.25, bounce: 0, barChanges)
       } else if offer.hasReactions {
         UIView.animate(withDuration: 0.05, delay: 0.09, options: [.allowUserInteraction]) { self.bar.alpha = 1 }
-        glassSpring(duration: 0.33, bounce: 0, delay: 0.2) { self.layOutBar(self.barRest) }
+        glassSpring(duration: 0.33, bounce: 0, delay: 0.2) { self.layOutBar(self.bar.bounds) }
       }
     } else {
       spring(Self.openDuration, damping: 0.82, menuChanges, completion: menuCompletion)
@@ -946,14 +967,14 @@ final class HoldMenuOverlay: UIView {
         }
         if self.offer.hasReactions {
           if glass {
-            self.layOutBar(self.barBead(on: copyEnd))
+            self.layOutBar(self.barBead(on: copyEnd, clip: closeClip))
           } else {
             self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
           }
         }
       }
       self.panelMaterial.effect = nil
-      self.barMaterial.effect = nil
+      if !glass { self.barMaterial.effect = nil }
       self.bar.alpha = 0
       self.blur.effect = nil
       self.scrim.alpha = 0
@@ -979,9 +1000,11 @@ final class HoldMenuOverlay: UIView {
       self.handBackIfReady()
     }
     if glass {
-      // Messages 27.2: the panel is gone ~30 ms into the close, while the bubble and bar take ~200 ms.
+      // Messages 27.2: the panel and the emoji are gone within ~100 ms of the close, while the bubble and a fading
+      // bar of glass take ~200 ms to fold home.
       UIView.animate(withDuration: 0.08, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
         self.panel.alpha = 0
+        self.barGlyphs.alpha = 0
       }
       glassSpring(duration: 0.25, bounce: 0, closeChanges, completion: closeCompletion)
     } else {
@@ -1267,8 +1290,9 @@ final class HoldMenuOverlay: UIView {
         entry.view.transform = slotTransform
         entry.glyphHolder.transform = slotTransform
         entry.glyph.transform = glyphTransform
+        entry.room.transform = lifts ? .identity : Self.roomShut
       }
-      entry.view.backgroundColor = entry.selected
+      entry.glyphHolder.backgroundColor = entry.selected
         ? reactionSelectedColor
         : (focused && !lifts ? highlightColor : .clear)
     }
