@@ -70,6 +70,9 @@ final class HoldMenuView: ExpoView {
   private var keyboardHideObserver: NSObjectProtocol?
   /// When the running press grow would have started from zero, so a release knows its speed.
   private var pressStarted: CFTimeInterval?
+  /// The press shadow's layers, outermost first: each casts from the bubble's pixels inside it. Neither is part of
+  /// the capture, which snapshots `inner`'s children with the shadows cleared.
+  private var shadowCasters: [CALayer] { [content.layer, inner.layer] }
 
   private enum Stage {
     case resting
@@ -93,6 +96,7 @@ final class HoldMenuView: ExpoView {
     _ = HoldMenuKeyboardTracker.shared
     addSubview(content)
     content.addSubview(inner)
+    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) { shadow.cast(on: layer) }
 
     hold.addTarget(self, action: #selector(held(_:)))
     hold.minimumPressDuration = 0.4
@@ -232,7 +236,15 @@ final class HoldMenuView: ExpoView {
   private func dropPress() {
     content.layer.removeAllAnimations()
     content.transform = .identity
+    clearPressShadow()
     pressStarted = nil
+  }
+
+  private func clearPressShadow() {
+    for layer in shadowCasters {
+      layer.removeAnimation(forKey: "pressShadow")
+      layer.shadowOpacity = 0
+    }
   }
 
   private func releaseCoordinator() {
@@ -257,20 +269,26 @@ final class HoldMenuView: ExpoView {
 
   /// Press feedback as UIKit's context menu gives it on this iOS version: the trigger grows about
   /// its middle by `HoldMenuPressGrow`'s points on its longest side, all of it even where a list
-  /// clips it, so a tall bubble barely moves and a small one grows a lot. Reduce Motion doesn't
-  /// change it, as it doesn't change UIKit's.
+  /// clips it, so a tall bubble barely moves and a small one grows a lot, and its shadow fades in
+  /// with the grow. Reduce Motion doesn't change it, as it doesn't change UIKit's.
   /// A grow that starts while an earlier press is still springing back carries on from where it is.
   private func animatePress(_ down: Bool) {
     guard case .resting = stage, bounds.width > 0, bounds.height > 0 else { return }
+    let curve = HoldMenuPressGrow.current
+    let shades = zip(shadowCasters, curve.shadows).map { layer, shadow in
+      let shown = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
+      layer.removeAnimation(forKey: "pressShadow")
+      layer.shadowOpacity = shown
+      return (layer: layer, shadow: shadow, shown: shown)
+    }
     let layer = content.layer
     let shown = layer.presentation()?.transform ?? layer.transform
-    layer.removeAllAnimations()
+    layer.removeAnimation(forKey: "press")
     layer.transform = shown
     let side = max(bounds.width, bounds.height)
     let grownBy = { (points: CGFloat) in CATransform3DMakeScale(1 + points / side, 1 + points / side, 1) }
     let grown = max(0, (shown.m11 - 1) * side)
     let now = CACurrentMediaTime()
-    let curve = HoldMenuPressGrow.current
 
     if down {
       let from = curve.elapsed(forPoints: grown)
@@ -285,6 +303,15 @@ final class HoldMenuView: ExpoView {
       grow.duration = to - from
       layer.transform = grownBy(curve.points(at: to))
       layer.add(grow, forKey: "press")
+      for shade in shades {
+        let fade = CAKeyframeAnimation(keyPath: "shadowOpacity")
+        fade.values = (0...steps).map { step in
+          shade.shadow.opacity(grown: curve.points(at: from + (to - from) * Double(step) / Double(steps)))
+        }
+        fade.duration = grow.duration
+        shade.layer.shadowOpacity = shade.shadow.opacity(grown: curve.points(at: to))
+        shade.layer.add(fade, forKey: "pressShadow")
+      }
       pressStarted = now - from
       return
     }
@@ -294,16 +321,37 @@ final class HoldMenuView: ExpoView {
     let rate = pressStarted.map { curve.rate(at: now - $0) } ?? 0
     pressStarted = nil
     layer.transform = CATransform3DIdentity
-    guard grown > 0.01, let spring = curve.release else { return }
-    let back = CASpringAnimation(keyPath: "transform")
-    back.mass = 1
-    back.stiffness = spring.omega * spring.omega
-    back.damping = 2 * spring.zeta * spring.omega
-    back.initialVelocity = -rate / grown
-    back.fromValue = NSValue(caTransform3D: shown)
-    back.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-    back.duration = back.settlingDuration
-    layer.add(back, forKey: "press")
+    for shade in shades { shade.layer.shadowOpacity = 0 }
+    guard grown > 0.01 else { return }
+    guard let spring = curve.release else {
+      // iOS 27 snaps the view back; only its shadow fades, over ~150 ms.
+      for shade in shades {
+        let fade = CABasicAnimation(keyPath: "shadowOpacity")
+        fade.fromValue = shade.shown
+        fade.toValue = 0
+        fade.duration = 0.15
+        shade.layer.add(fade, forKey: "pressShadow")
+      }
+      return
+    }
+    func springBack(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
+      let back = CASpringAnimation(keyPath: keyPath)
+      back.mass = 1
+      back.stiffness = spring.omega * spring.omega
+      back.damping = 2 * spring.zeta * spring.omega
+      back.initialVelocity = -rate / grown
+      back.fromValue = from
+      back.toValue = to
+      back.duration = back.settlingDuration
+      return back
+    }
+    layer.add(
+      springBack("transform", from: NSValue(caTransform3D: shown), to: NSValue(caTransform3D: CATransform3DIdentity)),
+      forKey: "press"
+    )
+    for shade in shades {
+      shade.layer.add(springBack("shadowOpacity", from: shade.shown, to: Float(0)), forKey: "pressShadow")
+    }
   }
 
   @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
@@ -504,8 +552,10 @@ final class HoldMenuView: ExpoView {
     let previousFocus = UIAccessibility.focusedElement(using: nil)
 
     let shownTransform = content.layer.presentation()?.affineTransform() ?? .identity
+    let shownShadow = content.layer.presentation()?.shadowOpacity ?? 0
     content.layer.removeAllAnimations()
     content.transform = shownTransform
+    clearPressShadow()
     pressStarted = nil
 
     let frame = convert(bounds, to: hostView)
@@ -537,6 +587,7 @@ final class HoldMenuView: ExpoView {
       from: frame,
       sourceClip: sourceClip,
       shownTransform: shownTransform,
+      shownShadow: shownShadow,
       sourceTransform: sourceTransform,
       offer: offer,
       finger: fingerInHost,
@@ -782,12 +833,50 @@ struct HoldMenuPressGrow {
     return a * CGFloat(exp(-pow(x, k)) * k * pow(x, k - 1) / tau)
   }
 
+  /// UIKit's soft shadow, cast from the view's own pixels, outermost first.
+  var shadows: [HoldMenuShadow] { HoldMenuShadow.current }
+
   /// The time at which the grow reaches `grown` points (0 for none), so a new press continues from there.
   func elapsed(forPoints grown: CGFloat) -> TimeInterval {
     guard grown > 0 else { return 0 }
     let f = min(Double(grown / a), 0.999_999)
     return min(Self.duration, delay + tau * pow(-log(1 - f), 1 / k))
   }
+}
+
+/// UIKit's soft shadow under the pressed and lifted preview, measured with the press probe (`measure-press`): it
+/// fades in with the grow while pressed and stays on the lifted preview. iOS 18 draws two layers, 26 and 27 one.
+struct HoldMenuShadow {
+  let radius: CGFloat
+  let offsetY: CGFloat
+  /// Opacity per point of grow while pressed, up to `pressed`.
+  let perPoint: Float
+  let pressed: Float
+  /// Opacity under the lifted preview.
+  let lifted: Float
+
+  func opacity(grown points: CGFloat) -> Float { min(pressed, perPoint * Float(max(0, points))) }
+
+  func cast(on layer: CALayer) {
+    layer.shadowColor = UIColor.black.cgColor
+    layer.shadowRadius = radius
+    layer.shadowOffset = CGSize(width: 0, height: offsetY)
+    layer.shadowOpacity = 0
+  }
+
+  static let current: [HoldMenuShadow] = {
+    if #available(iOS 27, *) {
+      return [HoldMenuShadow(radius: 20, offsetY: 0, perPoint: 0.021, pressed: 0.32, lifted: 0.30)]
+    }
+    if #available(iOS 26, *) {
+      return [HoldMenuShadow(radius: 20, offsetY: 0, perPoint: 0.0375, pressed: 0.32, lifted: 0.30)]
+    }
+    // Both 0.2 × min(1, 0.126 × points).
+    return [
+      HoldMenuShadow(radius: 20, offsetY: 0, perPoint: 0.0252, pressed: 0.2, lifted: 0.2),
+      HoldMenuShadow(radius: 3, offsetY: 1, perPoint: 0.0252, pressed: 0.2, lifted: 0.2),
+    ]
+  }()
 }
 
 /// Secondary-click recognizer that cancels competing touch/press recognizers at touch-down so

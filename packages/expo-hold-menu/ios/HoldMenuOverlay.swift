@@ -30,6 +30,7 @@ final class HoldMenuOverlay: UIView {
   private let from: CGRect
   private let sourceClip: CGRect
   private let shownTransform: CGAffineTransform
+  private let shownShadow: Float
   private let sourceTransform: CGAffineTransform
   private let openedSize: CGSize
   private weak var hostView: UIView?
@@ -55,7 +56,8 @@ final class HoldMenuOverlay: UIView {
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
   private let copyClipHost = PassThroughView()
-  private let copyLiftShadow = UIView()
+  /// With `follows`, casts the copy's shadow from what its window shows (iOS 18's second layer).
+  private let copyShade = PassThroughView()
   private var windowMask: WindowMask?
   private let anyEmoji = EmojiField(frame: .zero)
 
@@ -120,6 +122,7 @@ final class HoldMenuOverlay: UIView {
     from: CGRect,
     sourceClip: CGRect,
     shownTransform: CGAffineTransform,
+    shownShadow: Float,
     sourceTransform: CGAffineTransform = .identity,
     offer: HoldMenuOffer,
     finger: CGPoint?,
@@ -132,6 +135,7 @@ final class HoldMenuOverlay: UIView {
     self.from = from
     self.sourceClip = sourceClip
     self.shownTransform = shownTransform
+    self.shownShadow = shownShadow
     self.sourceTransform = sourceTransform
     self.offer = offer
     self.isDark = sourceTraitCollection.userInterfaceStyle == .dark
@@ -194,7 +198,7 @@ final class HoldMenuOverlay: UIView {
     addSubview(clip)
 
     // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
-    // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink.
+    // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink. `follows` also casts the copy's shadow.
     for holder in [stays, lifted] {
       holder.frame = clip.bounds
       holder.bounds = holder.frame
@@ -219,22 +223,17 @@ final class HoldMenuOverlay: UIView {
       stays.addSubview(panel)
     }
 
-    copyLiftShadow.isUserInteractionEnabled = false
-    copyLiftShadow.bounds = CGRect(origin: .zero, size: picture.bounds.size)
-    copyLiftShadow.center = startCenter
-    copyLiftShadow.layer.shadowColor = UIColor.black.cgColor
-    copyLiftShadow.layer.shadowOpacity = 0.0
-    copyLiftShadow.layer.shadowRadius = Self.hasGlass ? 14 : 16
-    copyLiftShadow.layer.shadowOffset = CGSize(width: 0, height: Self.hasGlass ? 4 : 6)
-    copyLiftShadow.layer.shadowPath = UIBezierPath(
-      roundedRect: copyLiftShadow.bounds,
-      cornerRadius: min(18, min(copyLiftShadow.bounds.width, copyLiftShadow.bounds.height) / 4)
-    ).cgPath
-    follows.addSubview(copyLiftShadow)
-
-    copyClipHost.frame = clip.bounds
-    copyClipHost.bounds = copyClipHost.frame
-    follows.addSubview(copyClipHost)
+    for holder in [copyShade, copyClipHost] {
+      holder.frame = clip.bounds
+      holder.bounds = holder.frame
+    }
+    follows.addSubview(copyShade)
+    copyShade.addSubview(copyClipHost)
+    // The press's shadow carries on under the copy, cast from the pixels its window shows.
+    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) {
+      shadow.cast(on: layer)
+      layer.shadowOpacity = shownShadow
+    }
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
@@ -856,19 +855,25 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  private var liftShadowOpacity: Float {
-    guard placement.arrangement != .cut else { return 0 }
-    if Self.hasGlass {
-      return isDark ? 0.16 : 0.06
+  private var shadowCasters: [CALayer] { [follows.layer, copyShade.layer] }
+
+  /// UIView animations don't carry layer shadows, so they take their own fade beside the copy's spring.
+  private func shade(over duration: TimeInterval, to opacity: (HoldMenuShadow) -> Float) {
+    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) {
+      let fade = CABasicAnimation(keyPath: "shadowOpacity")
+      fade.fromValue = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
+      fade.toValue = opacity(shadow)
+      fade.duration = duration
+      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      layer.shadowOpacity = opacity(shadow)
+      layer.add(fade, forKey: "shadowOpacity")
     }
-    return isDark ? 0.22 : 0.10
   }
 
   func open() {
     let start = startFrame
     let initialClip = convert(sourceClip, to: stage)
     picture.transform = startTransform
-    copyLiftShadow.transform = startTransform
 
     // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
     // fades in rather than growing.
@@ -926,9 +931,6 @@ final class HoldMenuOverlay: UIView {
     let copyChanges: () -> Void = {
       self.picture.transform = self.restTransform
       self.picture.center = self.restCenter
-      self.copyLiftShadow.transform = self.restTransform
-      self.copyLiftShadow.center = CGPoint(x: self.target.midX, y: self.target.midY)
-      self.copyLiftShadow.layer.shadowOpacity = self.liftShadowOpacity
       self.windowMask?.apply(self.restWindow, cutFadeActive: true)
     }
     if glass {
@@ -936,6 +938,7 @@ final class HoldMenuOverlay: UIView {
     } else {
       spring(Self.openDuration, damping: 1, copyChanges)
     }
+    shade(over: Self.openDuration) { $0.lifted }
 
     let barChanges: () -> Void = {
       guard self.offer.hasReactions else { return }
@@ -1034,15 +1037,12 @@ final class HoldMenuOverlay: UIView {
       self.bar.alpha = 0
       self.blur.effect = nil
       self.scrim.alpha = 0
-      self.copyLiftShadow.layer.shadowOpacity = 0
 
       if let back, let backWindow, canFlyBack {
         self.picture.transform = self.sourceTransform
         self.picture.center = self.placement.arrangement == .cut
           ? CGPoint(x: back.midX, y: back.minY + self.picture.bounds.height / 2)
           : CGPoint(x: back.midX, y: back.midY)
-        self.copyLiftShadow.transform = self.sourceTransform
-        self.copyLiftShadow.center = CGPoint(x: back.midX, y: back.midY)
         self.windowMask?.apply(backWindow, cutFadeActive: false)
       } else {
         self.picture.transform = self.restTransform
@@ -1055,6 +1055,7 @@ final class HoldMenuOverlay: UIView {
       }
       self.handBackIfReady()
     }
+    shade(over: glass ? 0.25 : Self.closeDuration) { _ in 0 }
     if glass {
       // Messages 27.2: the panel and the emoji are gone within ~100 ms of the close, while the bubble and a fading
       // bar of glass take ~200 ms to fold home.
