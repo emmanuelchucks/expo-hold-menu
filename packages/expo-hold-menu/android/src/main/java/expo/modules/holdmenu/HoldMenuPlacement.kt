@@ -223,10 +223,11 @@ object HoldMenuLayout {
       return stacked(HoldMenuArrangement.SHIFT, 1.0)
     }
 
+    // Landscape: the actions go beside the copy, and scroll when they're taller than the room there, so a
+    // message that fits isn't shrunk and cut to make room for a long action list.
     if (
       activeActions != null &&
       window.width > window.height &&
-      above + actionsHeight <= area.height &&
       copy.width > 0.0 &&
       copy.height > 0.0
     ) {
@@ -237,8 +238,9 @@ object HoldMenuLayout {
         if (scale >= minScale) {
           val width = copy.width * scale
           val height = copy.height * scale
+          val besideActionsHeight = min(actionsHeight, availableH)
           val besideWidth = width + gap + actionsWidth
-          val besideHeight = max(height, actionsHeight)
+          val besideHeight = max(height, besideActionsHeight)
           val pairX = if (alignRight) copy.maxX - besideWidth else copy.x
           val left = clampX(pairX, besideWidth)
           val copyX = if (alignRight) left + actionsWidth + gap else left
@@ -251,7 +253,7 @@ object HoldMenuLayout {
             if (alignRight) left else copyX + width + gap,
             copyY,
             actionsWidth,
-            actionsHeight,
+            besideActionsHeight,
           )
           return finalize(
             HoldMenuPlacement(

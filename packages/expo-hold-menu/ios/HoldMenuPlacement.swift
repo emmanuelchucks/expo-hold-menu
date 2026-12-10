@@ -309,9 +309,10 @@ public enum HoldMenuLayout {
       return stacked(.shift, scale: 1.0)
     }
 
+    // Landscape: the actions go beside the copy, and scroll when they're taller than the room there, so a
+    // message that fits isn't shrunk and cut to make room for a long action list.
     if activeActions != nil
       && window.width > window.height
-      && above + actionsHeight <= area.height
       && copy.width > 0
       && copy.height > 0
     {
@@ -322,8 +323,9 @@ public enum HoldMenuLayout {
         if scale >= minScale {
           let width = copy.width * scale
           let height = copy.height * scale
+          let besideActionsHeight = min(actionsHeight, availableH)
           let besideWidth = width + gap + actionsWidth
-          let besideHeight = max(height, actionsHeight)
+          let besideHeight = max(height, besideActionsHeight)
           let pairX = alignRight ? (copy.maxX - besideWidth) : copy.x
           let left = clampX(pairX, width: besideWidth)
           let copyX = alignRight ? (left + actionsWidth + gap) : left
@@ -341,7 +343,7 @@ public enum HoldMenuLayout {
             x: alignRight ? left : (copyX + width + gap),
             y: copyY,
             width: actionsWidth,
-            height: actionsHeight
+            height: besideActionsHeight
           )
           return finalize(
             HoldMenuPlacement(
