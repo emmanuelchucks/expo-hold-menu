@@ -1228,7 +1228,7 @@ final class HoldMenuOverlay: UIView {
     var appScreen = sourceAccessibilityElement
     while let view = appScreen, view.superview !== hostView { appScreen = view.superview }
     if let appScreen, let snap = appScreen.snapshotView(afterScreenUpdates: false) {
-      snap.frame = bounds
+      snap.frame = convert(appScreen.bounds, from: appScreen)
       snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       snap.isUserInteractionEnabled = false
       insertSubview(snap, at: 0)
