@@ -129,6 +129,7 @@ function MessageRow({
         <View style={[styles.rowInner, message.mine ? styles.rowInnerMine : styles.rowInnerOther]}>
           <HoldMenu.Trigger
             accessibilityActions={[{ name: "longpress", label: t.showMenu }]}
+            accessible
             style={styles.trigger}
             tabIndex={0}
             testID={`bubble-${message.id}`}
