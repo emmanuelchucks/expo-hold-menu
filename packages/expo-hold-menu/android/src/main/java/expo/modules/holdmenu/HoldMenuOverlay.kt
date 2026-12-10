@@ -5,6 +5,8 @@ import android.content.DialogInterface
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.ContextThemeWrapper
 import android.view.HapticFeedbackConstants
@@ -204,7 +206,17 @@ class HoldMenuOverlay(
   }
 
   private val density = context.resources.displayMetrics.density
-  private val progress = Animatable(0f)
+  private val reduceMotion: Boolean = run {
+    val scale = Settings.Global.getFloat(
+      context.contentResolver,
+      Settings.Global.ANIMATOR_DURATION_SCALE,
+      1f,
+    )
+    scale == 0f
+  }
+  // Already open under reduced motion: the first frame draws the copy at full opacity in the
+  // same pass that hides the source.
+  private val progress = Animatable(if (reduceMotion) 1f else 0f)
   private val sheetHiddenTop = hostContainer.height.toFloat().coerceAtLeast(1f)
   private val sheetTop = Animatable(sheetHiddenTop)
 
@@ -226,15 +238,6 @@ class HoldMenuOverlay(
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
   private var detachListener: View.OnAttachStateChangeListener? = null
   private var backCallback: OnBackPressedCallback? = null
-
-  private val reduceMotion: Boolean = run {
-    val scale = Settings.Global.getFloat(
-      context.contentResolver,
-      Settings.Global.ANIMATOR_DURATION_SCALE,
-      1f,
-    )
-    scale == 0f
-  }
 
   private val origin = if (isModalHost) {
     intArrayOf(0, 0)
@@ -440,6 +443,11 @@ class HoldMenuOverlay(
     } else {
       hostContainer.post { hostContainer.removeView(hostFrame) }
     }
+    // Hardware bitmaps hold GPU memory the GC barely sees; free them once the frame, now GONE,
+    // can't draw them again.
+    Handler(Looper.getMainLooper()).post {
+      picture.forEach { if (!it.isRecycled) it.recycle() }
+    }
   }
 
   private fun finish() {
@@ -557,13 +565,13 @@ class HoldMenuOverlay(
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    LaunchedEffect(handedOff, closing) {
+    LaunchedEffect(closing) {
       if (!closing) {
-        if (!handedOff) return@LaunchedEffect
+        // Opens on the hand-off itself, not on the recomposition it schedules a frame later.
+        snapshotFlow { handedOff }.first { it }
         if (reduceMotion) {
           progress.snapTo(1f)
         } else {
-          withFrameNanos {}
           progress.animateTo(1f, openMotion)
         }
         runCatching { firstFocus.requestFocus() }
