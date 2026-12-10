@@ -349,6 +349,11 @@ describe("place() pinned answers, one per arrangement and side", () => {
       input: { ...landscape, copy: r(557, 100, 200, 375), bar, actions, alignRight: true },
       out: { arrangement: "beside", scale: 0.8, copy: r(597, 66, 160, 300), bar: r(457, 8, 300, 50), actions: r(339, 66, 250, 200) },
     },
+    {
+      name: "beside in landscape, short message, actions taller than the room: the message stays whole, the actions scroll",
+      input: { ...landscape, copy: r(557, 200, 200, 90), bar, actions: { width: 250, height: 400 }, alignRight: true },
+      out: { arrangement: "beside", scale: 1, copy: r(557, 66, 200, 90), bar: r(457, 8, 300, 50), actions: r(299, 66, 250, 300) },
+    },
   ];
 
   it("Swift and Kotlin both give each pinned answer", () => {
