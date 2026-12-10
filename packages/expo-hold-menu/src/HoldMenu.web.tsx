@@ -348,15 +348,12 @@ function appendScaleTransform(
   return { transform: [{ scale }] };
 }
 
-const DISABLED_ATTR = "data-hold-menu-disabled";
-
 function createWebRootStore(): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
   let nextSeq = 1;
   let announcedOpen = false;
   let triggerElement: Element | null = null;
   let contentAlign: "start" | "end" = "start";
-  const isDisabled = () => triggerElement?.hasAttribute(DISABLED_ATTR) ?? false;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
 
@@ -385,7 +382,6 @@ function createWebRootStore(): WebRootStore {
       onOpenChange = handler;
     },
     openAt: (anchor, source) => {
-      if (isDisabled()) return false;
       if (activeWebStore !== null && activeWebStore !== store) {
         activeWebStore.closeSync();
       }
@@ -399,7 +395,6 @@ function createWebRootStore(): WebRootStore {
       return true;
     },
     open: async (options) => {
-      if (isDisabled()) return false;
       if (options?.anchorRef?.current) {
         return store.openAt({ kind: "element", ref: options.anchorRef }, "programmatic");
       }
@@ -694,7 +689,6 @@ function HoldMenuTrigger({
       holdMenuTrigger: "",
       ...(isOpen ? { holdMenuOpen: "" } : {}),
       ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
-      ...(disabled ? { holdMenuDisabled: "" } : {}),
     },
     // Reactions and Actions are labelled by the trigger, so its id comes from the Root.
     id: triggerId,

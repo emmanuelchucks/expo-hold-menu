@@ -264,7 +264,7 @@ final class HoldMenuView: ExpoView {
   }
 
   private func animatePress(_ down: Bool) {
-    guard case .resting = stage, !disabled else { return }
+    guard case .resting = stage else { return }
     UIView.animate(
       withDuration: hold.minimumPressDuration - HoldRecognizer.restBeforeShrink,
       delay: 0,
@@ -345,7 +345,7 @@ final class HoldMenuView: ExpoView {
   // MARK: - Hold Lifecycle
 
   private func begin(finger: CGPoint?, touchRecognizers: [UIGestureRecognizer]) -> Bool {
-    guard !disabled, case .resting = stage, let window else { return false }
+    guard case .resting = stage, let window else { return false }
     guard let token = HoldMenuCoordinator.shared.tryAcquire(owner: self) else { return false }
     coordinatorToken = token
 

@@ -10,7 +10,7 @@ import {
   useColorScheme,
   View,
 } from "react-native";
-import { dismissHoldMenu, HoldMenu } from "expo-hold-menu";
+import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
 import type { HoldMenuHandle } from "expo-hold-menu";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
@@ -20,9 +20,25 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
  * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC)
  * - Trigger with user `style.transform` (Android inner GroupView container)
  * - Programmatic ref `open()` + global `dismissHoldMenu()`
- * - Disabled trigger + empty Content silent cancellation
+ * - Empty Content silent cancellation
  * - Inner RNGH Gesture.Tap() coexistence
+ * - A menu opened only from its own button (`disabled` trigger + `open()`)
  */
+function MenuButton(): ReactNode {
+  const { open } = useHoldMenu();
+  return (
+    <Pressable
+      accessibilityLabel="Message options"
+      accessibilityRole="button"
+      onPress={() => void open()}
+      style={styles.button}
+      testID="button-only-open"
+    >
+      <Text style={styles.buttonText}>⋯</Text>
+    </Pressable>
+  );
+}
+
 export function LabScreen(): ReactNode {
   const dark = useColorScheme() === "dark";
   const [modalOpen, setModalOpen] = useState(false);
@@ -148,9 +164,33 @@ export function LabScreen(): ReactNode {
         </HoldMenu.Root>
       </View>
 
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>5. Opens only from its button</Text>
+        <HoldMenu.Root onOpenChange={(open) => setLog(`Button-only menu open=${open}`)}>
+          <View style={styles.btnRow}>
+            <HoldMenu.Trigger disabled testID="button-only-trigger">
+              <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+                <Text style={{ color: subColor }}>Holding me does nothing</Text>
+              </View>
+            </HoldMenu.Trigger>
+            <MenuButton />
+          </View>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => setLog("Picked from button-only menu")}>
+                <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward">
+                  ➜
+                </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </View>
+
       {Platform.OS !== "web" && (
         <View style={[styles.card, { backgroundColor: cardBg }]}>
-          <Text style={[styles.heading, { color: textColor }]}>5. Inner RNGH Tap</Text>
+          <Text style={[styles.heading, { color: textColor }]}>6. Inner RNGH Tap</Text>
           <HoldMenu.Root onOpenChange={(open) => setLog(`RNGH card open=${open}`)}>
             <HoldMenu.Trigger testID="rngh-card-trigger">
               <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
@@ -238,7 +278,7 @@ const styles = StyleSheet.create({
   log: { fontSize: 13, fontWeight: "500" },
   card: { borderRadius: 16, padding: 14, gap: 10 },
   heading: { fontSize: 15, fontWeight: "700" },
-  btnRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  btnRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
   button: {
     backgroundColor: "#007AFF",
     paddingHorizontal: 14,

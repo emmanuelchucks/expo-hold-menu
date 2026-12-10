@@ -98,7 +98,7 @@ Single entry point: `expo-hold-menu`.
 | Part | Props | Notes |
 | --- | --- | --- |
 | `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. Changing `recyclingKey` while pressing or open cancels with a fade, and a pick made for the previous item is dropped rather than sent to the new one. |
-| `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `children: ReactNode \| (({ isOpen, open, close }) => ReactNode)` | A layout wrapper: `style` sizes and places it. Give your bubble its own look (background, border, padding) on the child, which is what shrinks, lifts and is captured. `disabled` disables press shrink, haptic, and open. |
+| `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `children: ReactNode \| (({ isOpen, open, close }) => ReactNode)` | A layout wrapper: `style` sizes and places it. Give your bubble its own look (background, border, padding) on the child, which is what shrinks, lifts and is captured. `disabled` turns off the user's ways to open it (hold, secondary click, `Shift+F10`, the accessibility action) and the press-shrink; your own `open()` still works, so a menu can open only from your own button. |
 | `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while holding or open. Empty content cancels silently. |
 | `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Overflow drops trailing unselected reactions first. |
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | Defaults accessibility label to `emoji`. |

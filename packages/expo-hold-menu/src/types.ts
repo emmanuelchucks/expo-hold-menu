@@ -50,7 +50,11 @@ export interface HoldMenuRootProps {
  * (background, border, padding) on your child, which is what lifts, shrinks and is captured.
  */
 export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
-  /** Disables hold gesture, press shrink, haptic, and programmatic open. */
+  /**
+   * Turns off the user's ways to open the menu: hold, secondary click, `Shift+F10`/`ContextMenu`,
+   * the accessibility action, and the press-shrink. Your own `open()` still opens it, so a menu
+   * opened only from your own button works.
+   */
   disabled?: boolean | undefined;
   children: ReactNode | ((props: HoldMenuTriggerRenderProps) => ReactNode);
 }

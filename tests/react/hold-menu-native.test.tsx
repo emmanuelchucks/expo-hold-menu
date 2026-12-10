@@ -359,6 +359,23 @@ describe("HoldMenu (native)", () => {
     expect(mockDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("passes disabled to the native trigger and still forwards the app's own open()", async () => {
+    const ref = createRef<HoldMenuHandle>();
+    render(
+      <HoldMenu.Root ref={ref}>
+        <HoldMenu.Trigger disabled>
+          <span />
+        </HoldMenu.Trigger>
+        <Menu />
+      </HoldMenu.Root>,
+    );
+    expect(trigger().props.disabled).toBe(true);
+    await act(async () => {
+      await ref.current!.open();
+    });
+    expect(trigger().open).toBe(1);
+  });
+
   it("throws a clear error for parts used outside their parent", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() =>

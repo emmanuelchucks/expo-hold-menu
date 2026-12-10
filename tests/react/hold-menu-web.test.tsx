@@ -153,6 +153,39 @@ describe("HoldMenu (web)", () => {
     });
   });
 
+  it("ignores the user's openers on a disabled Trigger but opens from the app's own open()", async () => {
+    const menuRef = createRef<HoldMenuHandle>();
+    const onOpenChange = vi.fn();
+    const { container } = render(
+      <HoldMenu.Root onOpenChange={onOpenChange} ref={menuRef}>
+        <HoldMenu.Trigger disabled tabIndex={0}>
+          <span>Button-only row</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="disabled-menu">
+          <HoldMenu.Actions>
+            <HoldMenu.Item onSelect={() => {}}>
+              <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+            </HoldMenu.Item>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    expect(trigger.hasAttribute("tabindex")).toBe(false);
+    await act(async () => {
+      fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+      fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+      fireEvent.keyDown(trigger, { key: "ContextMenu" });
+    });
+    expect(screen.queryByTestId("disabled-menu")).toBeNull();
+
+    await act(async () => {
+      expect(await menuRef.current!.open()).toBe(true);
+    });
+    expect(screen.getByTestId("disabled-menu")).toBeTruthy();
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+  });
+
   it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", async () => {
     const onOpenChange = vi.fn();
 

@@ -465,7 +465,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?): Boolean {
-    if (disabled || stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
+    if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
       return false
     }
     val token = HoldMenuCoordinator.tryAcquire(this) ?: return false

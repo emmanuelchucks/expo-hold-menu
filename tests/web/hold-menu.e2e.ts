@@ -110,6 +110,19 @@ test.describe("expo-hold-menu Web", () => {
     expect(box!.height).toBeGreaterThan(120);
   });
 
+  test("a disabled Trigger ignores right-click but its own button opens the menu", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    const trigger = page.getByTestId("button-only-trigger");
+    await trigger.click({ button: "right" });
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+
+    await page.getByTestId("button-only-open").click();
+    await expect(page.locator("[data-hold-menu-item]")).toContainText("Forward");
+    await page.locator("[data-hold-menu-item]").click();
+    await expect(page.getByTestId("lab-log")).toContainText("Picked from button-only menu");
+  });
+
   test("mobile viewport touch drag scrolls without 0ms press-shrink bounce", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
