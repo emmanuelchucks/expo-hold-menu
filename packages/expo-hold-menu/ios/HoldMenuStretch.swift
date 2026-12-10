@@ -15,13 +15,36 @@ public struct CGVector: Equatable, Sendable {
 #endif
 import Foundation
 
+/// What the menu does under a dragging finger on each iOS design, measured from UIKit's own context menu and
+/// Messages on iOS 18.5, 26.5 and 27.2. The preview's pull (`HoldMenuStretch.pull`) is the same on every version.
+public struct HoldMenuDrag: Equatable, Sendable {
+  /// iOS 18 shrinks the action panel toward 0.8 as the finger leaves it; on iOS 26+ the panel stays planted.
+  public let panelShrinks: Bool
+  /// iOS 18's reaction bar rides with the preview on both axes; Messages' on iOS 26+ follows it vertically only.
+  public let barFollowsSideways: Bool
+  /// The spring that follows the finger and settles back after it lifts away from an item.
+  public let omega: CGFloat
+  public let damping: CGFloat
+  /// How long the pose holds after the lift before springing back (seconds).
+  public let releaseDelay: Double
+
+  public static let ios18 = HoldMenuDrag(
+    panelShrinks: true, barFollowsSideways: true, omega: 12, damping: 0.82, releaseDelay: 0.04
+  )
+  /// Fitted to UIKit's targeted preview on iOS 27.2: ω 11.4–11.9, ζ 0.85–0.88, 46–51 ms from the lift to the
+  /// first frame that moves (ours adds ~16 ms of display link and render to its coded delay).
+  public static let liquidGlass = HoldMenuDrag(
+    panelShrinks: false, barFollowsSideways: false, omega: 11.65, damping: 0.865, releaseDelay: 0.032
+  )
+}
+
 /// Interactive finger-follow stretch and damped spring math for iOS hold menus,
 /// tuned to match iOS context menu feel using public geometry only.
 public struct HoldMenuStretch: Equatable, Sendable {
   /// Preview rubber-band asymptotic reach and half-saturation distance (points).
   public static let reach: CGFloat = 15
   public static let half: CGFloat = 75
-  /// Maximum action panel scale reduction when dragging away from the scrub corridor.
+  /// Maximum action panel scale reduction when dragging away from the scrub corridor (iOS 18 only).
   public static let shrink: CGFloat = 0.2
   public static let shrinkSpan: CGFloat = 60
   /// Anchor inset from the action panel's aligned edge along its copy-facing side.
@@ -192,9 +215,6 @@ public struct HoldMenuStretch: Equatable, Sendable {
 
 /// Damped harmonic spring stepped per display frame with sub-millisecond substepping.
 public struct HoldMenuSpring: Equatable, Sendable {
-  public static let omega: CGFloat = 12
-  public static let damping: CGFloat = 0.82
-
   public var value: CGFloat
   public var velocity: CGFloat
 
@@ -206,8 +226,8 @@ public struct HoldMenuSpring: Equatable, Sendable {
   public mutating func step(
     toward aim: CGFloat,
     by time: CGFloat,
-    omega: CGFloat = HoldMenuSpring.omega,
-    damping: CGFloat = HoldMenuSpring.damping
+    omega: CGFloat,
+    damping: CGFloat
   ) {
     guard time > 0 else { return }
     let steps = max(1, Int((time / 0.001).rounded(.up)))

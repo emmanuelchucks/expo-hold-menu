@@ -63,6 +63,7 @@ final class HoldMenuOverlay: UIView {
   private var slide: HoldMenuSlide?
 
   private let follows = PassThroughView()
+  private let rides = PassThroughView()
   private let lifted = PassThroughView()
   private let stays = PassThroughView()
   private let fingerStart: CGPoint?
@@ -182,16 +183,18 @@ final class HoldMenuOverlay: UIView {
     clip.clipsToBounds = true
     addSubview(clip)
 
-    for holder in [stays, follows] {
+    // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
+    // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink.
+    for holder in [stays, lifted] {
       holder.frame = clip.bounds
       holder.bounds = holder.frame
       stage.addSubview(holder)
     }
-
-    // `follows` owns stretch only; `lifted` owns keyboard lift only.
-    lifted.frame = clip.bounds
-    lifted.bounds = lifted.frame
-    follows.addSubview(lifted)
+    for holder in [follows, rides] {
+      holder.frame = clip.bounds
+      holder.bounds = holder.frame
+      lifted.addSubview(holder)
+    }
 
     if let placedActions = placement.actions, let naturalPanel = panelSize {
       panel.frame = cgRect(placedActions)
@@ -217,11 +220,11 @@ final class HoldMenuOverlay: UIView {
       roundedRect: copyLiftShadow.bounds,
       cornerRadius: min(18, min(copyLiftShadow.bounds.width, copyLiftShadow.bounds.height) / 4)
     ).cgPath
-    lifted.addSubview(copyLiftShadow)
+    follows.addSubview(copyLiftShadow)
 
     copyClipHost.frame = clip.bounds
     copyClipHost.bounds = copyClipHost.frame
-    lifted.addSubview(copyClipHost)
+    follows.addSubview(copyClipHost)
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
@@ -257,7 +260,7 @@ final class HoldMenuOverlay: UIView {
       barGlyphs.isUserInteractionEnabled = false
       barGlyphs.accessibilityElementsHidden = true
       bar.addSubview(barGlyphs)
-      lifted.addSubview(bar)
+      rides.addSubview(bar)
     }
 
     roundSurfaces()
@@ -334,6 +337,8 @@ final class HoldMenuOverlay: UIView {
     #endif
     return false
   }()
+
+  private static let drag: HoldMenuDrag = hasGlass ? .liquidGlass : .ios18
 
   private var panelLook: PanelLook {
     if Self.hasGlass {
@@ -876,6 +881,7 @@ final class HoldMenuOverlay: UIView {
     let glass = Self.hasGlass
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
+      self.rides.transform = .identity
       self.lifted.transform = .identity
       self.stays.transform = .identity
       if !self.still {
@@ -1068,7 +1074,8 @@ final class HoldMenuOverlay: UIView {
           shape.pull(CGVector(dx: point.x - origin.x, dy: point.y - origin.y)),
           clipTop: clip.frame.minY
         )
-    aimStretch(move: move, scale: shape.scale(at: point, enteredSurface: enteredSurface))
+    let scale = Self.drag.panelShrinks ? shape.scale(at: point, enteredSurface: enteredSurface) : 1
+    aimStretch(move: move, scale: scale)
   }
 
   private func aimStretch(move: CGVector, scale: CGFloat) {
@@ -1086,9 +1093,10 @@ final class HoldMenuOverlay: UIView {
     }
     let time = CGFloat(link.targetTimestamp - (stretchSteppedTo ?? link.timestamp))
     stretchSteppedTo = link.targetTimestamp
-    stretchX.step(toward: stretchAim.move.dx, by: time)
-    stretchY.step(toward: stretchAim.move.dy, by: time)
-    stretchScale.step(toward: stretchAim.scale, by: time)
+    let drag = Self.drag
+    stretchX.step(toward: stretchAim.move.dx, by: time, omega: drag.omega, damping: drag.damping)
+    stretchY.step(toward: stretchAim.move.dy, by: time, omega: drag.omega, damping: drag.damping)
+    stretchScale.step(toward: stretchAim.scale, by: time, omega: drag.omega, damping: drag.damping)
 
     let settled = stretchReleaseAt == nil
       && stretchX.settled(at: stretchAim.move.dx, within: 0.02)
@@ -1104,8 +1112,10 @@ final class HoldMenuOverlay: UIView {
   }
 
   private func drawStretch() {
-    follows.transform = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
-    guard offer.hasActions else { return }
+    let move = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
+    follows.transform = move
+    rides.transform = Self.drag.barFollowsSideways ? move : CGAffineTransform(translationX: 0, y: stretchY.value)
+    guard Self.drag.panelShrinks, offer.hasActions else { return }
     let corner = HoldMenuStretch.anchor(copy: target, actions: resting(panel), alignRight: offer.alignRight)
     let dx = corner.x - stays.bounds.midX
     let dy = corner.y - stays.bounds.midY
@@ -1136,7 +1146,7 @@ final class HoldMenuOverlay: UIView {
       stretchReleaseAt = nil
       aimStretch(move: .zero, scale: 1)
     } else {
-      stretchReleaseAt = CACurrentMediaTime() + 0.04
+      stretchReleaseAt = CACurrentMediaTime() + Self.drag.releaseDelay
       aimStretch(move: stretchAim.move, scale: stretchAim.scale)
     }
   }

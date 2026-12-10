@@ -126,8 +126,9 @@ func runStretch(_ parts: [Substring]) -> String {
     let aim = CGFloat(nums[1])
     let dt = CGFloat(nums[2])
     let count = Int(nums[3])
+    let drag = nums.count > 4 && nums[4] != 0 ? HoldMenuDrag.liquidGlass : HoldMenuDrag.ios18
     for _ in 0..<count {
-      sp.step(toward: aim, by: dt)
+      sp.step(toward: aim, by: dt, omega: drag.omega, damping: drag.damping)
     }
     return "\(fmt(Double(sp.value))) \(sp.settled(at: aim, within: 0.02) ? "1" : "0")"
   default:
