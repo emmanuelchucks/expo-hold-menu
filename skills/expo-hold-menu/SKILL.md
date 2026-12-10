@@ -68,7 +68,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 ## Rules & gotchas
 
-- iOS VoiceOver's open action is named by the key `"Show Menu"` in the app's `Localizable.strings`; translate it there.
+- Name the screen-reader action that opens the menu with RN's own `accessibilityActions={[{ name: "longpress", label: t("showMenu") }]}` on `HoldMenu.Trigger`; the Trigger handles `longpress` itself and still calls your `onAccessibilityAction`.
 
 - `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what shrinks, lifts and is captured.
 - Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.

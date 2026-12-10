@@ -15,7 +15,6 @@ import android.graphics.RenderNode
 import android.hardware.HardwareBuffer
 import android.media.ImageReader
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
@@ -27,7 +26,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
-import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -134,7 +132,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   init {
     clipChildren = false
     clipToPadding = false
-    isLongClickable = true
     setWillNotDraw(false)
     super.addView(
       content,
@@ -177,22 +174,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     content.layout(0, 0, right - left, bottom - top)
-  }
-
-  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-    super.onInitializeAccessibilityNodeInfo(info)
-    if (!disabled) {
-      // No custom label: TalkBack announces the standard, localized long-press action.
-      info.isLongClickable = true
-      info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
-    }
-  }
-
-  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-    if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK && !disabled) {
-      return begin(finger = null, grabEvent = null)
-    }
-    return super.performAccessibilityAction(action, arguments)
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {

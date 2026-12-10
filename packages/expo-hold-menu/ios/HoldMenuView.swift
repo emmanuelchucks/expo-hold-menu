@@ -151,22 +151,6 @@ final class HoldMenuView: ExpoView {
     }
   }
 
-  /// Named through the app's own `Localizable.strings` (key "Show Menu"), so apps translate it the iOS way.
-  override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-    get {
-      guard !disabled else { return super.accessibilityCustomActions }
-      let openAction = UIAccessibilityCustomAction(
-        name: NSLocalizedString("Show Menu", comment: "VoiceOver action to open the hold menu")
-      ) { [weak self] _ in
-        self?.openProgrammatically() ?? false
-      }
-      return [openAction] + (super.accessibilityCustomActions ?? [])
-    }
-    set {
-      super.accessibilityCustomActions = newValue
-    }
-  }
-
   private func cancelActiveRecognizers() {
     let wasHoldEnabled = hold.isEnabled
     let wasSecondaryEnabled = secondaryClick.isEnabled

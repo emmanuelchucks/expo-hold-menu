@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Platform, View } from "react-native";
+import type { AccessibilityActionEvent, AccessibilityActionInfo } from "react-native";
 import { dismissNativeHoldMenu, NativeParts } from "./native/HoldMenuNativeView.js";
 import type { NativeHoldMenuHandle } from "./native/HoldMenuNativeView.js";
 import type {
@@ -166,7 +167,31 @@ function TriggerRenderChildren({
   return render({ isOpen, open: store.open, close: store.close });
 }
 
-function HoldMenuTrigger({ disabled = false, style, children, ...viewProps }: HoldMenuTriggerProps): ReactNode {
+const OPEN_ACTION = "longpress";
+
+// The open action is RN's own `longpress`, named by the app's label. Android's TalkBack has its own
+// words for an unlabelled one; on iOS an unlabelled action would read out "longpress", so it's left
+// to VoiceOver's double-tap-and-hold, which reaches the hold like a finger does.
+function openActions(
+  appActions: readonly AccessibilityActionInfo[] | undefined,
+  disabled: boolean,
+): readonly AccessibilityActionInfo[] | undefined {
+  const others = appActions?.filter((action) => action.name !== OPEN_ACTION) ?? [];
+  if (disabled) return appActions === undefined ? undefined : others;
+  const named = appActions?.find((action) => action.name === OPEN_ACTION);
+  if (named !== undefined) return appActions;
+  if (Platform.OS === "android") return [...others, { name: OPEN_ACTION }];
+  return appActions;
+}
+
+function HoldMenuTrigger({
+  disabled = false,
+  style,
+  accessibilityActions,
+  onAccessibilityAction,
+  children,
+  ...viewProps
+}: HoldMenuTriggerProps): ReactNode {
   const { store, attachTrigger, holdStarted, opened, closed, menuId, recyclingKey } = useRoot("Trigger");
   const content =
     typeof children === "function" ? <TriggerRenderChildren render={children} store={store} /> : children;
@@ -182,9 +207,14 @@ function HoldMenuTrigger({ disabled = false, style, children, ...viewProps }: Ho
   return (
     <NativeParts.Trigger
       {...viewProps}
+      accessibilityActions={openActions(accessibilityActions, disabled)}
       disabled={disabled}
       menuId={menuId}
       onClose={closed}
+      onAccessibilityAction={(event: AccessibilityActionEvent) => {
+        if (event.nativeEvent.actionName === OPEN_ACTION && !disabled) void store.open();
+        onAccessibilityAction?.(event);
+      }}
       onHoldStart={holdStarted}
       onOpen={opened}
       recyclingKey={recyclingKey}

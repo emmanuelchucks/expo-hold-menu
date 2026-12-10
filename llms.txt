@@ -24,7 +24,7 @@ Peer requirements: `react >= 19.2.0`, `react-native >= 0.82.0`, `expo >= 55.0.0`
 - The `+`: `<HoldMenu.EmojiPicker accessibilityLabel onSelect={(emoji) => ...} />` opens the system emoji picker (iOS emoji keyboard, Android `EmojiPickerView`); `<HoldMenu.MoreReactions accessibilityLabel onSelect={...} />` opens your own. With both, one `+` shows: the system picker where it exists (not on Web, or an iPhone without the emoji keyboard or with a hardware keyboard), else yours.
 - `<HoldMenu.ItemIcon sf="arrowshape.turn.up.backward" md="reply">{webIcon}</HoldMenu.ItemIcon>`: SF Symbol on iOS, Material Symbol on Android (needs `expo-symbols`), children on Web.
 - Native appearance follows host window/Activity (including `Appearance.setColorScheme`). Web ships zero-specificity `:where([data-hold-menu-*])` CSS defaults following `prefers-color-scheme`; pass `className`/`style` to customize.
-- iOS VoiceOver's open action is named by the key `"Show Menu"` in the app's `Localizable.strings`; Android uses TalkBack's standard long-press action.
+- The screen-reader action that opens the menu is RN's own `longpress`: name it with `accessibilityActions={[{ name: "longpress", label: t("Show menu") }]}` on the Trigger. Unnamed, Android's TalkBack uses its own words and iOS VoiceOver users open it with double-tap-and-hold. Web uses the browser's context-menu command (`Shift+F10`, `ContextMenu`, VoiceOver's Ctrl+Option+Shift+M).
 - Keyboard dismissal at hold start, iOS `+` root-snapshot shield, Android `<Modal>` + sheet-first Back, and accessibility focus restore are handled natively.
 
 ## Documentation

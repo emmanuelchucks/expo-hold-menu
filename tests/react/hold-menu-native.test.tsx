@@ -57,6 +57,7 @@ vi.mock("expo-modules-core", () => ({
   },
 }));
 
+import { Platform } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "../../packages/expo-hold-menu/src/HoldMenu";
 
 function trigger(index = 0) {
@@ -134,6 +135,7 @@ function Menu({ onReply = () => {}, onCopy = () => {}, onDelete = () => {} }) {
 
 describe("HoldMenu (native)", () => {
   beforeEach(() => {
+    Platform.OS = "ios";
     triggers.length = 0;
     partProps.clear();
     mockDismiss.mockClear();
@@ -374,6 +376,47 @@ describe("HoldMenu (native)", () => {
       await ref.current!.open();
     });
     expect(trigger().open).toBe(1);
+  });
+
+  it("opens from RN's own longpress accessibility action, named by the app", async () => {
+    const onAction = vi.fn();
+    function App({ disabled = false, label }: { disabled?: boolean; label?: string }) {
+      return (
+        <HoldMenu.Root>
+          <HoldMenu.Trigger
+            accessibilityActions={[
+              { name: "activate" },
+              ...(label === undefined ? [] : [{ name: "longpress", label }]),
+            ]}
+            disabled={disabled}
+            onAccessibilityAction={onAction}
+          >
+            <span />
+          </HoldMenu.Trigger>
+          <Menu />
+        </HoldMenu.Root>
+      );
+    }
+    const { rerender } = render(<App label="Afficher le menu" />);
+    expect(trigger().props.accessibilityActions).toEqual([
+      { name: "activate" },
+      { name: "longpress", label: "Afficher le menu" },
+    ]);
+    await act(async () => {
+      (trigger().props.onAccessibilityAction as (e: unknown) => void)({ nativeEvent: { actionName: "longpress" } });
+    });
+    expect(trigger().open).toBe(1);
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    // Unnamed: TalkBack speaks its own words on Android; iOS gets no "longpress" read aloud.
+    rerender(<App />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }]);
+    Platform.OS = "android";
+    rerender(<App />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }, { name: "longpress" }]);
+
+    rerender(<App disabled label="Show menu" />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }]);
   });
 
   it("throws a clear error for parts used outside their parent", () => {
