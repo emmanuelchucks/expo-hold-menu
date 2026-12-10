@@ -582,7 +582,8 @@ function HoldMenuTrigger({
     | undefined;
   const userDataSet = userProps.dataSet as Record<string, string | undefined> | undefined;
 
-  // Stable, so React attaches it once; its cleanup drops a pending press-shrink with the node.
+  // Stable, so React attaches it once. Its cleanup ends any press with the node (unmount, or an
+  // <Activity> hiding it mid-press), so the trigger doesn't come back shrunk.
   const attachTrigger = useCallback(
     (node: unknown) => {
       const el = node instanceof Element ? node : null;
@@ -591,6 +592,8 @@ function HoldMenuTrigger({
       return () => {
         if (shrinkTimerRef.current !== null) clearTimeout(shrinkTimerRef.current);
         shrinkTimerRef.current = null;
+        touchStartRef.current = null;
+        setPressedScale(null);
         triggerElRef.current = null;
         store?.setTriggerElement(null);
       };

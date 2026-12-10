@@ -189,6 +189,33 @@ describe("HoldMenu (web)", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(true);
   });
 
+  it("drops a press-shrink when an <Activity> hides the trigger mid-press", () => {
+    vi.useFakeTimers();
+    function App({ mode }: { mode: "visible" | "hidden" }) {
+      return (
+        <Activity mode={mode}>
+          <HoldMenu.Root>
+            <HoldMenu.Trigger>
+              <span>Row</span>
+            </HoldMenu.Trigger>
+          </HoldMenu.Root>
+        </Activity>
+      );
+    }
+    const { container, rerender } = render(<App mode="visible" />);
+    const trigger = () => container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.pointerDown(trigger(), { pointerType: "touch", clientX: 10, clientY: 10 });
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(trigger().hasAttribute("data-hold-menu-pressing")).toBe(true);
+
+    rerender(<App mode="hidden" />);
+    rerender(<App mode="visible" />);
+    expect(trigger().hasAttribute("data-hold-menu-pressing")).toBe(false);
+    vi.useRealTimers();
+  });
+
   it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", async () => {
     const onOpenChange = vi.fn();
 
