@@ -192,6 +192,17 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
   if (p.bar !== null && p.actions !== null && overlaps(p.bar, p.actions)) {
     errs.push("bar overlaps actions");
   }
+  // Order: the bar sits above the copy; the actions sit below it, or beside it on the trigger's own side.
+  if (p.bar !== null && p.bar.y + p.bar.height > p.copy.y + 0.01) errs.push("bar not above copy");
+  if (p.actions !== null && p.arrangement !== "beside" && p.actions.y < p.copy.y + p.copy.height - 0.01) {
+    errs.push("actions not below copy");
+  }
+  if (p.actions !== null && p.arrangement === "beside") {
+    const besideOk = input.alignRight
+      ? p.actions.x + p.actions.width <= p.copy.x + 0.01
+      : p.actions.x >= p.copy.x + p.copy.width - 0.01;
+    if (!besideOk) errs.push("actions on the wrong side of copy");
+  }
   if (p.scale > 1.001 || p.scale <= 0) errs.push(`invalid scale ${p.scale}`);
   if (input.bar === null && p.bar !== null) errs.push("bar created when omitted");
   if (input.actions === null && p.actions !== null) errs.push("actions created when omitted");
@@ -227,6 +238,74 @@ describe("deterministic snap() in Swift and Kotlin", () => {
     cases.forEach(([, , expected], i) => {
       expect(Math.abs(Number(swift[i]) - expected)).toBeLessThanOrEqual(1e-5);
       expect(swift[i]).toBe(kotlin[i]);
+    });
+  });
+});
+
+describe("place() pinned answers, one per arrangement and side", () => {
+  // Worked out by hand from the rules (gap 8, margin 8, minScale 0.55, no pixel snapping), so a
+  // mistake made the same way in Swift and Kotlin can't pass on agreement alone.
+  const phone = { window: { width: 390, height: 844 }, safe: { top: 59, left: 0, bottom: 34, right: 0 } };
+  const landscape = { window: { width: 844, height: 390 }, safe: { top: 0, left: 59, bottom: 16, right: 59 } };
+  const bar = { width: 300, height: 50 };
+  const actions = { width: 250, height: 200 };
+  const r = (x: number, y: number, width: number, height: number): HoldMenuRect => ({ x, y, width, height });
+  const cases: Array<{
+    name: string;
+    input: HoldMenuPlacementInput;
+    out: Pick<HoldMenuPlacement, "arrangement" | "scale" | "copy" | "bar" | "actions">;
+  }> = [
+    {
+      name: "keep, their message",
+      input: { ...phone, copy: r(16, 300, 200, 60), bar, actions, alignRight: false },
+      out: { arrangement: "keep", scale: 1, copy: r(16, 300, 200, 60), bar: r(16, 242, 300, 50), actions: r(16, 368, 250, 200) },
+    },
+    {
+      name: "keep, my message: bar and actions end at the copy's right edge",
+      input: { ...phone, copy: r(174, 300, 200, 60), bar, actions, alignRight: true },
+      out: { arrangement: "keep", scale: 1, copy: r(174, 300, 200, 60), bar: r(74, 242, 300, 50), actions: r(124, 368, 250, 200) },
+    },
+    {
+      name: "shift up from the bottom so the actions fit",
+      input: { ...phone, copy: r(16, 700, 200, 60), bar, actions, alignRight: false },
+      out: { arrangement: "shift", scale: 1, copy: r(16, 534, 200, 60), bar: r(16, 476, 300, 50), actions: r(16, 602, 250, 200) },
+    },
+    {
+      name: "shrink a tall copy to fill the room between bar and actions",
+      input: { ...phone, copy: r(16, 100, 200, 670), bar, actions, alignRight: false },
+      out: { arrangement: "shrink", scale: 0.7, copy: r(16, 125, 140, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
+    },
+    {
+      name: "cut a copy too tall to shrink, showing its start at minScale",
+      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false },
+      out: { arrangement: "cut", scale: 0.55, copy: r(16, 125, 110, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
+    },
+    {
+      name: "beside in landscape, their message: actions to the right",
+      input: { ...landscape, copy: r(87, 100, 200, 375), bar, actions, alignRight: false },
+      out: { arrangement: "beside", scale: 0.8, copy: r(87, 66, 160, 300), bar: r(87, 8, 300, 50), actions: r(255, 66, 250, 200) },
+    },
+    {
+      name: "beside in landscape, my message: actions to the left",
+      input: { ...landscape, copy: r(557, 100, 200, 375), bar, actions, alignRight: true },
+      out: { arrangement: "beside", scale: 0.8, copy: r(597, 66, 160, 300), bar: r(457, 8, 300, 50), actions: r(339, 66, 250, 200) },
+    },
+  ];
+
+  it("Swift and Kotlin both give each pinned answer", () => {
+    const { swift, kotlin } = runNativeTwins(cases.map(({ input }) => placementLine(input)));
+    cases.forEach(({ name, out }, i) => {
+      for (const [twin, lines] of [["swift", swift], ["kotlin", kotlin]] as const) {
+        const got = parsePlacement(lines[i]!);
+        const wrong = [
+          got.arrangement !== out.arrangement && `arrangement ${got.arrangement}`,
+          Math.abs(got.scale - out.scale) > 1e-9 && `scale ${got.scale}`,
+          !rectClose(got.copy, out.copy, 1e-6) && `copy ${JSON.stringify(got.copy)}`,
+          !rectClose(got.bar, out.bar, 1e-6) && `bar ${JSON.stringify(got.bar)}`,
+          !rectClose(got.actions, out.actions, 1e-6) && `actions ${JSON.stringify(got.actions)}`,
+        ].filter(Boolean);
+        expect(wrong, `${twin}: ${name}`).toStrictEqual([]);
+      }
     });
   });
 });

@@ -7,7 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 // Pure placement geometry, deterministic pixel snapping, and slide-to-pick state machine.
-// Zero Android imports so Linux CI compiles and differential-tests this alongside the Swift and TS twins.
+// Zero Android imports so Linux CI compiles and tests this against its Swift twin.
 
 data class HoldMenuPoint(val x: Double, val y: Double)
 
@@ -35,7 +35,7 @@ data class HoldMenuLayoutOptions(
   }
 }
 
-/** Deterministic half-away-from-zero pixel snapping shared identically across Swift, Kotlin, and TypeScript. */
+/** Deterministic half-away-from-zero pixel snapping, identical in Swift and Kotlin. */
 fun holdMenuSnap(value: Double, scale: Double): Double {
   if (scale <= 0.0 || !value.isFinite()) return value
   val scaled = value * scale

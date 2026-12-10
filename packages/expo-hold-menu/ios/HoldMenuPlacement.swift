@@ -1,7 +1,7 @@
 import Foundation
 
 // Pure placement geometry, deterministic pixel snapping, and slide-to-pick state machine.
-// Foundation-only so Linux CI compiles and differential-tests this alongside the Kotlin and TS twins.
+// Foundation-only so Linux CI compiles and tests this against its Kotlin twin.
 
 public struct HoldMenuPoint: Equatable, Sendable {
   public var x: Double
@@ -83,7 +83,7 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public static let `default` = HoldMenuLayoutOptions()
 }
 
-/// Deterministic half-away-from-zero pixel snapping shared identically across Swift, Kotlin, and TypeScript.
+/// Deterministic half-away-from-zero pixel snapping, identical in Swift and Kotlin.
 public func holdMenuSnap(_ value: Double, scale: Double) -> Double {
   guard scale > 0, value.isFinite else { return value }
   let scaled = value * scale
