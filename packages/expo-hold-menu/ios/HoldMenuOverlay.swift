@@ -70,7 +70,6 @@ final class HoldMenuOverlay: UIView {
   ] = []
   private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = []
   private var placement = HoldMenuPlacement.unplaced
-  private var barRest = CGRect.zero
   private var slide: HoldMenuSlide?
 
   private let follows = PassThroughView()
@@ -257,13 +256,12 @@ final class HoldMenuOverlay: UIView {
 
     if let placedBar = placement.bar {
       let barSpace = cgRect(placedBar)
-      barRest = CGRect(
+      bar.frame = CGRect(
         x: barSpace.minX,
         y: barSpace.minY + Self.barLook.focusReach,
         width: barSpace.width,
         height: max(0, barSpace.height - Self.barLook.focusReach)
       )
-      bar.frame = barRest
       bar.insertSubview(barMaterial, at: 0)
       barGlyphs.frame = bar.bounds
       barGlyphs.isUserInteractionEnabled = false
@@ -798,12 +796,13 @@ final class HoldMenuOverlay: UIView {
   /// with the copy's aligned edge) and the stage, in the bar's coordinates.
   private func barBead(on copy: CGRect, clip clipRect: CGRect, size beadSize: CGFloat = barBead) -> CGRect {
     let visible = visibleEdgeRect(of: copy, clip: clipRect)
-    let size = min(beadSize, barRest.height)
+    let rest = resting(bar)
+    let size = min(beadSize, rest.width, rest.height)
     let carried = offer.alignRight ? copy.maxX - target.maxX : copy.minX - target.minX
-    let span = barRest.offsetBy(dx: carried, dy: 0).insetBy(dx: size / 2, dy: 0)
+    let span = rest.offsetBy(dx: carried, dy: 0).insetBy(dx: size / 2, dy: 0)
     let midX = min(max(innerCorner(of: visible, inset: 4), span.minX), span.maxX)
     let y = max(stage.bounds.minY, visible.minY + 2 - size)
-    return CGRect(x: midX - size / 2 - barRest.minX, y: y - barRest.minY, width: size, height: size)
+    return CGRect(x: midX - size / 2 - rest.minX, y: y - rest.minY, width: size, height: size)
   }
 
   /// Shapes the bar's glass, and the window its glyphs show through, to `glass` in the bar's coordinates. The bar
@@ -924,17 +923,13 @@ final class HoldMenuOverlay: UIView {
       }
     }
 
+    // Only the glyphs reveal; the tap targets draw nothing.
     for (index, cell) in cells.enumerated() {
-      cell.view.alpha = 0
       cell.glyphHolder.alpha = 0
       if !still && !glass {
-        let initialT = CGAffineTransform(translationX: 0, y: 12).scaledBy(x: 0.65, y: 0.65)
-        cell.view.transform = initialT
-        cell.glyphHolder.transform = initialT
+        cell.glyphHolder.transform = CGAffineTransform(translationX: 0, y: 12).scaledBy(x: 0.65, y: 0.65)
       }
       let reveal: () -> Void = {
-        cell.view.alpha = 1
-        cell.view.transform = .identity
         cell.glyphHolder.alpha = 1
         cell.glyphHolder.transform = .identity
       }
@@ -1038,6 +1033,8 @@ final class HoldMenuOverlay: UIView {
     let backWindow = back.flatMap { listWindow(frame: $0, clip: closeClip) }
     let canFlyBack = back != nil && backWindow != nil && !still
     let copyEnd = canFlyBack ? (back ?? target) : target
+    // A copy that fades where it rests (recycled row, rotation) isn't under the list's clip.
+    let endClip = canFlyBack ? closeClip : stage.bounds
     if !canFlyBack && rootShield == nil { onRevealSource?() }
 
     let glass = Self.hasGlass
@@ -1049,10 +1046,10 @@ final class HoldMenuOverlay: UIView {
       if !self.still {
         if self.offer.hasActions {
           let scale = glass ? Self.glassPanelSeed : 0.2
-          self.panel.transform = self.shrunk(self.panel, scale: scale, copy: copyEnd, clip: closeClip)
+          self.panel.transform = self.shrunk(self.panel, scale: scale, copy: copyEnd, clip: endClip)
         }
         if self.offer.hasReactions && !glass {
-          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
+          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: endClip)
         }
       }
       self.panelMaterial.effect = nil
@@ -1094,7 +1091,7 @@ final class HoldMenuOverlay: UIView {
       }
       if offer.hasReactions, barGlass != nil, !still {
         glassPlan = []
-        glassAim = (barBead(on: copyEnd, clip: closeClip), Self.springOmega(duration: 0.25))
+        glassAim = (barBead(on: copyEnd, clip: endClip), Self.springOmega(duration: 0.25))
         runFrames()
       }
       glassSpring(duration: 0.25, bounce: 0, closeChanges, completion: closeCompletion)
