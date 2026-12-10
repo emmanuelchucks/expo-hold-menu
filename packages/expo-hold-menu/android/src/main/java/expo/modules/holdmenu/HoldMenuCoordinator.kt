@@ -3,8 +3,9 @@ package expo.modules.holdmenu
 import java.lang.ref.WeakReference
 
 /**
- * Keeps one menu pressing, waiting or open at a time, across all windows, as Web does: a new open
- * closes the one before it, so a menu the user can no longer see (in a hidden window) never blocks the next.
+ * Keeps one menu pressing, waiting or open at a time, across all windows, as Web does. A new open
+ * ends the one before it at once, so a menu the user can no longer see (in a hidden window) never
+ * blocks the next, and the old menu's pick and close are reported before the new one starts.
  */
 object HoldMenuCoordinator {
   private var activeOwner: WeakReference<HoldMenuView>? = null
@@ -13,7 +14,7 @@ object HoldMenuCoordinator {
 
   fun acquire(owner: HoldMenuView): Long {
     val current = activeOwner?.get()
-    if (current != null && current !== owner) current.closeProgrammatically()
+    if (current != null && current !== owner) current.closeProgrammatically(animated = false)
     val token = nextToken
     nextToken += 1L
     if (nextToken <= 0L) nextToken = 1L

@@ -329,7 +329,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   fun openProgrammatically(): Boolean = begin(finger = null, grabEvent = null)
 
-  fun closeProgrammatically(): Boolean = when (val now = stage) {
+  /** Not animated, the menu is gone and its close reported (after a pick already made) on return. */
+  fun closeProgrammatically(animated: Boolean = true): Boolean = when (val now = stage) {
     is Stage.Resting -> false
     is Stage.Pressing -> {
       stopPressing(now)
@@ -342,7 +343,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       true
     }
     is Stage.Open -> {
-      now.overlay.close(null)
+      if (animated) now.overlay.close(null) else now.overlay.finish()
       true
     }
   }

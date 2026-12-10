@@ -948,6 +948,20 @@ final class HoldMenuOverlay: UIView {
     removeFromSuperview()
   }
 
+  /// Ends at once, skipping what's left of the close: the source shows again and a pick already
+  /// made is handed back, as at the end of a normal close.
+  func finishNow() {
+    let picked: HoldMenuPick?
+    switch phase {
+    case .closed: return
+    case .closing(let chosen, _, _): picked = chosen
+    case .open, .typingEmoji: picked = nil
+    }
+    removeNow()
+    onRevealSource?()
+    onClosed?(picked)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     if bounds.size != openedSize, !phase.isClosingOrClosed { close(picked: nil, fade: true) }

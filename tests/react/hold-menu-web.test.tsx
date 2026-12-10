@@ -189,6 +189,56 @@ describe("HoldMenu (web)", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(true);
   });
 
+  it("ends the active menu before a newer one opens: its pick lands, its close is reported, then the new one opens", async () => {
+    const events: string[] = [];
+    const refA = createRef<HoldMenuHandle>();
+    const refB = createRef<HoldMenuHandle>();
+    function Row({ name, menuRef }: { name: string; menuRef: typeof refA }) {
+      return (
+        <HoldMenu.Root onOpenChange={(open) => events.push(`${name} ${open ? "open" : "closed"}`)} ref={menuRef}>
+          <HoldMenu.Trigger>
+            <span>Row {name}</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID={`menu-${name}`}>
+            <HoldMenu.Reactions>
+              <HoldMenu.Reaction emoji="👍" onSelect={() => events.push(`${name} 👍`)} testID={`like-${name}`} />
+            </HoldMenu.Reactions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      );
+    }
+    render(
+      <>
+        <Row menuRef={refA} name="A" />
+        <Row menuRef={refB} name="B" />
+      </>,
+    );
+
+    // Open, then replaced while open.
+    await act(async () => {
+      await refA.current!.open();
+    });
+    await act(async () => {
+      await refB.current!.open();
+    });
+    expect(events).toEqual(["A open", "A closed", "B open"]);
+    expect(document.querySelectorAll("[data-hold-menu-content]")).toHaveLength(1);
+    expect(screen.getByTestId("menu-B")).toBeTruthy();
+
+    // Replaced in the same task as a pick: the pick and the close land before the newer menu opens.
+    events.length = 0;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("like-B"));
+      await refA.current!.open();
+    });
+    expect(events).toEqual(["B 👍", "B closed", "A open"]);
+    expect(document.querySelectorAll("[data-hold-menu-content]")).toHaveLength(1);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(events).toEqual(["B 👍", "B closed", "A open"]);
+  });
+
   it("drops a press-shrink when an <Activity> hides the trigger mid-press", () => {
     vi.useFakeTimers();
     function App({ mode }: { mode: "visible" | "hidden" }) {

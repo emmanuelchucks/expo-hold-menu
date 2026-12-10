@@ -84,6 +84,8 @@ interface WebRootStore {
 }
 
 let activeWebStore: WebRootStore | null = null;
+// A closed menu's pick waiting for the next task; a newer open runs it first, so it lands before.
+let landing: (() => void) | null = null;
 
 // Rendered with React 19's `<style href precedence>`, which dedupes it and works with SSR.
 // `@layer base` keeps these defaults below app styles, including Tailwind's components and utilities.
@@ -350,17 +352,18 @@ function createWebRootStore(): WebRootStore {
       onOpenChange = handler;
     },
     openAt: (anchor, source) => {
-      if (activeWebStore !== null && activeWebStore !== store) {
-        activeWebStore.closeSync();
-      }
-      const wasOpen = state.isOpen;
-      activeWebStore = store;
-      if (!wasOpen) {
+      landing?.();
+      const previous = activeWebStore;
+      if (!state.isOpen) {
         announcedOpen = false;
       }
+      activeWebStore = store;
       state = { isOpen: true, seq: nextSeq++, anchor, source };
+      // Closed after this one owns the slot: if its onOpenChange(false) opens yet another menu,
+      // that one closes this one, and the newest still wins.
+      if (previous !== null && previous !== store) previous.closeSync();
       emit();
-      return true;
+      return state.isOpen;
     },
     open: async (options) => {
       if (options?.anchorRef?.current) {
@@ -406,13 +409,17 @@ function createWebRootStore(): WebRootStore {
       }
       // A pick runs on the next task, after the popover has unmounted, then the close is
       // reported, as on native.
-      setTimeout(() => {
+      const land = () => {
+        if (landing !== land) return;
+        landing = null;
         try {
           afterClose();
         } finally {
           if (wasAnnounced) onOpenChange(false);
         }
-      }, 0);
+      };
+      landing = land;
+      setTimeout(land, 0);
       return true;
     },
     close: async (afterClose) => store.closeSync(afterClose),

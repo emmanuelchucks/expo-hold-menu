@@ -302,7 +302,8 @@ final class HoldMenuView: ExpoView {
     begin(finger: nil, touchRecognizers: [])
   }
 
-  func closeProgrammatically() -> Bool {
+  /// Not animated, the menu is gone and its close reported (after a pick already made) on return.
+  func closeProgrammatically(animated: Bool = true) -> Bool {
     switch stage {
     case .resting:
       return false
@@ -312,7 +313,11 @@ final class HoldMenuView: ExpoView {
       resetToResting(emitClose: true)
       return true
     case .open(_, let overlay, _):
-      overlay.close(picked: nil)
+      if animated {
+        overlay.close(picked: nil)
+      } else {
+        overlay.finishNow()
+      }
       return true
     }
   }
