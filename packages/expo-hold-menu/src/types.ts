@@ -75,6 +75,7 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
   emoji: string;
   onSelect: () => void;
   selected?: boolean | undefined;
+  /** Defaults to the emoji itself, which screen readers name in the user's language. */
   accessibilityLabel?: string | undefined;
   testID?: string | undefined;
 }
@@ -87,7 +88,10 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
 export interface HoldMenuEmojiPickerProps {
   /** Receives the picked emoji after the menu has closed. */
   onSelect: (emoji: string) => void;
-  /** Localized label for the `+`. */
+  /**
+   * What a screen reader says for the `+`, in the user's language (for example "More emoji").
+   * Required because the `+` shows no text, as React Aria requires a label on icon-only buttons.
+   */
   accessibilityLabel: string;
   testID?: string | undefined;
 }
@@ -99,7 +103,10 @@ export interface HoldMenuEmojiPickerProps {
 export interface HoldMenuMoreReactionsProps extends HoldMenuWebStyleProps {
   /** Runs after the menu has closed. */
   onSelect: () => void;
-  /** Localized label for the `+`. */
+  /**
+   * What a screen reader says for the `+`, in the user's language (for example "More emoji").
+   * Required because the `+` shows no text, as React Aria requires a label on icon-only buttons.
+   */
   accessibilityLabel: string;
   testID?: string | undefined;
 }
