@@ -14,7 +14,7 @@ Every existing React Native hold-menu library I tried broke on at least one of: 
 pnpm add expo-hold-menu
 ```
 
-Requires a development build (not Expo Go) on iOS and Android, plus React 19.2+ / React Native 0.82+ / Expo SDK 55+ (tested on Expo SDK 58 / React Native 0.88 / React 19.3).
+Requires a development build (not Expo Go) on iOS and Android, plus React 19.2+ / React Native 0.83+ / Expo SDK 55+ (CI builds the example on Expo SDK 55 / React Native 0.83 / React 19.2, the floor, and on Expo SDK 58 / React Native 0.88 / React 19.3). The iOS pod needs iOS 16.4, the default from SDK 56; on SDK 55 (default 15.1) set `ios.deploymentTarget` to `16.4` with `expo-build-properties`, or autolinking leaves the module out without an error.
 
 No provider, no config plugin and no theme setup. The one optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router (bare React Native apps without `expo` also need its peer `expo-font`).
 
