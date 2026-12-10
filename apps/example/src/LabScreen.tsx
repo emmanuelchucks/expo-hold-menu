@@ -205,7 +205,7 @@ export function LabScreen(): ReactNode {
                 />
                 <HoldMenu.MoreReactions
                   accessibilityLabel="More emoji"
-                  onPress={() => setLog("Modal more emoji fallback")}
+                  onSelect={() => setLog("Modal more emoji fallback")}
                 />
               </HoldMenu.Reactions>
               <HoldMenu.Actions>

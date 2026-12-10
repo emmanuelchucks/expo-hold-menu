@@ -70,7 +70,7 @@ final class HoldMenuEmojiPickerView: HoldMenuPartView {
 }
 
 final class HoldMenuMoreReactionsView: HoldMenuPartView {
-  let onPress = EventDispatcher()
+  let onSelect = EventDispatcher()
   var label = ""
   var rowTestID: String?
 }
@@ -140,7 +140,7 @@ struct HoldMenuSources {
     case .emoji(let emoji):
       emojiPicker?.onSelect(["emoji": emoji])
     case .more:
-      moreReactions?.onPress([:])
+      moreReactions?.onSelect([:])
     }
   }
 }

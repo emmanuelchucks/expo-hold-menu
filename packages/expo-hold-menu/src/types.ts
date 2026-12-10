@@ -94,7 +94,7 @@ export interface HoldMenuEmojiPickerProps {
  */
 export interface HoldMenuMoreReactionsProps extends HoldMenuWebStyleProps {
   /** Runs after the menu has closed. */
-  onPress: () => void;
+  onSelect: () => void;
   /** Localized label for the `+`. */
   accessibilityLabel: string;
   testID?: string | undefined;

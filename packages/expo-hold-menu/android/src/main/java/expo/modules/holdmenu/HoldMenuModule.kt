@@ -75,7 +75,7 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuMoreReactionsView::class) {
       Name("HoldMenuMoreReactionsView")
-      Events("onPress")
+      Events("onSelect")
       Prop("label") { view: HoldMenuMoreReactionsView, label: String? -> view.label = label ?: "" }
       Prop("rowTestID") { view: HoldMenuMoreReactionsView, id: String? -> view.rowTestID = id }
     }

@@ -117,7 +117,7 @@ describe("HoldMenu (web)", () => {
             <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
             <HoldMenu.MoreReactions
               accessibilityLabel="Pick another emoji"
-              onPress={onMorePress}
+              onSelect={onMorePress}
               testID="more-btn"
             />
           </HoldMenu.Reactions>

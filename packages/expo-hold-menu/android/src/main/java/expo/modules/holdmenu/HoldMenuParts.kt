@@ -93,7 +93,7 @@ class HoldMenuEmojiPickerView(context: Context, appContext: AppContext) : HoldMe
 }
 
 class HoldMenuMoreReactionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
-  val onPress by EventDispatcher()
+  val onSelect by EventDispatcher()
   var label = ""
   var rowTestID: String? = null
 }
@@ -183,7 +183,7 @@ class HoldMenuSources(
       is HoldMenuPick.Action -> actions.getOrNull(pick.index)?.onSelect?.invoke(emptyMap<String, Any>())
       is HoldMenuPick.Reaction -> reactions.getOrNull(pick.index)?.onSelect?.invoke(emptyMap<String, Any>())
       is HoldMenuPick.Emoji -> emojiPicker?.onSelect?.invoke(mapOf("emoji" to pick.emoji))
-      HoldMenuPick.More -> moreReactions?.onPress?.invoke(emptyMap<String, Any>())
+      HoldMenuPick.More -> moreReactions?.onSelect?.invoke(emptyMap<String, Any>())
     }
   }
 

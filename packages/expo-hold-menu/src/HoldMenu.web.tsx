@@ -914,7 +914,7 @@ function HoldMenuEmojiPicker(_props: HoldMenuEmojiPickerProps): ReactNode {
 HoldMenuEmojiPicker.displayName = "HoldMenu.EmojiPicker";
 
 function HoldMenuMoreReactions({
-  onPress,
+  onSelect,
   accessibilityLabel,
   testID,
   className,
@@ -931,9 +931,9 @@ function HoldMenuMoreReactions({
       data-testid={testID}
       onClick={() => {
         if (store !== null) {
-          store.closeSync(onPress);
+          store.closeSync(onSelect);
         } else {
-          onPress();
+          onSelect();
         }
       }}
       style={style}

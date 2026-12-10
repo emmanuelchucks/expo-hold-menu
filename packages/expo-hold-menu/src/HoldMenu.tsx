@@ -266,7 +266,7 @@ function HoldMenuEmojiPicker({
 HoldMenuEmojiPicker.displayName = "HoldMenu.EmojiPicker";
 
 function HoldMenuMoreReactions({
-  onPress,
+  onSelect,
   accessibilityLabel,
   testID,
 }: HoldMenuMoreReactionsProps): ReactNode {
@@ -275,8 +275,8 @@ function HoldMenuMoreReactions({
   return (
     <NativeParts.MoreReactions
       label={accessibilityLabel}
-      onPress={() => {
-        onPress();
+      onSelect={() => {
+        onSelect();
       }}
       rowTestID={testID}
     />

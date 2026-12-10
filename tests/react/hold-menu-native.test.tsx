@@ -111,7 +111,7 @@ function Menu({ onReply = () => {}, onCopy = () => {}, onDelete = () => {} }) {
       <HoldMenu.Reactions>
         <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
         <HoldMenu.EmojiPicker accessibilityLabel="More" onSelect={() => {}} />
-        <HoldMenu.MoreReactions accessibilityLabel="More" onPress={() => {}} />
+        <HoldMenu.MoreReactions accessibilityLabel="More" onSelect={() => {}} />
       </HoldMenu.Reactions>
       <HoldMenu.Actions>
         <ReplyItem onSelect={onReply} />
@@ -194,7 +194,7 @@ describe("HoldMenu (native)", () => {
           <HoldMenu.Content>
             <HoldMenu.Reactions>
               <HoldMenu.EmojiPicker accessibilityLabel="More" onSelect={onEmoji} />
-              <HoldMenu.MoreReactions accessibilityLabel="More" onPress={onMore} />
+              <HoldMenu.MoreReactions accessibilityLabel="More" onSelect={onMore} />
             </HoldMenu.Reactions>
             <HoldMenu.Actions>
               <ReplyItem onSelect={() => onReply(version)} />
@@ -216,7 +216,7 @@ describe("HoldMenu (native)", () => {
     fire(container, '[data-part="EmojiPicker"]', "onSelect", { emoji: "🦄" });
     expect(onEmoji).toHaveBeenCalledWith("🦄");
     expect(onMore).not.toHaveBeenCalled();
-    fire(container, '[data-part="MoreReactions"]', "onPress");
+    fire(container, '[data-part="MoreReactions"]');
     expect(onMore).toHaveBeenCalledTimes(1);
   });
 

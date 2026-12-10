@@ -48,7 +48,7 @@ interface NativeParts {
     PartProps & {
       label: string;
       rowTestID?: string | undefined;
-      onPress: () => void;
+      onSelect: () => void;
     }
   >;
   Actions: ComponentType<PartProps & { label?: string | undefined }>;

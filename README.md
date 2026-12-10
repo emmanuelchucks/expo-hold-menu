@@ -48,7 +48,7 @@ function MessageRow({ message, onReact, onReply, onCopy, onDelete }) {
           />
           <HoldMenu.MoreReactions
             accessibilityLabel="More emoji"
-            onPress={() => openCustomEmojiPicker(message.id)}
+            onSelect={() => openCustomEmojiPicker(message.id)}
           />
         </HoldMenu.Reactions>
 
@@ -103,7 +103,7 @@ Single entry point: `expo-hold-menu`.
 | `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Overflow drops trailing unselected reactions first. |
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | Defaults accessibility label to `emoji`. |
 | `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | A `+` that opens the system emoji picker (see below). |
-| `HoldMenu.MoreReactions` | `onPress()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | A `+` that opens your own picker (see below). |
+| `HoldMenu.MoreReactions` | `onSelect()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | A `+` that opens your own picker (see below). |
 | `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Direct `Item` children coalesce into one group. |
 | `HoldMenu.Group` | `className?`, `style?` | Platform draws the separator between groups. |
 | `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` fires after the menu closes and any keyboard is down, so it can focus a composer. |
