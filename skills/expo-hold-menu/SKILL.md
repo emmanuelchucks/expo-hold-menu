@@ -5,14 +5,15 @@ description: Use when building, integrating, or troubleshooting long-press hold 
 
 # expo-hold-menu
 
-Standalone native long-press hold menu for iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) with zero private OS APIs.
+The long-press hold menu on a chat message for iOS (UIKit, Liquid Glass on 26+), Android (Jetpack Compose, Material 3) and Web (React Aria), built from scratch on public APIs.
 
 ## Core model
 
 - **One entry point:** `expo-hold-menu`. No subpaths, no provider, no theme prop, no keyboard adapter.
-- **Three exports:** `HoldMenu` (namespace), `useHoldMenu()`, `dismissHoldMenu()`.
-- **Lazy mounting:** `<HoldMenu.Content>` mounts its children **only while holding/open**. Never wrap items in a function child — write normal components using hooks (`useTranslation()`, context, live timestamps) directly inside `<HoldMenu.Content>`.
-- **Platform appearance:** iOS and Android inherit light/dark mode from the host window/Activity (including `Appearance.setColorScheme`). Web ships zero-specificity `:where([data-hold-menu-*])` CSS defaults following `prefers-color-scheme`; pass `className` or `style` to restyle Web parts.
+- **Three exports:** `HoldMenu` (the parts), `useHoldMenu()`, `dismissHoldMenu()`.
+- **Lazy mounting:** `<HoldMenu.Content>` mounts its children **only while holding/open**. Write normal components with hooks (`useTranslation()`, context, live timestamps) directly inside it; never wrap items in a function child.
+- **Every pick is `onSelect`** (`Reaction`, `EmojiPicker` with the emoji, `MoreReactions`, `Item`). It runs after the menu has closed and any keyboard is down, then `onOpenChange(false)`.
+- **Appearance:** iOS and Android follow the app's light/dark, including `Appearance.setColorScheme`. Web follows the page's CSS `color-scheme`; restyle Web parts with `className` or `style`.
 
 ## Canonical pattern
 
@@ -20,7 +21,11 @@ Standalone native long-press hold menu for iOS (UIKit + Liquid Glass), Android (
 import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 <HoldMenu.Root recyclingKey={message.id} onOpenChange={setOpen}>
-  <HoldMenu.Trigger disabled={isSending}>
+  <HoldMenu.Trigger
+    accessible
+    accessibilityActions={[{ name: "longpress", label: t("showMenu") }]}
+    disabled={isSending}
+  >
     <MessageBubble message={message} />
   </HoldMenu.Trigger>
 
@@ -68,15 +73,15 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 ## Rules & gotchas
 
-- Name the screen-reader action that opens the menu with RN's own `accessibilityActions={[{ name: "longpress", label: t("showMenu") }]}` on `HoldMenu.Trigger`; the Trigger handles `longpress` itself and still calls your `onAccessibilityAction`.
-
 - `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what shrinks, lifts and is captured.
 - Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
-- `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`.
-
-- Pass `recyclingKey={item.id}` on `HoldMenu.Root` inside LegendList, FlashList, or any recycling list so a recycled row cancels an active hold cleanly.
-- The `+`: `HoldMenu.EmojiPicker` (`onSelect(emoji)`) opens the system emoji picker; `HoldMenu.MoreReactions` (`onSelect()`) opens your own. Both need `accessibilityLabel`. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard or with a hardware keyboard; only one `+` shows.
+- `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`. On Web, anchor to a hover pill with `open({ anchorRef })`.
+- `disabled` on the Trigger turns off the user's ways to open (hold, secondary click, `Shift+F10`, the accessibility action, press-shrink) but not `open()`: add it for a menu that opens only from your own button.
+- Pass `recyclingKey={item.id}` on `HoldMenu.Root` in LegendList, FlashList or any recycling list (same name and job as `expo-image`'s): a reused row closes its menu and drops a pick made for the old item.
+- The `+`: `HoldMenu.EmojiPicker` opens the system emoji picker; `HoldMenu.MoreReactions` opens your own. Both require `accessibilityLabel` because the `+` shows no text. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard or with a hardware keyboard; only one `+` shows.
+- Name the screen-reader open action with React Native's own `accessibilityActions={[{ name: "longpress", label }]}` on the Trigger; the Trigger opens the menu on it and still calls your `onAccessibilityAction`. Don't add a Localizable.strings key or a native action yourself.
 - `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`) and children (Web). Don't load an icon font yourself.
-- On Web, attach a hover pill button with `const { open } = useHoldMenu(); open({ anchorRef })`.
-- `onSelect` always fires *after* the overlay has fully closed and any keyboard is dismissed, followed by `onOpenChange(false)`.
+- Don't build what the library decides: the keyboard stays down after a reaction (focus your composer in Reply's `onSelect`), an off-screen reaction isn't scrolled to (scroll in `onSelect` if you want it seen), tapping outside the `+` sheet closes the whole menu, and Android Back closes only the sheet.
+- On Web, light/dark comes from the page's CSS `color-scheme` (`:root { color-scheme: light dark }` follows the OS); there's no `colorScheme` prop.
+- Don't reach for Expo UI's or Zeego's context menu for this: the system menus they wrap can't put a reaction bar beside a lifted custom preview on one press without private APIs.
 - Requires React 19.2+, React Native 0.82+, Expo SDK 55+, and a dev build (not Expo Go) on native.

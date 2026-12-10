@@ -1,12 +1,14 @@
 # expo-hold-menu
 
-A standalone native long-press hold menu for React Native and Expo — lifted item preview, reaction bar, and action list on **iOS** (UIKit + Liquid Glass on iOS 26+), **Android** (Jetpack Compose + Material 3 / Material You), and **Web** (React Aria), using zero private OS APIs.
-
-Built for chat apps and rich lists where the menu needs to feel indistinguishable from the platform: single-clock springs, interactive slide-to-select with stretch physics, native keyboard dismissal and emoji picking, and recycling-list safety out of the box.
+The long-press hold menu on a chat message, for React Native and Expo: the message lifts, a reaction bar sits above it and an action list below, and you can slide your finger straight onto a pick. It draws on each platform's own surfaces: **iOS** (UIKit, Liquid Glass on iOS 26+), **Android** (Jetpack Compose with Material 3 and Material You) and **Web** (React Aria). I built it from scratch on public APIs only: no private UIKit, no reflection, no React Native internals.
 
 ## Why I built this
 
-Every existing React Native hold-menu library I tried broke on at least one of: private UIKit APIs, frozen or janky open animations, tall messages overflowing the screen, Recycler/LegendList/FlashList recycling mid-hold, or React Native keyboard avoidance fighting the `+` emoji keyboard. `expo-hold-menu` owns the full gesture, snapshot, layout, keyboard handoff, and animation pipeline natively on iOS and Android, and renders real React Aria primitives on Web.
+Every hold-menu library I tried for a chat app broke somewhere: private UIKit APIs, frozen or janky open animations, tall messages running off the screen, LegendList or FlashList recycling a row mid-hold, or keyboard avoidance fighting the `+` emoji keyboard. `expo-hold-menu` owns the gesture, the snapshot, the layout, the keyboard handoff and the animation natively on iOS and Android, and renders real React Aria parts on Web.
+
+### Why not the system context menu (Expo UI, Zeego)?
+
+Expo UI's and Zeego's context menus wrap the system menus: `UIContextMenuInteraction` or SwiftUI's `.contextMenu` on iOS, and an anchored dropdown on Android. On iOS those take a preview and a list of actions, but there's no public way to put a reaction bar beside the lifted preview on the same press, or to choose what the preview looks like while it's lifted; libraries that add one reach into UIKit's private views. Android's menus don't lift a preview at all. So this library draws the whole menu itself, with each platform's own materials and motion.
 
 ## Install
 
@@ -20,15 +22,19 @@ No provider, no config plugin and no theme setup. The one optional peer is [`exp
 
 ## Usage
 
-Compose the menu with granular compound parts. `<HoldMenu.Content>` mounts its children **only while a hold is live or the menu is open**, so resting list rows pay zero render cost and wrapper components with hooks (like `useTranslation()` or live permission checks) work naturally.
+Compose the menu from parts. `<HoldMenu.Content>` mounts its children **only while a hold is live or the menu is open**, so resting list rows cost nothing and components with hooks (like `useTranslation()` or a live permission check) work inside it.
 
 ```tsx
 import { HoldMenu } from "expo-hold-menu";
 
 function MessageRow({ message, onReact, onReply, onCopy, onDelete }) {
+  const { t } = useTranslation();
   return (
     <HoldMenu.Root recyclingKey={message.id}>
-      <HoldMenu.Trigger>
+      <HoldMenu.Trigger
+        accessible
+        accessibilityActions={[{ name: "longpress", label: t("Show menu") }]}
+      >
         <MessageBubble message={message} />
       </HoldMenu.Trigger>
 
@@ -43,25 +49,25 @@ function MessageRow({ message, onReact, onReply, onCopy, onDelete }) {
             />
           ))}
           <HoldMenu.EmojiPicker
-            accessibilityLabel="More emoji"
+            accessibilityLabel={t("More emoji")}
             onSelect={(emoji) => onReact(message.id, emoji)}
           />
           <HoldMenu.MoreReactions
-            accessibilityLabel="More emoji"
-            onSelect={() => openCustomEmojiPicker(message.id)}
+            accessibilityLabel={t("More emoji")}
+            onSelect={() => openEmojiSheet(message.id)}
           />
         </HoldMenu.Reactions>
 
         <HoldMenu.Actions>
           <HoldMenu.Group>
             <HoldMenu.Item onSelect={() => onReply(message)}>
-              <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+              <HoldMenu.ItemTitle>{t("Reply")}</HoldMenu.ItemTitle>
               <HoldMenu.ItemIcon sf="arrowshape.turn.up.backward" md="reply">
                 <ReplySvg />
               </HoldMenu.ItemIcon>
             </HoldMenu.Item>
             <HoldMenu.Item onSelect={() => onCopy(message)}>
-              <HoldMenu.ItemTitle>Copy</HoldMenu.ItemTitle>
+              <HoldMenu.ItemTitle>{t("Copy")}</HoldMenu.ItemTitle>
               <HoldMenu.ItemIcon sf="doc.on.doc" md="content_copy">
                 <CopySvg />
               </HoldMenu.ItemIcon>
@@ -70,7 +76,7 @@ function MessageRow({ message, onReact, onReply, onCopy, onDelete }) {
 
           <HoldMenu.Group>
             <HoldMenu.Item destructive onSelect={() => onDelete(message.id)}>
-              <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
+              <HoldMenu.ItemTitle>{t("Delete")}</HoldMenu.ItemTitle>
               <HoldMenu.ItemIcon sf="trash" md="delete">
                 <TrashSvg />
               </HoldMenu.ItemIcon>
@@ -89,30 +95,34 @@ Single entry point: `expo-hold-menu`.
 
 ### Exports
 
-- `HoldMenu` — compound namespace (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `EmojiPicker`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
-- `useHoldMenu()` — returns `{ isOpen, open, close }` inside a `HoldMenu.Root` (the `Trigger` render function and the `Root` ref give the same)
-- `dismissHoldMenu()` — dismisses whichever menu is currently open
+- `HoldMenu`: the parts (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `EmojiPicker`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
+- `useHoldMenu()`: `{ isOpen, open, close }` inside a `HoldMenu.Root` (the `Trigger` render function and the `Root` ref give the same)
+- `dismissHoldMenu()`: closes whichever menu is open
 
 ### Parts
 
 | Part | Props | Notes |
 | --- | --- | --- |
-| `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. Changing `recyclingKey` while pressing or open cancels with a fade, and a pick made for the previous item is dropped rather than sent to the new one. |
+| `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. See `recyclingKey` below. |
 | `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `children: ReactNode \| (({ isOpen, open, close }) => ReactNode)` | A layout wrapper: `style` sizes and places it. Give your bubble its own look (background, border, padding) on the child, which is what shrinks, lifts and is captured. `disabled` turns off the user's ways to open it (hold, secondary click, `Shift+F10`, the accessibility action) and the press-shrink; your own `open()` still works, so a menu can open only from your own button. |
 | `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while holding or open. Empty content cancels silently. |
 | `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Overflow drops trailing unselected reactions first. |
-| `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | Defaults accessibility label to `emoji`. |
+| `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | The label defaults to the emoji, which screen readers name in the user's language. |
 | `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | A `+` that opens the system emoji picker (see below). |
 | `HoldMenu.MoreReactions` | `onSelect()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | A `+` that opens your own picker (see below). |
 | `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Direct `Item` children coalesce into one group. |
-| `HoldMenu.Group` | `className?`, `style?` | Platform draws the separator between groups. |
-| `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` fires after the menu closes and any keyboard is down, so it can focus a composer. |
+| `HoldMenu.Group` | `className?`, `style?` | The platform draws the separator between groups. |
+| `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` runs after the menu has closed and any keyboard is down, so it can focus a composer. |
 | `HoldMenu.ItemTitle` | `children` (text), `className?`, `style?` | Required inside `Item`. Plain text, since iOS and Android draw it natively. |
 | `HoldMenu.ItemIcon` | `sf?` (SF Symbol), `md?` (Material Symbol), `children?` (Web node), `className?`, `style?` | Each platform draws its own symbol set, tinted to match the row. Directional `md` symbols such as `reply` flip in right-to-left layouts. |
 
 Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`, `EmojiPicker` and `MoreReactions` in `Reactions`, and so on); a misplaced part throws an error naming where it belongs.
 
-On Web, every menu part accepts `className` and `style`. Default styles are injected with zero-specificity `:where([data-hold-menu-*])` selectors following `prefers-color-scheme`, so Tailwind or plain CSS classes override them without `!important`. On iOS and Android, `className` and `style` on menu parts are ignored — the platform renders the menu and inherits appearance from the host window/Activity (including `Appearance.setColorScheme`).
+Every pick (`Reaction`, `EmojiPicker`, `MoreReactions`, `Item`) is an `onSelect`, and runs after the menu has closed, followed by `onOpenChange(false)`.
+
+### `recyclingKey`
+
+The same name and job as [`expo-image`'s](https://docs.expo.dev/versions/latest/sdk/image/#recyclingkey): in a list that reuses row views for other items (LegendList, FlashList), pass the item's id. When the row is reused for another item while its menu is pressing or open, the menu closes with a fade, the row shows the new item at once, and a pick made for the old item is dropped rather than sent to the new one.
 
 ### The `+` button
 
@@ -124,16 +134,37 @@ On Web, every menu part accepts `className` and `style`. Default styles are inje
 | `MoreReactions` | Your picker | Your picker | Your picker | Your picker |
 | Both | Emoji keyboard | Your picker | Picker sheet | Your picker |
 
-### Programmatic anchoring on Web (`open({ anchorRef })`)
+Both `+` parts require `accessibilityLabel`: the `+` shows no text, so a screen reader has nothing else to say (React Aria requires a label on icon-only buttons for the same reason).
 
-For desktop hover pills (like Slack/Discord/WhatsApp Web), call `useHoldMenu().open({ anchorRef })` with a ref to the pill button. On native, `anchorRef` is ignored and the menu lifts the trigger.
+### Opening it yourself
 
-## Platform behavior
+`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button.
 
-- **iOS:** 0.4 s / 10 pt hold, 150 ms rest-before-shrink delay (size-clamped on tall bubbles), secondary-click touch-down cancellation, haptic on lift, interactive slide-to-select with stretch physics, iOS 26+ Liquid Glass (`UIGlassEffect`) with dim scrim and pre-26 `UIBlurEffect`, native keyboard dismissal before capture, native root-snapshot shield during `+` emoji keyboard, VoiceOver escape and focus restore.
-- **Android:** System long-press timeout and touch slop, accessibility focus restore, inner container so user `style.transform` never conflicts, native `OnBackPressedCallback` (works inside RN `<Modal>` and dismisses the emoji sheet before the menu), Material 3 scrim (32%) + Material You dynamic colors on Android 12+ (standard M3 baseline on API 26–30), Material Symbols drawn by `expo-symbols` (a missing `expo-symbols` logs one warning in development and leaves the icon out), bounded `HardwareRenderer` strip capture + `SurfaceView` `PixelCopy` compositing, native IME dismissal before capture.
-- **Web:** React Aria `useContextMenu` (right-click, Ctrl+click, Ctrl+Enter, `Shift+F10` / `ContextMenu` when the trigger is focusable via `tabIndex={0}`, mobile long press) on a single React Native Web `View` trigger (preserving all RN styles, desktop text selection, and link clicks), 150 ms touch-only rest-before-shrink, zero-specificity `:where()` CSS defaults.
-- **How content reaches native:** On iOS and Android, `<HoldMenu.Content>` mounts when a hold starts and each part renders as a native view, so React keeps order, conditional items and `<Suspense>` as written. The menu presents once that content has mounted (after anything suspending inside it resolves) and shows it as it was at that moment.
+## Behaviour
+
+These follow what the platforms' own menus and the big chat apps do, so the library has no option for them:
+
+- Holding a message puts the keyboard down before the menu opens, and it stays down after a reaction. A pick runs after the keyboard is down, so Reply can bring it back by focusing your composer in its `onSelect`.
+- Reacting to a message whose bottom is off-screen doesn't scroll the list, as in WhatsApp, Telegram, Google Messages and iMessage. If you want the new reaction seen, scroll to it in your `onSelect`.
+- Tapping outside the `+` emoji sheet closes the whole menu, on iOS and Android. On Android, Back or dragging the sheet down closes only the sheet, back to the menu, as Android's sheets do.
+- A tall message lifts showing its start, faded where it's cut.
+
+## Accessibility
+
+- **Opening the menu:** the `Trigger` handles React Native's own `longpress` accessibility action. Name it in the user's language with `accessibilityActions={[{ name: "longpress", label: t("Show menu") }]}`; your own `onAccessibilityAction` still runs. Unnamed, Android's TalkBack offers its own long-press action in the user's language, and on iOS VoiceOver users open the menu with a double-tap and hold. Make the bubble one element with `accessible`, as chat apps do. On Web, the browser's context-menu command opens it (`Shift+F10`, the `ContextMenu` key, or VoiceOver's Control-Option-Shift-M), when the trigger is focusable with `tabIndex={0}`.
+- **Labels:** `EmojiPicker` and `MoreReactions` require `accessibilityLabel` (see above). A `Reaction` is announced by its emoji. Focus returns to the message when the menu closes.
+
+## Appearance
+
+- **iOS and Android** draw the menu with the system's own materials and follow the app's light or dark, including `Appearance.setColorScheme`. `className` and `style` on menu parts are ignored there.
+- **Web** follows your page's CSS [`color-scheme`](https://developer.mozilla.org/docs/Web/CSS/color-scheme), as the browser's own controls do: declare `:root { color-scheme: light dark }` to follow the OS, and set `light` or `dark` when the user picks one in your app. Every menu part takes `className` and `style`; the defaults sit in `@layer base` under zero-specificity `:where([data-hold-menu-*])` selectors, so Tailwind or plain CSS classes win without `!important`.
+
+## Platform details
+
+- **iOS:** 0.4 s / 10 pt hold, 150 ms rest before the press-shrink (size-clamped on tall bubbles), secondary click on iPad, haptic on lift, slide-to-select with iOS's stretch, Liquid Glass (`UIGlassEffect`) on iOS 26+ and `UIBlurEffect` before, keyboard put down before the snapshot, the screen behind frozen while the `+` emoji keyboard is up, VoiceOver escape and focus restore.
+- **Android:** the system's long-press timeout and touch slop, an inner container so your `style.transform` never conflicts, `OnBackPressedCallback` (works inside React Native's `<Modal>` and closes the emoji sheet before the menu), Material 3's 32% scrim and Material You colours on Android 12+ (the Material 3 baseline on API 26–30), Material Symbols drawn by `expo-symbols` (without it, development logs one warning and the icon is left out), `HardwareRenderer` strip capture with `SurfaceView` `PixelCopy` compositing, keyboard put down before capture.
+- **Web:** React Aria's `useContextMenu` (right-click, Ctrl+click, Ctrl+Enter, `Shift+F10` / `ContextMenu`, mobile long press) on a single React Native Web `View` trigger (keeping its React Native styles, desktop text selection and link clicks), a 150 ms touch-only rest before the press-shrink.
+- **How content reaches native:** on iOS and Android, `<HoldMenu.Content>` mounts when a hold starts and each part renders as a native view, so React keeps order, conditional items and `<Suspense>` as written. The menu opens once that content has mounted (after anything suspending inside it resolves) and shows it as it was at that moment.
 
 ## License
 
