@@ -73,7 +73,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 ## Rules & gotchas
 
-- `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what the press scales, the menu lifts and the snapshot captures.
+- `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, the part that's pressed, lifted and captured.
 - Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
 - `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`. On Web, anchor to a hover pill with `open({ anchorRef })`.
 - `disabled` on the Trigger turns off the user's ways to open (hold, secondary click, `Shift+F10`, the accessibility action, press feedback) but not `open()`: add it for a menu that opens only from your own button.

@@ -47,7 +47,7 @@ export interface HoldMenuRootProps {
 
 /**
  * A layout wrapper around your message: `style` sizes and places it. Put the bubble's own look
- * (background, border, padding) on your child, which is what the press scales, the menu lifts and the snapshot captures.
+ * (background, border, padding) on your child, the part that's pressed, lifted and captured.
  */
 export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
   /**
