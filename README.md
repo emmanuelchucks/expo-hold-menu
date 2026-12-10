@@ -122,7 +122,7 @@ Every pick (`Reaction`, `EmojiPicker`, `MoreReactions`, `Item`) is an `onSelect`
 
 ### `recyclingKey`
 
-The same name and job as [`expo-image`'s](https://docs.expo.dev/versions/latest/sdk/image/#recyclingkey): in a list that reuses row views for other items (LegendList, FlashList), pass the item's id. When the row is reused for another item while its menu is pressing or open, the menu closes with a fade, the row shows the new item at once, and a pick made for the old item is dropped rather than sent to the new one.
+The same name, type (`string | null`) and job as [`expo-image`'s](https://docs.expo.dev/versions/latest/sdk/image/#recyclingkey): in a list that reuses row views for other items (LegendList, FlashList), pass the item's id. When the row is reused for another item while its menu is pressing or open, the menu closes with a fade, the row shows the new item at once, and a pick made for the old item is dropped rather than sent to the new one.
 
 ### The `+` button
 
@@ -148,16 +148,19 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
 - Reacting to a message whose bottom is off-screen doesn't scroll the list, as in WhatsApp, Telegram, Google Messages and iMessage. If you want the new reaction seen, scroll to it in your `onSelect`.
 - Tapping outside the `+` emoji sheet closes the whole menu, on iOS and Android. On Android, Back or dragging the sheet down closes only the sheet, back to the menu, as Android's sheets do.
 - A tall message lifts showing its start, faded where it's cut.
+- One menu is open at a time. Opening another, from a hold or your own `open()`, ends the open one at once: a pick already made in it runs, its `onOpenChange(false)` fires, then the new menu opens.
 
 ## Accessibility
 
-- **Opening the menu:** the `Trigger` handles React Native's own `longpress` accessibility action. Name it in the user's language with `accessibilityActions={[{ name: "longpress", label: t("Show menu") }]}`; your own `onAccessibilityAction` still runs. Unnamed, Android's TalkBack offers its own long-press action in the user's language, and on iOS VoiceOver users open the menu with a double-tap and hold. Make the bubble one element with `accessible`, as chat apps do. On Web, the browser's context-menu command opens it (`Shift+F10`, the `ContextMenu` key, or VoiceOver's Control-Option-Shift-M), when the trigger is focusable with `tabIndex={0}`.
+- **Opening the menu:** the `Trigger` handles React Native's own `longpress` accessibility action. Name it in the user's language with `accessibilityActions={[{ name: "longpress", label: t("Show menu") }]}`; your own `onAccessibilityAction` still runs. Unnamed, Android's TalkBack offers its own long-press action in the user's language, and on iOS VoiceOver users open the menu with a double-tap and hold. On Web, the browser's context-menu command opens it (`Shift+F10`, the `ContextMenu` key, or VoiceOver's Control-Option-Shift-M), when the trigger is focusable with `tabIndex={0}`.
+- **A chat bubble is one element:** put `accessible` on its `Trigger`, as chat apps do, so VoiceOver and TalkBack read the bubble in one stop and offer its actions (VoiceOver offers a custom action only on an element, not on what's inside one). VoiceOver then can't reach a link inside the bubble, so offer each one ("Read more", a URL) as another entry in the same `accessibilityActions` and handle it in `onAccessibilityAction`; the example's chat does this.
+- **A card with its own controls** (a player, a poll, several buttons) leaves `accessible` off, so each control stays reachable. A double-tap and hold anywhere on it still opens the menu with VoiceOver and TalkBack.
 - **Labels:** `EmojiPicker` and `MoreReactions` require `accessibilityLabel` (see above). A `Reaction` is announced by its emoji. Focus returns to the message when the menu closes.
 
 ## Appearance
 
 - **iOS and Android** draw the menu with the system's own materials and follow the app's light or dark, including `Appearance.setColorScheme`. `className` and `style` on menu parts are ignored there.
-- **Web** follows your page's CSS [`color-scheme`](https://developer.mozilla.org/docs/Web/CSS/color-scheme), as the browser's own controls do: declare `:root { color-scheme: light dark }` to follow the OS, and set `light` or `dark` when the user picks one in your app. Every menu part takes `className` and `style`; the defaults sit in `@layer base` under zero-specificity `:where([data-hold-menu-*])` selectors, so Tailwind or plain CSS classes win without `!important`.
+- **Web** follows your page's light or dark, read where the trigger sits each time the menu opens: a [`color-scheme`](https://developer.mozilla.org/docs/Web/CSS/color-scheme) of `light` or `dark` you declare wins; then a `dark` or `light` class or `data-theme` on an ancestor, as Tailwind and shadcn apps use; then the OS, so a page that declares none, like a stock Expo Web app, follows the system as React Native Web's `useColorScheme()` does. Every menu part takes `className` and `style`; the defaults sit in `@layer base` under zero-specificity `:where([data-hold-menu-*])` selectors, so Tailwind or plain CSS classes win without `!important`. The `Trigger` is a React Native `View` on Web too, styled with `style` (or `className` through NativeWind or Uniwind).
 
 ## Platform details
 

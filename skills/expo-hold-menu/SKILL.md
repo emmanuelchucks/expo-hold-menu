@@ -13,7 +13,7 @@ The long-press hold menu on a chat message for iOS (UIKit, Liquid Glass on 26+),
 - **Three exports:** `HoldMenu` (the parts), `useHoldMenu()`, `dismissHoldMenu()`.
 - **Lazy mounting:** `<HoldMenu.Content>` mounts its children **only while holding/open**. Write normal components with hooks (`useTranslation()`, context, live timestamps) directly inside it; never wrap items in a function child.
 - **Every pick is `onSelect`** (`Reaction`, `EmojiPicker` with the emoji, `MoreReactions`, `Item`). It runs after the menu has closed and any keyboard is down, then `onOpenChange(false)`.
-- **Appearance:** iOS and Android follow the app's light/dark, including `Appearance.setColorScheme`. Web follows the page's CSS `color-scheme`; restyle Web parts with `className` or `style`.
+- **Appearance:** iOS and Android follow the app's light/dark, including `Appearance.setColorScheme`. Web follows the page's declared `color-scheme`, then a `dark`/`light` class or `data-theme`, then the OS; restyle Web menu parts with `className` or `style`.
 
 ## Canonical pattern
 
@@ -77,11 +77,14 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
 - `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`. On Web, anchor to a hover pill with `open({ anchorRef })`.
 - `disabled` on the Trigger turns off the user's ways to open (hold, secondary click, `Shift+F10`, the accessibility action, press-shrink) but not `open()`: add it for a menu that opens only from your own button.
-- Pass `recyclingKey={item.id}` on `HoldMenu.Root` in LegendList, FlashList or any recycling list (same name and job as `expo-image`'s): a reused row closes its menu and drops a pick made for the old item.
+- Pass `recyclingKey={item.id}` on `HoldMenu.Root` in LegendList, FlashList or any recycling list (same name, `string | null` type and job as `expo-image`'s): a reused row closes its menu and drops a pick made for the old item.
 - The `+`: `HoldMenu.EmojiPicker` opens the system emoji picker; `HoldMenu.MoreReactions` opens your own. Both require `accessibilityLabel` because the `+` shows no text. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard or with a hardware keyboard; only one `+` shows.
 - Name the screen-reader open action with React Native's own `accessibilityActions={[{ name: "longpress", label }]}` on the Trigger; the Trigger opens the menu on it and still calls your `onAccessibilityAction`. Don't add a Localizable.strings key or a native action yourself.
+- A chat bubble's Trigger takes `accessible` (one stop for screen readers; VoiceOver offers actions only on an element). Put links inside the bubble ("Read more", a URL) in the same `accessibilityActions` and handle them in `onAccessibilityAction`, since VoiceOver can't reach them then. A card with its own controls (player, poll, buttons) leaves `accessible` off.
+- On Web, `Shift+F10` and the `ContextMenu` key open the menu only from a focusable Trigger: pass `tabIndex={0}`.
 - `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`) and children (Web). Don't load an icon font yourself.
 - Don't build what the library decides: the keyboard stays down after a reaction (focus your composer in Reply's `onSelect`), an off-screen reaction isn't scrolled to (scroll in `onSelect` if you want it seen), tapping outside the `+` sheet closes the whole menu, and Android Back closes only the sheet.
-- On Web, light/dark comes from the page's CSS `color-scheme` (`:root { color-scheme: light dark }` follows the OS); there's no `colorScheme` prop.
+- On Web, light/dark is read each time the menu opens: a declared `color-scheme` of `light` or `dark`, then a `dark`/`light` class or `data-theme` on an ancestor, then the OS. There's no `colorScheme` prop.
+- Only one menu is open at a time; opening another ends the open one at once (its pick and `onOpenChange(false)` first). Don't track or close the previous menu yourself.
 - Don't reach for Expo UI's or Zeego's context menu for this: the system menus they wrap can't put a reaction bar beside a lifted custom preview on one press without private APIs.
 - Requires React 19.2+, React Native 0.82+, Expo SDK 55+, and a dev build (not Expo Go) on native.
