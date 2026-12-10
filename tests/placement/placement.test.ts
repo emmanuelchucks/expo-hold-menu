@@ -5,18 +5,43 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import {
-  unstable_computeHoldMenuPlacement,
-  unstable_createSlideScrubber,
-  unstable_rectContains,
-  unstable_snap,
-} from "./oracle";
-import type {
-  HoldMenuArrangement,
-  HoldMenuPlacement,
-  HoldMenuPlacementInput,
-  HoldMenuRect,
-} from "./oracle";
+
+// Placement and the slide state machine are written twice, in Swift and Kotlin; these tests run both
+// on the same inputs, require them to agree, and check the result's invariants and pinned answers.
+
+interface HoldMenuRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface HoldMenuSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+type HoldMenuArrangement = "keep" | "shift" | "beside" | "shrink" | "cut";
+
+interface HoldMenuPlacement {
+  readonly arrangement: HoldMenuArrangement;
+  readonly copy: HoldMenuRect;
+  readonly scale: number;
+  readonly bar: HoldMenuRect | null;
+  readonly actions: HoldMenuRect | null;
+  readonly viewport: HoldMenuRect;
+  readonly clip: HoldMenuRect;
+}
+
+interface HoldMenuPlacementInput {
+  readonly window: HoldMenuSize;
+  readonly safe: { readonly top: number; readonly left: number; readonly bottom: number; readonly right: number };
+  readonly copy: HoldMenuRect;
+  readonly bar: HoldMenuSize | null;
+  readonly actions: HoldMenuSize | null;
+  readonly alignRight: boolean;
+  readonly options?: { readonly pixelScale?: number };
+}
 
 const root = join(import.meta.dirname, "../..");
 const swiftSources = [
@@ -101,12 +126,11 @@ function parsePlacement(line: string): HoldMenuPlacement {
   return {
     arrangement: parts[0] as HoldMenuArrangement,
     scale: Number(parts[1]),
-    boundedCapture: parts[2] === "1",
-    copy: parseRect(parts[3] ?? "none")!,
-    bar: parseRect(parts[4] ?? "none"),
-    actions: parseRect(parts[5] ?? "none"),
-    viewport: parseRect(parts[6] ?? "none")!,
-    clip: parseRect(parts[7] ?? "none")!,
+    copy: parseRect(parts[2] ?? "none")!,
+    bar: parseRect(parts[3] ?? "none"),
+    actions: parseRect(parts[4] ?? "none"),
+    viewport: parseRect(parts[5] ?? "none")!,
+    clip: parseRect(parts[6] ?? "none")!,
   };
 }
 
@@ -126,7 +150,6 @@ function placementsMatch(a: HoldMenuPlacement, b: HoldMenuPlacement): string[] {
   const errs: string[] = [];
   if (a.arrangement !== b.arrangement) errs.push(`arrangement ${a.arrangement} != ${b.arrangement}`);
   if (Math.abs(a.scale - b.scale) > 0.001) errs.push(`scale ${a.scale} != ${b.scale}`);
-  if (a.boundedCapture !== b.boundedCapture) errs.push(`boundedCapture mismatch`);
   if (!rectClose(a.copy, b.copy)) errs.push(`copy mismatch`);
   if (!rectClose(a.bar, b.bar)) errs.push(`bar mismatch`);
   if (!rectClose(a.actions, b.actions)) errs.push(`actions mismatch`);
@@ -169,47 +192,125 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
   if (p.bar !== null && p.actions !== null && overlaps(p.bar, p.actions)) {
     errs.push("bar overlaps actions");
   }
+  // Order: the bar sits above the copy; the actions sit below it, or beside it on the trigger's own side.
+  if (p.bar !== null && p.bar.y + p.bar.height > p.copy.y + 0.01) errs.push("bar not above copy");
+  if (p.actions !== null && p.arrangement !== "beside" && p.actions.y < p.copy.y + p.copy.height - 0.01) {
+    errs.push("actions not below copy");
+  }
+  if (p.actions !== null && p.arrangement === "beside") {
+    const besideOk = input.alignRight
+      ? p.actions.x + p.actions.width <= p.copy.x + 0.01
+      : p.actions.x >= p.copy.x + p.copy.width - 0.01;
+    if (!besideOk) errs.push("actions on the wrong side of copy");
+  }
   if (p.scale > 1.001 || p.scale <= 0) errs.push(`invalid scale ${p.scale}`);
   if (input.bar === null && p.bar !== null) errs.push("bar created when omitted");
   if (input.actions === null && p.actions !== null) errs.push("actions created when omitted");
   return errs;
 }
 
-describe("deterministic snap() across Swift, Kotlin, and TypeScript", () => {
-  const cases: Array<[number, number]> = [
-    [0, 1],
-    [0, 2],
-    [0, 3],
-    [0.5, 1],
-    [-0.5, 1],
-    [1.5, 1],
-    [-1.5, 1],
-    [2.5, 1],
-    [-2.5, 1],
-    [10.25, 2],
-    [-10.25, 2],
-    [10.75, 2],
-    [-10.75, 2],
-    [100.5, 2],
-    [100.5, 3],
-    [33.1666667, 3],
-    [42.190476, 2.625],
-    [-0.0001, 2],
+describe("deterministic snap() in Swift and Kotlin", () => {
+  // Rounds half away from zero at the given pixel scale.
+  const cases: Array<[number, number, number]> = [
+    [0, 1, 0],
+    [0, 2, 0],
+    [0, 3, 0],
+    [0.5, 1, 1],
+    [-0.5, 1, -1],
+    [1.5, 1, 2],
+    [-1.5, 1, -2],
+    [2.5, 1, 3],
+    [-2.5, 1, -3],
+    [10.25, 2, 10.5],
+    [-10.25, 2, -10.5],
+    [10.75, 2, 11],
+    [-10.75, 2, -11],
+    [100.5, 2, 100.5],
+    [100.5, 3, 100.666667],
+    [33.1666667, 3, 33.333333],
+    [42.190476, 2.625, 42.285714],
+    [-0.0001, 2, 0],
   ];
 
   it("produces identical half-away-from-zero results on exact .5 ties", () => {
     const lines = cases.map(([v, s]) => `N ${v} ${s}`);
     const { swift, kotlin } = runNativeTwins(lines);
-    cases.forEach(([v, s], i) => {
-      const tsVal = unstable_snap(v, s);
-      expect(Math.abs(Number(swift[i]) - tsVal)).toBeLessThanOrEqual(1e-5);
-      expect(Math.abs(Number(kotlin[i]) - tsVal)).toBeLessThanOrEqual(1e-5);
+    cases.forEach(([, , expected], i) => {
+      expect(Math.abs(Number(swift[i]) - expected)).toBeLessThanOrEqual(1e-5);
       expect(swift[i]).toBe(kotlin[i]);
     });
   });
 });
 
-describe("placement differential suite (Swift, Kotlin, TypeScript)", () => {
+describe("place() pinned answers, one per arrangement and side", () => {
+  // Worked out by hand from the rules (gap 8, margin 8, minScale 0.55, no pixel snapping), so a
+  // mistake made the same way in Swift and Kotlin can't pass on agreement alone.
+  const phone = { window: { width: 390, height: 844 }, safe: { top: 59, left: 0, bottom: 34, right: 0 } };
+  const landscape = { window: { width: 844, height: 390 }, safe: { top: 0, left: 59, bottom: 16, right: 59 } };
+  const bar = { width: 300, height: 50 };
+  const actions = { width: 250, height: 200 };
+  const r = (x: number, y: number, width: number, height: number): HoldMenuRect => ({ x, y, width, height });
+  const cases: Array<{
+    name: string;
+    input: HoldMenuPlacementInput;
+    out: Pick<HoldMenuPlacement, "arrangement" | "scale" | "copy" | "bar" | "actions">;
+  }> = [
+    {
+      name: "keep, their message",
+      input: { ...phone, copy: r(16, 300, 200, 60), bar, actions, alignRight: false },
+      out: { arrangement: "keep", scale: 1, copy: r(16, 300, 200, 60), bar: r(16, 242, 300, 50), actions: r(16, 368, 250, 200) },
+    },
+    {
+      name: "keep, my message: bar and actions end at the copy's right edge",
+      input: { ...phone, copy: r(174, 300, 200, 60), bar, actions, alignRight: true },
+      out: { arrangement: "keep", scale: 1, copy: r(174, 300, 200, 60), bar: r(74, 242, 300, 50), actions: r(124, 368, 250, 200) },
+    },
+    {
+      name: "shift up from the bottom so the actions fit",
+      input: { ...phone, copy: r(16, 700, 200, 60), bar, actions, alignRight: false },
+      out: { arrangement: "shift", scale: 1, copy: r(16, 534, 200, 60), bar: r(16, 476, 300, 50), actions: r(16, 602, 250, 200) },
+    },
+    {
+      name: "shrink a tall copy to fill the room between bar and actions",
+      input: { ...phone, copy: r(16, 100, 200, 670), bar, actions, alignRight: false },
+      out: { arrangement: "shrink", scale: 0.7, copy: r(16, 125, 140, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
+    },
+    {
+      name: "cut a copy too tall to shrink, showing its start at minScale",
+      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false },
+      out: { arrangement: "cut", scale: 0.55, copy: r(16, 125, 110, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
+    },
+    {
+      name: "beside in landscape, their message: actions to the right",
+      input: { ...landscape, copy: r(87, 100, 200, 375), bar, actions, alignRight: false },
+      out: { arrangement: "beside", scale: 0.8, copy: r(87, 66, 160, 300), bar: r(87, 8, 300, 50), actions: r(255, 66, 250, 200) },
+    },
+    {
+      name: "beside in landscape, my message: actions to the left",
+      input: { ...landscape, copy: r(557, 100, 200, 375), bar, actions, alignRight: true },
+      out: { arrangement: "beside", scale: 0.8, copy: r(597, 66, 160, 300), bar: r(457, 8, 300, 50), actions: r(339, 66, 250, 200) },
+    },
+  ];
+
+  it("Swift and Kotlin both give each pinned answer", () => {
+    const { swift, kotlin } = runNativeTwins(cases.map(({ input }) => placementLine(input)));
+    cases.forEach(({ name, out }, i) => {
+      for (const [twin, lines] of [["swift", swift], ["kotlin", kotlin]] as const) {
+        const got = parsePlacement(lines[i]!);
+        const wrong = [
+          got.arrangement !== out.arrangement && `arrangement ${got.arrangement}`,
+          Math.abs(got.scale - out.scale) > 1e-9 && `scale ${got.scale}`,
+          !rectClose(got.copy, out.copy, 1e-6) && `copy ${JSON.stringify(got.copy)}`,
+          !rectClose(got.bar, out.bar, 1e-6) && `bar ${JSON.stringify(got.bar)}`,
+          !rectClose(got.actions, out.actions, 1e-6) && `actions ${JSON.stringify(got.actions)}`,
+        ].filter(Boolean);
+        expect(wrong, `${twin}: ${name}`).toStrictEqual([]);
+      }
+    });
+  });
+});
+
+describe("placement differential suite (Swift vs Kotlin)", () => {
   const windows = [
     { name: "se", w: 320, h: 568, safe: { top: 20, left: 0, bottom: 0, right: 0 } },
     { name: "phone", w: 390, h: 844, safe: { top: 59, left: 0, bottom: 34, right: 0 } },
@@ -294,7 +395,7 @@ describe("placement differential suite (Swift, Kotlin, TypeScript)", () => {
 
   const allCases = [...sweep, ...edgeCases];
 
-  it(`agrees within ${TOLERANCE} pt across Swift, Kotlin, and TypeScript for all ${allCases.length} matrix cases and exercises all 5 arrangements`, () => {
+  it(`agrees within ${TOLERANCE} pt between Swift and Kotlin for all ${allCases.length} matrix cases and exercises all 5 arrangements`, () => {
     const lines = allCases.map(placementLine);
     const { swift, kotlin } = runNativeTwins(lines);
     expect(swift).toHaveLength(allCases.length);
@@ -306,17 +407,14 @@ describe("placement differential suite (Swift, Kotlin, TypeScript)", () => {
 
     for (let i = 0; i < allCases.length; i++) {
       const input = allCases[i]!;
-      const tsP = unstable_computeHoldMenuPlacement(input);
       const swP = parsePlacement(swift[i]!);
       const ktP = parsePlacement(kotlin[i]!);
-      seen.add(tsP.arrangement);
+      seen.add(swP.arrangement);
 
-      const swDiff = placementsMatch(tsP, swP);
-      const ktDiff = placementsMatch(tsP, ktP);
-      if (swDiff.length > 0) mismatches.push(`case ${i} swift: ${swDiff.join(", ")}`);
-      if (ktDiff.length > 0) mismatches.push(`case ${i} kotlin: ${ktDiff.join(", ")}`);
+      const diff = placementsMatch(swP, ktP);
+      if (diff.length > 0) mismatches.push(`case ${i}: ${diff.join(", ")}`);
 
-      const inv = checkInvariants(input, tsP);
+      const inv = checkInvariants(input, swP);
       if (inv.length > 0) invariantErrors.push(`case ${i}: ${inv.join(", ")}`);
     }
 
@@ -325,7 +423,7 @@ describe("placement differential suite (Swift, Kotlin, TypeScript)", () => {
     expect([...seen].sort()).toStrictEqual(["beside", "cut", "keep", "shift", "shrink"]);
   });
 
-  it("matches Swift, Kotlin, and TypeScript on 400 fast-check fuzzed layouts", () => {
+  it("matches between Swift and Kotlin on 400 fast-check fuzzed layouts", () => {
     const samples = fc.sample(
       fc.record({
         window: fc.record({
@@ -377,78 +475,43 @@ describe("placement differential suite (Swift, Kotlin, TypeScript)", () => {
     const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));
     const diffs: string[] = [];
     for (let i = 0; i < inputs.length; i++) {
-      const tsP = unstable_computeHoldMenuPlacement(inputs[i]!);
       const swP = parsePlacement(swift[i]!);
       const ktP = parsePlacement(kotlin[i]!);
-      const swErr = placementsMatch(tsP, swP);
-      const ktErr = placementsMatch(tsP, ktP);
-      if (swErr.length > 0 || ktErr.length > 0) {
-        diffs.push(`fuzz #${i}: sw=[${swErr.join(",")}] kt=[${ktErr.join(",")}]`);
-      }
-      const inv = checkInvariants(inputs[i]!, tsP);
+      const diff = placementsMatch(swP, ktP);
+      if (diff.length > 0) diffs.push(`fuzz #${i}: ${diff.join(",")}`);
+      const inv = checkInvariants(inputs[i]!, swP);
       if (inv.length > 0) diffs.push(`fuzz #${i} inv: ${inv.join(",")}`);
     }
     expect(diffs.slice(0, 10)).toStrictEqual([]);
   });
 });
 
-describe("slide scrubber state machine (Swift, Kotlin, TypeScript)", () => {
-  const boxes = [
-    { id: "emoji:👍", rect: { x: 20, y: 100, width: 48, height: 48 } },
-    { id: "action:reply", rect: { x: 20, y: 260, width: 250, height: 44 } },
-    { id: "action:copy", rect: { x: 20, y: 304, width: 250, height: 44 } },
-  ];
-  const boxSpec = boxes
-    .map((b) => `${b.id}=${b.rect.x},${b.rect.y},${b.rect.width},${b.rect.height}`)
-    .join(";");
+describe("slide scrubber state machine (Swift vs Kotlin)", () => {
+  const boxSpec = "emoji:👍=20,100,48,48;action:reply=20,260,250,44;action:copy=20,304,250,44";
 
   const cases = [
-    { name: "still finger stays open", start: [40, 200], steps: ["M:44,203", "E:44,203"] },
+    { name: "still finger stays open", start: [40, 200], steps: ["M:44,203", "E:44,203"], out: "0:none stayOpen" },
     {
       name: "slide onto emoji and release picks emoji",
       start: [40, 200],
       steps: ["M:40,120", "E:40,120"],
+      out: "1:emoji:👍 pick:emoji:👍",
     },
     {
       name: "slide across actions then off stays open",
       start: [40, 200],
       steps: ["M:80,280", "M:80,320", "M:350,320", "E:350,320"],
+      out: "1:action:reply 1:action:copy 1:none stayOpen",
     },
-    {
-      name: "cancel over action stays open",
-      start: [40, 200],
-      steps: ["M:80,280", "C"],
-    },
+    { name: "cancel over action stays open", start: [40, 200], steps: ["M:80,280", "C"], out: "1:action:reply stayOpen" },
   ];
 
-  it("produces identical transitions in Swift, Kotlin, and TypeScript", () => {
+  it("produces the same transitions in Swift and Kotlin", () => {
     const lines = cases.map((c) => `S ${c.start[0]} ${c.start[1]} | ${boxSpec} | ${c.steps.join(" ")}`);
     const { swift, kotlin } = runNativeTwins(lines);
-
     cases.forEach((c, i) => {
-      const itemAt = (pt: { x: number; y: number }) =>
-        boxes.find((b) => unstable_rectContains(b.rect, pt))?.id ?? null;
-      const scrubber = unstable_createSlideScrubber({ x: c.start[0]!, y: c.start[1]! });
-      const tsOut: string[] = [];
-      for (const step of c.steps) {
-        if (step === "C") {
-          const end = scrubber.cancel();
-          tsOut.push(end.kind === "pick" ? `pick:${end.id}` : "stayOpen");
-        } else {
-          const [kind, coords] = step.split(":");
-          const [x = 0, y = 0] = (coords ?? "").split(",").map(Number);
-          if (kind === "M") {
-            const changed = scrubber.move({ x, y }, itemAt);
-            tsOut.push(`${changed ? "1" : "0"}:${scrubber.over() ?? "none"}`);
-          } else if (kind === "E") {
-            const end = scrubber.end({ x, y }, itemAt);
-            tsOut.push(end.kind === "pick" ? `pick:${end.id}` : "stayOpen");
-          }
-        }
-      }
-      const tsLine = tsOut.join(" ");
-      expect(swift[i]).toBe(tsLine);
-      expect(kotlin[i]).toBe(tsLine);
+      expect(swift[i], c.name).toBe(c.out);
+      expect(kotlin[i], c.name).toBe(c.out);
     });
   });
 });

@@ -1,7 +1,7 @@
 import Foundation
 
 // Pure placement geometry, deterministic pixel snapping, and slide-to-pick state machine.
-// Foundation-only so Linux CI compiles and differential-tests this alongside the Kotlin and TS twins.
+// Foundation-only so Linux CI compiles and tests this against its Kotlin twin.
 
 public struct HoldMenuPoint: Equatable, Sendable {
   public var x: Double
@@ -63,7 +63,6 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public var margin: Double
   public var minScale: Double
   public var leastShown: Double
-  public var boundedCaptureMultiplier: Double
   /// Pixel density scale for output snapping (0 disables snapping).
   public var pixelScale: Double
 
@@ -72,21 +71,19 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
     margin: Double = 8.0,
     minScale: Double = 0.55,
     leastShown: Double = 44.0,
-    boundedCaptureMultiplier: Double = 2.0,
     pixelScale: Double = 0.0
   ) {
     self.gap = gap
     self.margin = margin
     self.minScale = minScale
     self.leastShown = leastShown
-    self.boundedCaptureMultiplier = boundedCaptureMultiplier
     self.pixelScale = pixelScale
   }
 
   public static let `default` = HoldMenuLayoutOptions()
 }
 
-/// Deterministic half-away-from-zero pixel snapping shared identically across Swift, Kotlin, and TypeScript.
+/// Deterministic half-away-from-zero pixel snapping, identical in Swift and Kotlin.
 public func holdMenuSnap(_ value: Double, scale: Double) -> Double {
   guard scale > 0, value.isFinite else { return value }
   let scaled = value * scale
@@ -124,8 +121,6 @@ public struct HoldMenuPlacement: Equatable, Sendable {
   public var actions: HoldMenuRect?
   public var viewport: HoldMenuRect
   public var clip: HoldMenuRect
-  /// True when the item exceeds the bounded-capture height threshold (native should capture top slice and cross-fade).
-  public var boundedCapture: Bool
 
   public init(
     arrangement: HoldMenuArrangement,
@@ -134,8 +129,7 @@ public struct HoldMenuPlacement: Equatable, Sendable {
     bar: HoldMenuRect?,
     actions: HoldMenuRect?,
     viewport: HoldMenuRect,
-    clip: HoldMenuRect,
-    boundedCapture: Bool
+    clip: HoldMenuRect
   ) {
     self.arrangement = arrangement
     self.copy = copy
@@ -144,7 +138,6 @@ public struct HoldMenuPlacement: Equatable, Sendable {
     self.actions = actions
     self.viewport = viewport
     self.clip = clip
-    self.boundedCapture = boundedCapture
   }
 }
 
@@ -192,8 +185,6 @@ public enum HoldMenuLayout {
 
     let above = activeBar != nil ? barHeight + gap : 0.0
     let below = activeActions != nil ? gap + actionsHeight : 0.0
-    let boundedCapture =
-      window.height > 0 && copy.height > window.height * options.boundedCaptureMultiplier
 
     let widthCapScale: Double
     if copy.width > 0 && area.width > 0 && copy.width > area.width {
@@ -229,8 +220,7 @@ public enum HoldMenuLayout {
         bar: placement.bar.map { holdMenuSnapRect($0, scale: ps) },
         actions: placement.actions.map { holdMenuSnapRect($0, scale: ps) },
         viewport: holdMenuSnapRect(placement.viewport, scale: ps),
-        clip: holdMenuSnapRect(placement.clip, scale: ps),
-        boundedCapture: placement.boundedCapture
+        clip: holdMenuSnapRect(placement.clip, scale: ps)
       )
     }
 
@@ -273,8 +263,7 @@ public enum HoldMenuLayout {
           bar: placedBar,
           actions: placedActions,
           viewport: area,
-          clip: clip,
-          boundedCapture: boundedCapture
+          clip: clip
         )
       )
     }
@@ -334,8 +323,7 @@ public enum HoldMenuLayout {
               bar: placedBar,
               actions: placedActions,
               viewport: area,
-              clip: clip,
-              boundedCapture: boundedCapture
+              clip: clip
             )
           )
         }

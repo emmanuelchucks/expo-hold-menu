@@ -57,6 +57,7 @@ vi.mock("expo-modules-core", () => ({
   },
 }));
 
+import { Platform } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "../../packages/expo-hold-menu/src/HoldMenu";
 
 function trigger(index = 0) {
@@ -111,7 +112,7 @@ function Menu({ onReply = () => {}, onCopy = () => {}, onDelete = () => {} }) {
       <HoldMenu.Reactions>
         <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
         <HoldMenu.EmojiPicker accessibilityLabel="More" onSelect={() => {}} />
-        <HoldMenu.MoreReactions accessibilityLabel="More" onPress={() => {}} />
+        <HoldMenu.MoreReactions accessibilityLabel="More" onSelect={() => {}} />
       </HoldMenu.Reactions>
       <HoldMenu.Actions>
         <ReplyItem onSelect={onReply} />
@@ -134,6 +135,7 @@ function Menu({ onReply = () => {}, onCopy = () => {}, onDelete = () => {} }) {
 
 describe("HoldMenu (native)", () => {
   beforeEach(() => {
+    Platform.OS = "ios";
     triggers.length = 0;
     partProps.clear();
     mockDismiss.mockClear();
@@ -194,7 +196,7 @@ describe("HoldMenu (native)", () => {
           <HoldMenu.Content>
             <HoldMenu.Reactions>
               <HoldMenu.EmojiPicker accessibilityLabel="More" onSelect={onEmoji} />
-              <HoldMenu.MoreReactions accessibilityLabel="More" onPress={onMore} />
+              <HoldMenu.MoreReactions accessibilityLabel="More" onSelect={onMore} />
             </HoldMenu.Reactions>
             <HoldMenu.Actions>
               <ReplyItem onSelect={() => onReply(version)} />
@@ -216,7 +218,7 @@ describe("HoldMenu (native)", () => {
     fire(container, '[data-part="EmojiPicker"]', "onSelect", { emoji: "🦄" });
     expect(onEmoji).toHaveBeenCalledWith("🦄");
     expect(onMore).not.toHaveBeenCalled();
-    fire(container, '[data-part="MoreReactions"]', "onPress");
+    fire(container, '[data-part="MoreReactions"]');
     expect(onMore).toHaveBeenCalledTimes(1);
   });
 
@@ -357,6 +359,83 @@ describe("HoldMenu (native)", () => {
 
     await expect(dismissHoldMenu()).resolves.toBe(true);
     expect(mockDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes disabled to the native trigger and still forwards the app's own open()", async () => {
+    const ref = createRef<HoldMenuHandle>();
+    render(
+      <HoldMenu.Root ref={ref}>
+        <HoldMenu.Trigger disabled>
+          <span />
+        </HoldMenu.Trigger>
+        <Menu />
+      </HoldMenu.Root>,
+    );
+    expect(trigger().props.disabled).toBe(true);
+    await act(async () => {
+      await ref.current!.open();
+    });
+    expect(trigger().open).toBe(1);
+  });
+
+  it("opens from RN's own longpress accessibility action, named by the app", async () => {
+    const onAction = vi.fn();
+    function App({ disabled = false, label }: { disabled?: boolean; label?: string }) {
+      return (
+        <HoldMenu.Root>
+          <HoldMenu.Trigger
+            accessibilityActions={[
+              { name: "activate" },
+              ...(label === undefined ? [] : [{ name: "longpress", label }]),
+            ]}
+            disabled={disabled}
+            onAccessibilityAction={onAction}
+          >
+            <span />
+          </HoldMenu.Trigger>
+          <Menu />
+        </HoldMenu.Root>
+      );
+    }
+    const { rerender } = render(<App label="Afficher le menu" />);
+    expect(trigger().props.accessibilityActions).toEqual([
+      { name: "activate" },
+      { name: "longpress", label: "Afficher le menu" },
+    ]);
+    await act(async () => {
+      (trigger().props.onAccessibilityAction as (e: unknown) => void)({ nativeEvent: { actionName: "longpress" } });
+    });
+    expect(trigger().open).toBe(1);
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    // Unnamed: TalkBack speaks its own words on Android; iOS gets no "longpress" read aloud.
+    rerender(<App />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }]);
+    Platform.OS = "android";
+    rerender(<App />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }, { name: "longpress" }]);
+
+    rerender(<App disabled label="Show menu" />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "activate" }]);
+  });
+
+  it("stops offering the open action when a Trigger with no actions of its own turns disabled", () => {
+    Platform.OS = "android";
+    function App({ disabled }: { disabled: boolean }) {
+      return (
+        <HoldMenu.Root>
+          <HoldMenu.Trigger disabled={disabled}>
+            <span />
+          </HoldMenu.Trigger>
+          <Menu />
+        </HoldMenu.Root>
+      );
+    }
+    const { rerender } = render(<App disabled={false} />);
+    expect(trigger().props.accessibilityActions).toEqual([{ name: "longpress" }]);
+    // An empty list, not undefined: Android's view manager ignores a missing list and keeps the old one.
+    rerender(<App disabled />);
+    expect(trigger().props.accessibilityActions).toEqual([]);
   });
 
   it("throws a clear error for parts used outside their parent", () => {

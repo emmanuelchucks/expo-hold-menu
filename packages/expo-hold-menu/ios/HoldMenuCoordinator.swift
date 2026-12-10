@@ -1,7 +1,8 @@
 import UIKit
 
-/// Process-wide single-active-menu coordinator for iOS.
-/// Ensures at most one HoldMenuView can be pressing, waiting, or open across all windows.
+/// Keeps one menu pressing, waiting or open at a time, across all windows, as Web does. A new open
+/// ends the one before it at once, so a menu the user can no longer see (in a hidden window) never
+/// blocks the next, and the old menu's pick and close are reported before the new one starts.
 @MainActor
 final class HoldMenuCoordinator {
   static let shared = HoldMenuCoordinator()
@@ -12,10 +13,9 @@ final class HoldMenuCoordinator {
 
   private init() {}
 
-  /// Acquires exclusive ownership if no live attached owner currently holds the lock.
-  func tryAcquire(owner: HoldMenuView) -> UInt64? {
-    if let current = activeOwner, current !== owner, current.window != nil {
-      return nil
+  func acquire(owner: HoldMenuView) -> UInt64 {
+    if let current = activeOwner, current !== owner {
+      _ = current.closeProgrammatically(animated: false)
     }
     let token = nextToken
     nextToken &+= 1

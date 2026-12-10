@@ -34,6 +34,11 @@ class HoldMenuModule : Module() {
       Prop("disabled") { view: HoldMenuView, disabled: Boolean ->
         view.disabled = disabled
       }
+      // React Native handles `accessible` in its own View manager only, not the base one this
+      // view's manager extends, so it's applied here as RN's View does.
+      Prop("accessible") { view: HoldMenuView, accessible: Boolean? ->
+        view.isFocusable = accessible ?: false
+      }
 
       AsyncFunction("open") { view: HoldMenuView ->
         view.openProgrammatically()
@@ -75,7 +80,7 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuMoreReactionsView::class) {
       Name("HoldMenuMoreReactionsView")
-      Events("onPress")
+      Events("onSelect")
       Prop("label") { view: HoldMenuMoreReactionsView, label: String? -> view.label = label ?: "" }
       Prop("rowTestID") { view: HoldMenuMoreReactionsView, id: String? -> view.rowTestID = id }
     }

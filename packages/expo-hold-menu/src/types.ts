@@ -34,10 +34,10 @@ export interface HoldMenuWebStyleProps {
 
 export interface HoldMenuRootProps {
   /**
-   * Optional identity key for virtualized / recycling lists (LegendList, FlashList).
-   * If this changes while pressing or open, the active menu cancels with a fade.
+   * Optional identity key for virtualized / recycling lists (LegendList, FlashList), typed as
+   * `expo-image`'s is. If this changes while pressing or open, the active menu cancels with a fade.
    */
-  recyclingKey?: string | undefined;
+  recyclingKey?: string | null | undefined;
   /** Called with `true` when the menu finishes opening and `false` after it closes. */
   onOpenChange?: ((open: boolean) => void) | undefined;
   /** Imperative ref with `open(options?)` and `close()`. */
@@ -50,7 +50,11 @@ export interface HoldMenuRootProps {
  * (background, border, padding) on your child, which is what lifts, shrinks and is captured.
  */
 export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
-  /** Disables hold gesture, press shrink, haptic, and programmatic open. */
+  /**
+   * Turns off the user's ways to open the menu: hold, secondary click, `Shift+F10`/`ContextMenu`,
+   * the accessibility action, and the press-shrink. Your own `open()` still opens it, so a menu
+   * opened only from your own button works.
+   */
   disabled?: boolean | undefined;
   children: ReactNode | ((props: HoldMenuTriggerRenderProps) => ReactNode);
 }
@@ -71,6 +75,7 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
   emoji: string;
   onSelect: () => void;
   selected?: boolean | undefined;
+  /** Defaults to the emoji itself, which screen readers name in the user's language. */
   accessibilityLabel?: string | undefined;
   testID?: string | undefined;
 }
@@ -83,7 +88,10 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
 export interface HoldMenuEmojiPickerProps {
   /** Receives the picked emoji after the menu has closed. */
   onSelect: (emoji: string) => void;
-  /** Localized label for the `+`. */
+  /**
+   * What a screen reader says for the `+`, in the user's language (for example "More emoji").
+   * Required because the `+` shows no text, as React Aria requires a label on icon-only buttons.
+   */
   accessibilityLabel: string;
   testID?: string | undefined;
 }
@@ -94,8 +102,11 @@ export interface HoldMenuEmojiPickerProps {
  */
 export interface HoldMenuMoreReactionsProps extends HoldMenuWebStyleProps {
   /** Runs after the menu has closed. */
-  onPress: () => void;
-  /** Localized label for the `+`. */
+  onSelect: () => void;
+  /**
+   * What a screen reader says for the `+`, in the user's language (for example "More emoji").
+   * Required because the `+` shows no text, as React Aria requires a label on icon-only buttons.
+   */
   accessibilityLabel: string;
   testID?: string | undefined;
 }

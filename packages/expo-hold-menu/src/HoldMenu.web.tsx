@@ -51,11 +51,14 @@ type AnchorSpec =
   | { kind: "element"; ref: RefObject<Element | null> }
   | { kind: "point"; x: number; y: number };
 
+type Scheme = "light" | "dark";
+
 interface WebOpenState {
   isOpen: boolean;
   seq: number;
   anchor: AnchorSpec | null;
   source: OpenSource;
+  scheme: Scheme;
 }
 
 const CLOSED_STATE: WebOpenState = {
@@ -63,7 +66,28 @@ const CLOSED_STATE: WebOpenState = {
   seq: 0,
   anchor: null,
   source: "programmatic",
+  scheme: "light",
 };
+const returnClosedState = () => CLOSED_STATE;
+
+const DARK_MARK = ".dark, [data-theme='dark']";
+const SCHEME_MARK = ".dark, .light, [data-theme='dark'], [data-theme='light']";
+
+// Light or dark for a menu opened from `el`, read once per open: a single `color-scheme` the page
+// declares there, then the common `.dark` / `data-theme` marker, then the OS (a page that declares
+// neither, like a stock Expo Web app, follows it). Resolved here rather than with CSS `light-dark()`,
+// which Safari before 17.5 drops, leaving the surfaces transparent.
+function resolveScheme(el: Element | null): Scheme {
+  if (typeof window === "undefined") return "light";
+  const at = el ?? document.documentElement;
+  const declared = (getComputedStyle(at).colorScheme || "").split(" ");
+  if (declared.includes("dark") !== declared.includes("light")) {
+    return declared.includes("dark") ? "dark" : "light";
+  }
+  const marked = at.closest(SCHEME_MARK);
+  if (marked !== null) return marked.matches(DARK_MARK) ? "dark" : "light";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
 
 interface WebRootStore {
   getState: () => WebOpenState;
@@ -84,9 +108,12 @@ interface WebRootStore {
 }
 
 let activeWebStore: WebRootStore | null = null;
+// A closed menu's pick waiting for the next task; a newer open runs it first, so it lands before.
+let landing: (() => void) | null = null;
 
 // Rendered with React 19's `<style href precedence>`, which dedupes it and works with SSR.
 // `@layer base` keeps these defaults below app styles, including Tailwind's components and utilities.
+// Dark colours apply under `data-hold-menu-scheme="dark"`, which each open sets (see `resolveScheme`).
 const DEFAULT_STYLES = `@layer base {
 @keyframes expoHoldMenuPop {
   from { opacity: 0; transform: scale(0.96); }
@@ -244,39 +271,6 @@ const DEFAULT_STYLES = `@layer base {
   justify-content: center;
   flex-shrink: 0;
 }
-@media (prefers-color-scheme: dark) {
-  :where([data-hold-menu-reactions]),
-  :where([data-hold-menu-actions]) {
-    background-color: rgba(32, 32, 36, 0.96);
-    border-color: rgba(255, 255, 255, 0.14);
-  }
-  :where([data-hold-menu-reaction]:hover),
-  :where([data-hold-menu-reaction]:focus-visible),
-  :where([data-hold-menu-more]:hover),
-  :where([data-hold-menu-more]:focus-visible),
-  :where([data-hold-menu-item][data-hovered]),
-  :where([data-hold-menu-item][data-focused]) {
-    background-color: rgba(255, 255, 255, 0.10);
-  }
-  :where([data-hold-menu-reaction][data-selected]) {
-    background-color: rgba(10, 132, 255, 0.28);
-  }
-  :where([data-hold-menu-more]) {
-    color: #A1A1AA;
-  }
-  :where([data-hold-menu-group] + [data-hold-menu-group]) {
-    border-top-color: rgba(255, 255, 255, 0.12);
-  }
-  :where([data-hold-menu-item]) {
-    color: #F5F5F7;
-  }
-  :where([data-hold-menu-trigger][data-hold-menu-open])::after {
-    box-shadow: inset 0 0 0 2px #E0F2FE;
-  }
-  :where([data-hold-menu-item][data-destructive]) {
-    color: #FF6961;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   :where([data-hold-menu-trigger]),
   :where([data-hold-menu-content]),
@@ -285,6 +279,41 @@ const DEFAULT_STYLES = `@layer base {
     animation: none;
     transition: none;
   }
+}
+/* After the light colours above, so they win in a menu opened from a dark page. */
+:where([data-hold-menu-content][data-hold-menu-scheme="dark"]) {
+  color-scheme: dark;
+}
+:where([data-hold-menu-trigger][data-hold-menu-open][data-hold-menu-scheme="dark"])::after {
+  box-shadow: inset 0 0 0 2px #E0F2FE;
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reactions]),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-actions]) {
+  background-color: rgba(32, 32, 36, 0.96);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reaction]:hover),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reaction]:focus-visible),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-more]:hover),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-more]:focus-visible),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item][data-hovered]),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item][data-focused]) {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reaction][data-selected]) {
+  background-color: rgba(10, 132, 255, 0.28);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-more]) {
+  color: #A1A1AA;
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-group] + [data-hold-menu-group]) {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item]) {
+  color: #F5F5F7;
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item][data-destructive]) {
+  color: #FF6961;
 }
 /* Last, so it wins over the display rules above: a part with nothing to show takes no space. */
 :where([data-hold-menu-reactions]:not(:has([data-hold-menu-reaction], [data-hold-menu-more]))),
@@ -348,15 +377,12 @@ function appendScaleTransform(
   return { transform: [{ scale }] };
 }
 
-const DISABLED_ATTR = "data-hold-menu-disabled";
-
 function createWebRootStore(): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
   let nextSeq = 1;
   let announcedOpen = false;
   let triggerElement: Element | null = null;
   let contentAlign: "start" | "end" = "start";
-  const isDisabled = () => triggerElement?.hasAttribute(DISABLED_ATTR) ?? false;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
 
@@ -385,21 +411,20 @@ function createWebRootStore(): WebRootStore {
       onOpenChange = handler;
     },
     openAt: (anchor, source) => {
-      if (isDisabled()) return false;
-      if (activeWebStore !== null && activeWebStore !== store) {
-        activeWebStore.closeSync();
-      }
-      const wasOpen = state.isOpen;
-      activeWebStore = store;
-      if (!wasOpen) {
+      landing?.();
+      const previous = activeWebStore;
+      if (!state.isOpen) {
         announcedOpen = false;
       }
-      state = { isOpen: true, seq: nextSeq++, anchor, source };
+      activeWebStore = store;
+      state = { isOpen: true, seq: nextSeq++, anchor, source, scheme: resolveScheme(triggerElement) };
+      // Closed after this one owns the slot: if its onOpenChange(false) opens yet another menu,
+      // that one closes this one, and the newest still wins.
+      if (previous !== null && previous !== store) previous.closeSync();
       emit();
-      return true;
+      return state.isOpen;
     },
     open: async (options) => {
-      if (isDisabled()) return false;
       if (options?.anchorRef?.current) {
         return store.openAt({ kind: "element", ref: options.anchorRef }, "programmatic");
       }
@@ -443,13 +468,17 @@ function createWebRootStore(): WebRootStore {
       }
       // A pick runs on the next task, after the popover has unmounted, then the close is
       // reported, as on native.
-      setTimeout(() => {
+      const land = () => {
+        if (landing !== land) return;
+        landing = null;
         try {
           afterClose();
         } finally {
           if (wasAnnounced) onOpenChange(false);
         }
-      }, 0);
+      };
+      landing = land;
+      setTimeout(land, 0);
       return true;
     },
     close: async (afterClose) => store.closeSync(afterClose),
@@ -534,11 +563,12 @@ function HoldMenuTrigger({
   const lastPointerTypeRef = useRef<string | null>(null);
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
-  const isOpen = useSyncExternalStore(
+  const openState = useSyncExternalStore(
     store ? store.subscribe : noopSubscribe,
-    store ? store.getIsOpen : returnFalse,
-    returnFalse,
+    store ? store.getState : returnClosedState,
+    returnClosedState,
   );
+  const isOpen = openState.isOpen;
 
   const clearShrinkTimer = () => {
     touchStartRef.current = null;
@@ -583,8 +613,9 @@ function HoldMenuTrigger({
         },
   );
 
-  const shrinkStyle =
-    pressedScale !== null ? appendScaleTransform(style, pressedScale) : undefined;
+  // Read with `disabled`, so turning it on mid-press ends the shrink.
+  const pressing = !disabled && pressedScale !== null;
+  const shrinkStyle = pressing ? appendScaleTransform(style, pressedScale) : undefined;
   const composedStyle = shrinkStyle !== undefined ? [style, shrinkStyle] : style;
 
   const content =
@@ -619,7 +650,8 @@ function HoldMenuTrigger({
     | undefined;
   const userDataSet = userProps.dataSet as Record<string, string | undefined> | undefined;
 
-  // Stable, so React attaches it once; its cleanup drops a pending press-shrink with the node.
+  // Stable, so React attaches it once. Its cleanup ends any press with the node (unmount, or an
+  // <Activity> hiding it mid-press), so the trigger doesn't come back shrunk.
   const attachTrigger = useCallback(
     (node: unknown) => {
       const el = node instanceof Element ? node : null;
@@ -628,6 +660,8 @@ function HoldMenuTrigger({
       return () => {
         if (shrinkTimerRef.current !== null) clearTimeout(shrinkTimerRef.current);
         shrinkTimerRef.current = null;
+        touchStartRef.current = null;
+        setPressedScale(null);
         triggerElRef.current = null;
         store?.setTriggerElement(null);
       };
@@ -692,9 +726,8 @@ function HoldMenuTrigger({
     dataSet: {
       ...userDataSet,
       holdMenuTrigger: "",
-      ...(isOpen ? { holdMenuOpen: "" } : {}),
-      ...(pressedScale !== null ? { holdMenuPressing: "" } : {}),
-      ...(disabled ? { holdMenuDisabled: "" } : {}),
+      ...(isOpen ? { holdMenuOpen: "", holdMenuScheme: openState.scheme } : {}),
+      ...(pressing ? { holdMenuPressing: "" } : {}),
     },
     // Reactions and Actions are labelled by the trigger, so its id comes from the Root.
     id: triggerId,
@@ -786,6 +819,7 @@ function HoldMenuContentOpen({
         containerPadding={12}
         data-align={align}
         data-hold-menu-content=""
+        data-hold-menu-scheme={openState.scheme}
         data-testid={testID}
         isOpen
         offset={8}
@@ -845,7 +879,6 @@ function HoldMenuContent({
 }
 HoldMenuContent.displayName = "HoldMenu.Content";
 
-const returnClosedState = () => CLOSED_STATE;
 
 function HoldMenuReactions({
   accessibilityLabel,
@@ -914,7 +947,7 @@ function HoldMenuEmojiPicker(_props: HoldMenuEmojiPickerProps): ReactNode {
 HoldMenuEmojiPicker.displayName = "HoldMenu.EmojiPicker";
 
 function HoldMenuMoreReactions({
-  onPress,
+  onSelect,
   accessibilityLabel,
   testID,
   className,
@@ -931,9 +964,9 @@ function HoldMenuMoreReactions({
       data-testid={testID}
       onClick={() => {
         if (store !== null) {
-          store.closeSync(onPress);
+          store.closeSync(onSelect);
         } else {
-          onPress();
+          onSelect();
         }
       }}
       style={style}

@@ -10,6 +10,7 @@ export interface CopyTable {
   edit: string;
   delete: string;
   moreEmoji: string;
+  showMenu: string;
 }
 
 const TABLES: Record<LocaleCode, CopyTable> = {
@@ -21,6 +22,7 @@ const TABLES: Record<LocaleCode, CopyTable> = {
     edit: "Edit",
     delete: "Delete",
     moreEmoji: "More emoji",
+    showMenu: "Show menu",
   },
   fr: {
     reply: "Répondre",
@@ -30,6 +32,7 @@ const TABLES: Record<LocaleCode, CopyTable> = {
     edit: "Modifier",
     delete: "Supprimer",
     moreEmoji: "Plus d'émojis",
+    showMenu: "Afficher le menu",
   },
 };
 

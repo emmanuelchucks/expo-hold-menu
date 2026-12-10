@@ -110,6 +110,100 @@ test.describe("expo-hold-menu Web", () => {
     expect(box!.height).toBeGreaterThan(120);
   });
 
+  test("a disabled Trigger ignores right-click but its own button opens the menu", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    const trigger = page.getByTestId("button-only-trigger");
+    await trigger.click({ button: "right" });
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+
+    await page.getByTestId("button-only-open").click();
+    await expect(page.locator("[data-hold-menu-item]")).toContainText("Forward");
+    await page.locator("[data-hold-menu-item]").click();
+    await expect(page.getByTestId("lab-log")).toContainText("Picked from button-only menu");
+  });
+
+  test("the menu follows the app's own light/dark toggle, not only the OS", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-2");
+    const actions = page.locator("[data-hold-menu-actions]");
+    const background = () => actions.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+    await page.getByTestId("toggle-scheme").click();
+    await expect(page.getByTestId("toggle-scheme")).toContainText("dark");
+    await bubble.click({ button: "right" });
+    expect(await background()).toBe("rgba(32, 32, 36, 0.96)");
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("toggle-scheme").click();
+    await expect(page.getByTestId("toggle-scheme")).toContainText("light");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await bubble.click({ button: "right" });
+    expect(await background()).toBe("rgba(255, 255, 255, 0.96)");
+  });
+
+  test("a page that declares no color-scheme follows the OS; a .dark marker beats the OS; a declared one beats both", async ({
+    page,
+  }) => {
+    const bubble = page.getByTestId("bubble-msg-2");
+    const background = async () => {
+      await bubble.click({ button: "right" });
+      const value = await page
+        .locator("[data-hold-menu-actions]")
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+      return value;
+    };
+    const dark = "rgba(32, 32, 36, 0.96)";
+    const light = "rgba(255, 255, 255, 0.96)";
+
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("normal");
+    expect(await background()).toBe(dark);
+    await page.emulateMedia({ colorScheme: "light" });
+    expect(await background()).toBe(light);
+
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    expect(await background()).toBe(dark);
+    await page.evaluate(() => {
+      document.documentElement.style.colorScheme = "light";
+    });
+    expect(await background()).toBe(light);
+  });
+
+  test("a newer open replaces the open menu: one menu at a time, the old one's close reported first", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("replace-btn").click();
+    await expect(page.getByTestId("replace-pick-A")).toBeVisible();
+    await expect(page.getByTestId("replace-pick-B")).toBeVisible();
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(1);
+    await expect(page.getByTestId("replace-log")).toHaveText("A open › A closed › B open");
+  });
+
+  test("showcase link shows the chat alone, in the scheme the link names", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`${BASE_URL}/?showcase&scheme=dark`, { waitUntil: "networkidle" });
+    await expect(page.getByText("Kofi Mensah")).toBeVisible();
+    await expect(page.getByTestId("tab-chat")).toHaveCount(0);
+    await expect(page.getByTestId("toggle-scheme")).toHaveCount(0);
+    await expect(page.getByTestId("status-banner")).toHaveCount(0);
+
+    const tall = page.getByTestId("bubble-msg-7");
+    await tall.scrollIntoViewIfNeeded();
+    await expect(tall).toContainText("Read more");
+    await tall.click({ button: "right" });
+    const background = await page
+      .locator("[data-hold-menu-actions]")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(background).toBe("rgba(32, 32, 36, 0.96)");
+  });
+
   test("mobile viewport touch drag scrolls without 0ms press-shrink bounce", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });

@@ -235,6 +235,7 @@ class HoldMenuOverlay(
   private var placement by mutableStateOf<HoldMenuPlacement?>(null)
   private var openedSize: IntSize? = null
   private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+  private var removed = false
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
   private var detachListener: View.OnAttachStateChangeListener? = null
   private var backCallback: OnBackPressedCallback? = null
@@ -331,11 +332,13 @@ class HoldMenuOverlay(
       modalDialog = dialog
       dialog.show()
     } else {
+      // Compose needs these owners above it; where the app's tree has none, our own frame carries
+      // the activity's, so the app's views are never changed.
       if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
-        hostContainer.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
+        hostFrame.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
       }
       if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
-        hostContainer.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
+        hostFrame.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
       }
 
       val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
@@ -428,7 +431,10 @@ class HoldMenuOverlay(
     closing = true
   }
 
+  /** Takes the overlay down at once without reporting a close; it does nothing after that. */
   fun removeNow() {
+    if (removed) return
+    removed = true
     clearPreDrawListener()
     backCallback?.remove()
     backCallback = null
@@ -450,7 +456,12 @@ class HoldMenuOverlay(
     }
   }
 
-  private fun finish() {
+  /**
+   * Ends at once, skipping what's left of the close, and reports it with a pick already made, as
+   * at the end of a normal close.
+   */
+  fun finish() {
+    if (removed) return
     removeNow()
     closed(picked)
   }

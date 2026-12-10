@@ -948,6 +948,20 @@ final class HoldMenuOverlay: UIView {
     removeFromSuperview()
   }
 
+  /// Ends at once, skipping what's left of the close: the source shows again and a pick already
+  /// made is handed back, as at the end of a normal close.
+  func finishNow() {
+    let picked: HoldMenuPick?
+    switch phase {
+    case .closed: return
+    case .closing(let chosen, _, _): picked = chosen
+    case .open, .typingEmoji: picked = nil
+    }
+    removeNow()
+    onRevealSource?()
+    onClosed?(picked)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     if bounds.size != openedSize, !phase.isClosingOrClosed { close(picked: nil, fade: true) }
@@ -1208,13 +1222,13 @@ final class HoldMenuOverlay: UIView {
 
   private func installRootShieldIfNeeded() {
     guard rootShield == nil, let hostView else { return }
-    // Capture the topmost underlying view behind our overlay before the keyboard rises so
-    // KeyboardAvoidingView or react-native-keyboard-controller shifts stay completely hidden
-    // (including when presented over a React Native <Modal>).
-    if let underlying = hostView.subviews.last(where: { $0 !== self && !$0.isHidden && $0.alpha > 0 }),
-      let snap = underlying.snapshotView(afterScreenUpdates: false)
-    {
-      snap.frame = bounds
+    // Freeze the app's screen behind the overlay before the keyboard rises, so KeyboardAvoidingView or
+    // react-native-keyboard-controller shifts stay hidden (also over a React Native <Modal>). The screen
+    // is the host's subview that holds the trigger.
+    var appScreen = sourceAccessibilityElement
+    while let view = appScreen, view.superview !== hostView { appScreen = view.superview }
+    if let appScreen, let snap = appScreen.snapshotView(afterScreenUpdates: false) {
+      snap.frame = convert(appScreen.bounds, from: appScreen)
       snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       snap.isUserInteractionEnabled = false
       insertSubview(snap, at: 0)
@@ -1317,8 +1331,7 @@ extension HoldMenuPlacement {
     bar: nil,
     actions: nil,
     viewport: menuRect(.zero),
-    clip: menuRect(.zero),
-    boundedCapture: false
+    clip: menuRect(.zero)
   )
 }
 

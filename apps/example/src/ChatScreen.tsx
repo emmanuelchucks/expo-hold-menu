@@ -6,11 +6,11 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useColorScheme,
   View,
 } from "react-native";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { LegendList } from "@legendapp/list/react-native";
+import { useDark } from "./appearance";
 import { HoldMenu, useHoldMenu } from "expo-hold-menu";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,6 +18,7 @@ import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
 import { EmojiSheet } from "./EmojiSheet";
+import { useCopy } from "./i18n";
 
 const HOVER_PILL_STYLE_ID = "example-chat-hover-pill";
 
@@ -97,7 +98,8 @@ function MessageRow({
   onDelete,
   onInnerTap,
 }: MessageRowProps): ReactNode {
-  const dark = useColorScheme() === "dark";
+  const dark = useDark();
+  const t = useCopy();
   const [expanded, setExpanded] = useState(false);
 
   const reactions = Object.entries(message.reactions)
@@ -125,7 +127,19 @@ function MessageRow({
     <View {...rowWebProps} style={[styles.row, message.mine ? styles.rowMine : styles.rowOther]}>
       <HoldMenu.Root recyclingKey={message.id}>
         <View style={[styles.rowInner, message.mine ? styles.rowInnerMine : styles.rowInnerOther]}>
+          {/* One element for screen readers, so VoiceOver reads the bubble in one stop and offers
+              its actions; links inside it are offered as actions too, since VoiceOver can't reach them. */}
           <HoldMenu.Trigger
+            accessibilityActions={[
+              { name: "longpress", label: t.showMenu },
+              ...(message.collapsible ? [{ name: "expand", label: expanded ? "Show less" : "Read more" }] : []),
+              ...(message.id === "msg-1" ? [{ name: "openLink", label: "osu-dinner.example" }] : []),
+            ]}
+            accessible
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === "expand") setExpanded((prev) => !prev);
+              if (event.nativeEvent.actionName === "openLink") onInnerTap();
+            }}
             style={styles.trigger}
             tabIndex={0}
             testID={`bubble-${message.id}`}
@@ -201,8 +215,8 @@ function MessageRow({
   );
 }
 
-export function ChatScreen(): ReactNode {
-  const dark = useColorScheme() === "dark";
+export function ChatScreen({ showcase = false }: { showcase?: boolean }): ReactNode {
+  const dark = useDark();
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [draft, setDraft] = useState("");
@@ -282,23 +296,25 @@ export function ChatScreen(): ReactNode {
 
   return (
     <View style={styles.screen}>
-      <View
-        style={[
-          styles.banner,
-          {
-            backgroundColor: dark ? "#181A1F" : "#F3F4F6",
-            borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
-          },
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          style={[styles.bannerText, { color: dark ? "#D1D5DB" : "#374151" }]}
-          testID="status-banner"
+      {!showcase && (
+        <View
+          style={[
+            styles.banner,
+            {
+              backgroundColor: dark ? "#181A1F" : "#F3F4F6",
+              borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
+            },
+          ]}
         >
-          {status}
-        </Text>
-      </View>
+          <Text
+            numberOfLines={1}
+            style={[styles.bannerText, { color: dark ? "#D1D5DB" : "#374151" }]}
+            testID="status-banner"
+          >
+            {status}
+          </Text>
+        </View>
+      )}
 
       <ListComponent
         contentContainerStyle={styles.listContent}

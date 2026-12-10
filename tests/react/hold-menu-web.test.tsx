@@ -9,9 +9,16 @@ import {
 } from "../../packages/expo-hold-menu/src/HoldMenu.web";
 import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
 
+let osDark = false;
+window.matchMedia = ((query: string) => ({
+  matches: query === "(prefers-color-scheme: dark)" && osDark,
+})) as unknown as typeof window.matchMedia;
+
 describe("HoldMenu (web)", () => {
   afterEach(() => {
     cleanup();
+    osDark = false;
+    document.documentElement.className = "";
   });
 
   it("mounts Content only when open, injects zero-specificity :where() CSS, and forwards className", async () => {
@@ -56,6 +63,10 @@ describe("HoldMenu (web)", () => {
     expect(styleEl?.textContent).toContain("@layer base");
     expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
     expect(styleEl?.textContent).not.toContain("--hold-menu-");
+    // Dark colours hang off the scheme each open resolves; no `light-dark()`, which older Safari drops.
+    expect(styleEl?.textContent).toContain('[data-hold-menu-scheme="dark"]');
+    expect(styleEl?.textContent).not.toContain("light-dark(");
+    expect(styleEl?.textContent).not.toContain("prefers-color-scheme");
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
     await act(async () => {
@@ -117,7 +128,7 @@ describe("HoldMenu (web)", () => {
             <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
             <HoldMenu.MoreReactions
               accessibilityLabel="Pick another emoji"
-              onPress={onMorePress}
+              onSelect={onMorePress}
               testID="more-btn"
             />
           </HoldMenu.Reactions>
@@ -151,6 +162,171 @@ describe("HoldMenu (web)", () => {
     await waitFor(() => {
       expect(onMorePress).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("ignores the user's openers on a disabled Trigger but opens from the app's own open()", async () => {
+    const menuRef = createRef<HoldMenuHandle>();
+    const onOpenChange = vi.fn();
+    const { container } = render(
+      <HoldMenu.Root onOpenChange={onOpenChange} ref={menuRef}>
+        <HoldMenu.Trigger disabled tabIndex={0}>
+          <span>Button-only row</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="disabled-menu">
+          <HoldMenu.Actions>
+            <HoldMenu.Item onSelect={() => {}}>
+              <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+            </HoldMenu.Item>
+          </HoldMenu.Actions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    expect(trigger.hasAttribute("tabindex")).toBe(false);
+    await act(async () => {
+      fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+      fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+      fireEvent.keyDown(trigger, { key: "ContextMenu" });
+    });
+    expect(screen.queryByTestId("disabled-menu")).toBeNull();
+
+    await act(async () => {
+      expect(await menuRef.current!.open()).toBe(true);
+    });
+    expect(screen.getByTestId("disabled-menu")).toBeTruthy();
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("ends the active menu before a newer one opens: its pick lands, its close is reported, then the new one opens", async () => {
+    const events: string[] = [];
+    const refA = createRef<HoldMenuHandle>();
+    const refB = createRef<HoldMenuHandle>();
+    function Row({ name, menuRef }: { name: string; menuRef: typeof refA }) {
+      return (
+        <HoldMenu.Root onOpenChange={(open) => events.push(`${name} ${open ? "open" : "closed"}`)} ref={menuRef}>
+          <HoldMenu.Trigger>
+            <span>Row {name}</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID={`menu-${name}`}>
+            <HoldMenu.Reactions>
+              <HoldMenu.Reaction emoji="👍" onSelect={() => events.push(`${name} 👍`)} testID={`like-${name}`} />
+            </HoldMenu.Reactions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      );
+    }
+    render(
+      <>
+        <Row menuRef={refA} name="A" />
+        <Row menuRef={refB} name="B" />
+      </>,
+    );
+
+    // Open, then replaced while open.
+    await act(async () => {
+      await refA.current!.open();
+    });
+    await act(async () => {
+      await refB.current!.open();
+    });
+    expect(events).toEqual(["A open", "A closed", "B open"]);
+    expect(document.querySelectorAll("[data-hold-menu-content]")).toHaveLength(1);
+    expect(screen.getByTestId("menu-B")).toBeTruthy();
+
+    // Replaced in the same task as a pick: the pick and the close land before the newer menu opens.
+    events.length = 0;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("like-B"));
+      await refA.current!.open();
+    });
+    expect(events).toEqual(["B 👍", "B closed", "A open"]);
+    expect(document.querySelectorAll("[data-hold-menu-content]")).toHaveLength(1);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(events).toEqual(["B 👍", "B closed", "A open"]);
+  });
+
+  it("opens light or dark from the OS on a page that declares neither, and from a .dark marker over the OS", async () => {
+    const menuRef = createRef<HoldMenuHandle>();
+    render(
+      <HoldMenu.Root ref={menuRef}>
+        <HoldMenu.Trigger>
+          <span>Row</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="scheme-menu">
+          <HoldMenu.Reactions>
+            <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
+          </HoldMenu.Reactions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    const schemeOnOpen = async () => {
+      await act(async () => {
+        await menuRef.current!.open();
+      });
+      const scheme = screen.getByTestId("scheme-menu").getAttribute("data-hold-menu-scheme");
+      await act(async () => {
+        await menuRef.current!.close();
+      });
+      return scheme;
+    };
+    expect(await schemeOnOpen()).toBe("light");
+    osDark = true;
+    expect(await schemeOnOpen()).toBe("dark");
+    osDark = false;
+    document.documentElement.className = "dark";
+    expect(await schemeOnOpen()).toBe("dark");
+  });
+
+  it("ends a press-shrink when disabled turns on mid-press", () => {
+    vi.useFakeTimers();
+    function App({ disabled }: { disabled: boolean }) {
+      return (
+        <HoldMenu.Root>
+          <HoldMenu.Trigger disabled={disabled}>
+            <span>Row</span>
+          </HoldMenu.Trigger>
+        </HoldMenu.Root>
+      );
+    }
+    const { container, rerender } = render(<App disabled={false} />);
+    const trigger = () => container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.pointerDown(trigger(), { pointerType: "touch", clientX: 10, clientY: 10 });
+    rerender(<App disabled />);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(trigger().hasAttribute("data-hold-menu-pressing")).toBe(false);
+    expect(trigger().style.transform).toBe("");
+    vi.useRealTimers();
+  });
+
+  it("drops a press-shrink when an <Activity> hides the trigger mid-press", () => {
+    vi.useFakeTimers();
+    function App({ mode }: { mode: "visible" | "hidden" }) {
+      return (
+        <Activity mode={mode}>
+          <HoldMenu.Root>
+            <HoldMenu.Trigger>
+              <span>Row</span>
+            </HoldMenu.Trigger>
+          </HoldMenu.Root>
+        </Activity>
+      );
+    }
+    const { container, rerender } = render(<App mode="visible" />);
+    const trigger = () => container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    fireEvent.pointerDown(trigger(), { pointerType: "touch", clientX: 10, clientY: 10 });
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(trigger().hasAttribute("data-hold-menu-pressing")).toBe(true);
+
+    rerender(<App mode="hidden" />);
+    rerender(<App mode="visible" />);
+    expect(trigger().hasAttribute("data-hold-menu-pressing")).toBe(false);
+    vi.useRealTimers();
   });
 
   it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", async () => {

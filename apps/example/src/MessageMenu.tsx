@@ -100,7 +100,7 @@ function MessageMenuBody({
         />
         <HoldMenu.MoreReactions
           accessibilityLabel={t.moreEmoji}
-          onPress={() => onMorePress(message.id)}
+          onSelect={() => onMorePress(message.id)}
           testID="reaction-more"
         />
       </HoldMenu.Reactions>

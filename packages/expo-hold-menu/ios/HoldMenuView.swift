@@ -42,7 +42,7 @@ final class HoldMenuView: ExpoView {
 
   var menuId = "" {
     didSet {
-      guard oldValue != menuId else { return }
+      guard oldValue != menuId, window != nil else { return }
       HoldMenuRegistry.shared.unregister(self, id: oldValue)
       HoldMenuRegistry.shared.register(self, id: menuId)
     }
@@ -138,32 +138,23 @@ final class HoldMenuView: ExpoView {
     inner.frame = content.bounds
   }
 
+  /// Only a trigger in a window is registered, so the registry never holds a stale view.
   override func willMove(toWindow newWindow: UIWindow?) {
     super.willMove(toWindow: newWindow)
-    guard newWindow == nil else { return }
-    teardownImmediately()
+    guard newWindow !== window else { return }
+    if window != nil {
+      HoldMenuRegistry.shared.unregister(self, id: menuId)
+      teardownImmediately()
+    }
+    if newWindow != nil {
+      HoldMenuRegistry.shared.register(self, id: menuId)
+    }
   }
 
   private func clearKeyboardObserver() {
     if let observer = keyboardHideObserver {
       NotificationCenter.default.removeObserver(observer)
       keyboardHideObserver = nil
-    }
-  }
-
-  /// Named through the app's own `Localizable.strings` (key "Show Menu"), so apps translate it the iOS way.
-  override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-    get {
-      guard !disabled else { return super.accessibilityCustomActions }
-      let openAction = UIAccessibilityCustomAction(
-        name: NSLocalizedString("Show Menu", comment: "VoiceOver action to open the hold menu")
-      ) { [weak self] _ in
-        self?.openProgrammatically() ?? false
-      }
-      return [openAction] + (super.accessibilityCustomActions ?? [])
-    }
-    set {
-      super.accessibilityCustomActions = newValue
     }
   }
 
@@ -264,7 +255,7 @@ final class HoldMenuView: ExpoView {
   }
 
   private func animatePress(_ down: Bool) {
-    guard case .resting = stage, !disabled else { return }
+    guard case .resting = stage else { return }
     UIView.animate(
       withDuration: hold.minimumPressDuration - HoldRecognizer.restBeforeShrink,
       delay: 0,
@@ -313,7 +304,8 @@ final class HoldMenuView: ExpoView {
     begin(finger: nil, touchRecognizers: [])
   }
 
-  func closeProgrammatically() -> Bool {
+  /// Not animated, the menu is gone and its close reported (after a pick already made) on return.
+  func closeProgrammatically(animated: Bool = true) -> Bool {
     switch stage {
     case .resting:
       return false
@@ -323,7 +315,11 @@ final class HoldMenuView: ExpoView {
       resetToResting(emitClose: true)
       return true
     case .open(_, let overlay, _):
-      overlay.close(picked: nil)
+      if animated {
+        overlay.close(picked: nil)
+      } else {
+        overlay.finishNow()
+      }
       return true
     }
   }
@@ -345,8 +341,8 @@ final class HoldMenuView: ExpoView {
   // MARK: - Hold Lifecycle
 
   private func begin(finger: CGPoint?, touchRecognizers: [UIGestureRecognizer]) -> Bool {
-    guard !disabled, case .resting = stage, let window else { return false }
-    guard let token = HoldMenuCoordinator.shared.tryAcquire(owner: self) else { return false }
+    guard case .resting = stage, let window else { return false }
+    let token = HoldMenuCoordinator.shared.acquire(owner: self)
     coordinatorToken = token
 
     let hostView = resolveHostView(in: window)

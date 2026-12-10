@@ -7,12 +7,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
 } from "react-native";
-import { dismissHoldMenu, HoldMenu } from "expo-hold-menu";
+import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
 import type { HoldMenuHandle } from "expo-hold-menu";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { useDark } from "./appearance";
 
 
 /**
@@ -20,14 +20,36 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
  * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC)
  * - Trigger with user `style.transform` (Android inner GroupView container)
  * - Programmatic ref `open()` + global `dismissHoldMenu()`
- * - Disabled trigger + empty Content silent cancellation
+ * - Empty Content silent cancellation
  * - Inner RNGH Gesture.Tap() coexistence
+ * - A menu opened only from its own button (`disabled` trigger + `open()`)
+ * - A newer open replacing a menu that's open, or closing with a pick
+ * - `disabled` turning on mid-press
  */
+function MenuButton(): ReactNode {
+  const { open } = useHoldMenu();
+  return (
+    <Pressable
+      accessibilityLabel="Message options"
+      accessibilityRole="button"
+      onPress={() => void open()}
+      style={styles.button}
+      testID="button-only-open"
+    >
+      <Text style={styles.buttonText}>⋯</Text>
+    </Pressable>
+  );
+}
+
 export function LabScreen(): ReactNode {
-  const dark = useColorScheme() === "dark";
+  const dark = useDark();
   const [modalOpen, setModalOpen] = useState(false);
   const [log, setLog] = useState("Ready");
   const programmaticRef = useRef<HoldMenuHandle>(null);
+  const replaceRefs = { A: useRef<HoldMenuHandle>(null), B: useRef<HoldMenuHandle>(null) };
+  const [replaceLog, setReplaceLog] = useState<string[]>([]);
+  const noteReplace = (entry: string) => setReplaceLog((prev) => [...prev, entry]);
+  const [turnedOff, setTurnedOff] = useState(false);
 
   const rnghTap = useMemo(
     () =>
@@ -148,9 +170,102 @@ export function LabScreen(): ReactNode {
         </HoldMenu.Root>
       </View>
 
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>5. Opens only from its button</Text>
+        <HoldMenu.Root>
+          <View style={styles.btnRow}>
+            <HoldMenu.Trigger disabled testID="button-only-trigger">
+              <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+                <Text style={{ color: subColor }}>Holding me does nothing</Text>
+              </View>
+            </HoldMenu.Trigger>
+            <MenuButton />
+          </View>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => setLog("Picked from button-only menu")}>
+                <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward">
+                  ➜
+                </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>6. A newer open replaces this one</Text>
+        <Pressable
+          onPress={() => {
+            setReplaceLog([]);
+            void replaceRefs.A.current?.open();
+            setTimeout(() => void replaceRefs.B.current?.open(), 1500);
+          }}
+          style={styles.button}
+          testID="replace-btn"
+        >
+          <Text style={styles.buttonText}>Open A, then B 1.5 s later</Text>
+        </Pressable>
+        <Text style={{ color: subColor }} testID="replace-log">
+          {replaceLog.length > 0 ? replaceLog.join(" › ") : "Pick from A just before B opens, or don't"}
+        </Text>
+        <View style={styles.btnRow}>
+          {(["A", "B"] as const).map((name) => (
+            <HoldMenu.Root
+              key={name}
+              onOpenChange={(open) => noteReplace(`${name} ${open ? "open" : "closed"}`)}
+              ref={replaceRefs[name]}
+            >
+              <HoldMenu.Trigger testID={`replace-${name}`}>
+                <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+                  <Text style={{ color: textColor }}>Menu {name}</Text>
+                </View>
+              </HoldMenu.Trigger>
+              <HoldMenu.Content>
+                <HoldMenu.Actions>
+                  <HoldMenu.Item onSelect={() => noteReplace(`${name} picked`)} testID={`replace-pick-${name}`}>
+                    <HoldMenu.ItemTitle>Pick from {name}</HoldMenu.ItemTitle>
+                  </HoldMenu.Item>
+                </HoldMenu.Actions>
+              </HoldMenu.Content>
+            </HoldMenu.Root>
+          ))}
+        </View>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>7. Turns off 0.25 s into a hold</Text>
+        <View style={styles.btnRow}>
+          <HoldMenu.Root onOpenChange={(open) => setLog(open ? "BUG: opened after turning off" : "Turned-off card closed")}>
+            <HoldMenu.Trigger
+              disabled={turnedOff}
+              onTouchStart={() => setTimeout(() => setTurnedOff(true), 250)}
+              testID="turns-off-trigger"
+            >
+              <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+                <Text style={{ color: subColor }}>
+                  {turnedOff ? "Off: holding does nothing" : "Hold me: I turn off mid-press"}
+                </Text>
+              </View>
+            </HoldMenu.Trigger>
+            <HoldMenu.Content>
+              <HoldMenu.Actions>
+                <HoldMenu.Item onSelect={() => setLog("BUG: picked from a turned-off card")}>
+                  <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              </HoldMenu.Actions>
+            </HoldMenu.Content>
+          </HoldMenu.Root>
+          <Pressable onPress={() => setTurnedOff(false)} style={[styles.button, styles.secondaryBtn]} testID="turns-off-reset">
+            <Text style={styles.buttonText}>Turn back on</Text>
+          </Pressable>
+        </View>
+      </View>
+
       {Platform.OS !== "web" && (
         <View style={[styles.card, { backgroundColor: cardBg }]}>
-          <Text style={[styles.heading, { color: textColor }]}>5. Inner RNGH Tap</Text>
+          <Text style={[styles.heading, { color: textColor }]}>8. Inner RNGH Tap</Text>
           <HoldMenu.Root onOpenChange={(open) => setLog(`RNGH card open=${open}`)}>
             <HoldMenu.Trigger testID="rngh-card-trigger">
               <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
@@ -205,7 +320,7 @@ export function LabScreen(): ReactNode {
                 />
                 <HoldMenu.MoreReactions
                   accessibilityLabel="More emoji"
-                  onPress={() => setLog("Modal more emoji fallback")}
+                  onSelect={() => setLog("Modal more emoji fallback")}
                 />
               </HoldMenu.Reactions>
               <HoldMenu.Actions>
@@ -238,7 +353,7 @@ const styles = StyleSheet.create({
   log: { fontSize: 13, fontWeight: "500" },
   card: { borderRadius: 16, padding: 14, gap: 10 },
   heading: { fontSize: 15, fontWeight: "700" },
-  btnRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  btnRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
   button: {
     backgroundColor: "#007AFF",
     paddingHorizontal: 14,

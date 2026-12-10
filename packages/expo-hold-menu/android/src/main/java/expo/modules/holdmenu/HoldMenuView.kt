@@ -10,7 +10,6 @@ import android.graphics.Picture
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
@@ -22,7 +21,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
-import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -57,12 +55,16 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       field = value
     }
   var disabled: Boolean = false
+    set(value) {
+      field = value
+      (stage as? Stage.Pressing)?.let { if (value) stopPressing(it) }
+    }
   var menuId: String = ""
     set(value) {
       if (field == value) return
-      HoldMenuRegistry.unregister(this, field)
+      if (isAttachedToWindow) HoldMenuRegistry.unregister(this, field)
       field = value
-      HoldMenuRegistry.register(this, value)
+      if (isAttachedToWindow) HoldMenuRegistry.register(this, value)
     }
 
   /**
@@ -129,7 +131,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   init {
     clipChildren = false
     clipToPadding = false
-    isLongClickable = true
     setWillNotDraw(false)
     super.addView(
       content,
@@ -172,22 +173,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     content.layout(0, 0, right - left, bottom - top)
-  }
-
-  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
-    super.onInitializeAccessibilityNodeInfo(info)
-    if (!disabled) {
-      // No custom label: TalkBack announces the standard, localized long-press action.
-      info.isLongClickable = true
-      info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK)
-    }
-  }
-
-  override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-    if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK && !disabled) {
-      return begin(finger = null, grabEvent = null)
-    }
-    return super.performAccessibilityAction(action, arguments)
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -343,7 +328,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   fun openProgrammatically(): Boolean = begin(finger = null, grabEvent = null)
 
-  fun closeProgrammatically(): Boolean = when (val now = stage) {
+  /** Not animated, the menu is gone and its close reported (after a pick already made) on return. */
+  fun closeProgrammatically(animated: Boolean = true): Boolean = when (val now = stage) {
     is Stage.Resting -> false
     is Stage.Pressing -> {
       stopPressing(now)
@@ -356,7 +342,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       true
     }
     is Stage.Open -> {
-      now.overlay.close(null)
+      if (animated) now.overlay.close(null) else now.overlay.finish()
       true
     }
   }
@@ -418,8 +404,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
+  /** Only an attached trigger is registered, so the registry never holds a stale view. */
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    HoldMenuRegistry.register(this, menuId)
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    HoldMenuRegistry.unregister(this, menuId)
     clearImeListener()
     when (val now = stage) {
       is Stage.Resting -> {
@@ -460,10 +453,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?): Boolean {
-    if (disabled || stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
+    if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
       return false
     }
-    val token = HoldMenuCoordinator.tryAcquire(this) ?: return false
+    val token = HoldMenuCoordinator.acquire(this)
     coordinatorToken = token
     if (grabEvent != null) {
       grab(grabEvent)

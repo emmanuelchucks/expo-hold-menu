@@ -31,7 +31,6 @@ func runPlacement(_ parts: [Substring]) -> String {
   return [
     p.arrangement.rawValue,
     fmt(p.scale, places: 4),
-    p.boundedCapture ? "1" : "0",
     fmtRect(p.copy),
     fmtRect(p.bar),
     fmtRect(p.actions),

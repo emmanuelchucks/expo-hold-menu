@@ -70,7 +70,7 @@ final class HoldMenuEmojiPickerView: HoldMenuPartView {
 }
 
 final class HoldMenuMoreReactionsView: HoldMenuPartView {
-  let onPress = EventDispatcher()
+  let onSelect = EventDispatcher()
   var label = ""
   var rowTestID: String?
 }
@@ -102,25 +102,21 @@ final class HoldMenuItemIconView: HoldMenuPartView {
 final class HoldMenuRegistry {
   static let shared = HoldMenuRegistry()
 
-  private struct WeakTrigger {
-    weak var view: HoldMenuView?
-  }
-
-  private var triggers: [String: WeakTrigger] = [:]
+  /// Triggers that are in a window; each adds itself on entering one and removes itself on leaving.
+  private var triggers: [String: HoldMenuView] = [:]
 
   func register(_ trigger: HoldMenuView, id: String) {
     guard !id.isEmpty else { return }
-    triggers = triggers.filter { $0.value.view != nil }
-    triggers[id] = WeakTrigger(view: trigger)
+    triggers[id] = trigger
   }
 
   func unregister(_ trigger: HoldMenuView, id: String) {
-    guard triggers[id]?.view === trigger else { return }
+    guard triggers[id] === trigger else { return }
     triggers[id] = nil
   }
 
   func trigger(for id: String) -> HoldMenuView? {
-    triggers[id]?.view
+    triggers[id]
   }
 }
 
@@ -140,7 +136,7 @@ struct HoldMenuSources {
     case .emoji(let emoji):
       emojiPicker?.onSelect(["emoji": emoji])
     case .more:
-      moreReactions?.onPress([:])
+      moreReactions?.onSelect([:])
     }
   }
 }
