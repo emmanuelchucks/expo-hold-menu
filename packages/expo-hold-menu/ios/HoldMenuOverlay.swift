@@ -1623,9 +1623,16 @@ private final class PassThroughView: UIView {
   }
 }
 
-/// Takes touches only where it's drawn. Mid-open, UIKit has already committed the end frame and alpha that hit
-/// tests read, so a tap could pick an emoji or row that isn't shown yet.
+/// Holds a surface (the bar's or the panel's material) and takes touches only where that surface is drawn. Mid-open,
+/// UIKit has already committed the end frame and alpha that hit tests read, so a tap could pick an emoji or row
+/// that isn't shown yet. The holder itself draws nothing: on 26+ the bar's glass grows inside its resting frame,
+/// and a tap there that the glass hasn't reached goes on to the dismiss behind, rather than stopping here unseen.
 private final class ShownView: UIView {
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    let hit = super.hitTest(point, with: event)
+    return hit === self ? nil : hit
+  }
+
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     guard super.point(inside: point, with: event) else { return false }
     guard let shown = layer.presentation(), let holder = superview else { return true }
