@@ -34,7 +34,6 @@ private fun runPlacement(parts: List<String>): String {
   return listOf(
     p.arrangement.name.lowercase(Locale.US),
     fmt(p.scale, 4),
-    if (p.boundedCapture) "1" else "0",
     fmtRect(p.copy),
     fmtRect(p.bar),
     fmtRect(p.actions),

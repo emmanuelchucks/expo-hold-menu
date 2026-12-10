@@ -51,7 +51,7 @@ jobs:
         run: brew install kotlin
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run Swift + Kotlin + TypeScript differential placement tests
+      - name: Diff Swift placement against Kotlin
         run: pnpm test:placement
 
   web-e2e:

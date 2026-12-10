@@ -1317,8 +1317,7 @@ extension HoldMenuPlacement {
     bar: nil,
     actions: nil,
     viewport: menuRect(.zero),
-    clip: menuRect(.zero),
-    boundedCapture: false
+    clip: menuRect(.zero)
   )
 }
 
