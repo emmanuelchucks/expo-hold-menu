@@ -7,12 +7,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
 } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
 import type { HoldMenuHandle } from "expo-hold-menu";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { useDark } from "./appearance";
 
 
 /**
@@ -40,7 +40,7 @@ function MenuButton(): ReactNode {
 }
 
 export function LabScreen(): ReactNode {
-  const dark = useColorScheme() === "dark";
+  const dark = useDark();
   const [modalOpen, setModalOpen] = useState(false);
   const [log, setLog] = useState("Ready");
   const programmaticRef = useRef<HoldMenuHandle>(null);
@@ -166,7 +166,7 @@ export function LabScreen(): ReactNode {
 
       <View style={[styles.card, { backgroundColor: cardBg }]}>
         <Text style={[styles.heading, { color: textColor }]}>5. Opens only from its button</Text>
-        <HoldMenu.Root onOpenChange={(open) => setLog(`Button-only menu open=${open}`)}>
+        <HoldMenu.Root>
           <View style={styles.btnRow}>
             <HoldMenu.Trigger disabled testID="button-only-trigger">
               <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>

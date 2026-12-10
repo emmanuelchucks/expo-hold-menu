@@ -1,18 +1,12 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
-import {
-  Appearance,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  useColorScheme,
-  View,
-} from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import type { SchemeChoice } from "./appearance";
+import { setScheme, useDark, useSchemeChoice } from "./appearance";
 import { ChatScreen } from "./ChatScreen";
 import type { LocaleCode } from "./i18n";
 import { LocaleProvider } from "./i18n";
@@ -20,23 +14,14 @@ import { KavFlashScreen } from "./KavFlashScreen";
 import { LabScreen } from "./LabScreen";
 
 type TabId = "chat" | "kav" | "lab";
-type SchemeChoice = "system" | "light" | "dark";
+
+const NEXT_SCHEME: Record<SchemeChoice, SchemeChoice> = { system: "dark", dark: "light", light: "system" };
 
 export function App(): ReactNode {
   const [tab, setTab] = useState<TabId>("chat");
   const [locale, setLocale] = useState<LocaleCode>("en");
-  const [schemeChoice, setSchemeChoice] = useState<SchemeChoice>("system");
-  const colorScheme = useColorScheme();
-  const dark = colorScheme === "dark";
-
-  const cycleScheme = () => {
-    const next: SchemeChoice =
-      schemeChoice === "system" ? "dark" : schemeChoice === "dark" ? "light" : "system";
-    setSchemeChoice(next);
-    if (Platform.OS !== "web" && typeof Appearance.setColorScheme === "function") {
-      Appearance.setColorScheme(next === "system" ? "unspecified" : next);
-    }
-  };
+  const schemeChoice = useSchemeChoice();
+  const dark = useDark();
 
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -103,20 +88,15 @@ export function App(): ReactNode {
                         {locale.toUpperCase()}
                       </Text>
                     </Pressable>
-                    {Platform.OS !== "web" && (
-                      <Pressable
-                        onPress={cycleScheme}
-                        style={[
-                          styles.chip,
-                          { backgroundColor: dark ? "#24262B" : "#F3F4F6" },
-                        ]}
-                        testID="toggle-scheme"
-                      >
-                        <Text style={[styles.chipText, { color: dark ? "#E5E7EB" : "#374151" }]}>
-                          {schemeChoice}
-                        </Text>
-                      </Pressable>
-                    )}
+                    <Pressable
+                      onPress={() => setScheme(NEXT_SCHEME[schemeChoice])}
+                      style={[styles.chip, { backgroundColor: dark ? "#24262B" : "#F3F4F6" }]}
+                      testID="toggle-scheme"
+                    >
+                      <Text style={[styles.chipText, { color: dark ? "#E5E7EB" : "#374151" }]}>
+                        {schemeChoice}
+                      </Text>
+                    </Pressable>
                   </View>
                 </View>
 

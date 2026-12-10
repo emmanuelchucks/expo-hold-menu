@@ -87,6 +87,7 @@ let activeWebStore: WebRootStore | null = null;
 
 // Rendered with React 19's `<style href precedence>`, which dedupes it and works with SSR.
 // `@layer base` keeps these defaults below app styles, including Tailwind's components and utilities.
+// Colours follow the page's `color-scheme` through `light-dark()`, as the browser's own controls do.
 const DEFAULT_STYLES = `@layer base {
 @keyframes expoHoldMenuPop {
   from { opacity: 0; transform: scale(0.96); }
@@ -108,7 +109,7 @@ const DEFAULT_STYLES = `@layer base {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 2px #0F172A;
+  box-shadow: inset 0 0 0 2px light-dark(#0F172A, #E0F2FE);
   pointer-events: none;
   z-index: 1;
 }
@@ -135,8 +136,8 @@ const DEFAULT_STYLES = `@layer base {
   gap: 4px;
   padding: 6px 8px;
   border-radius: 9999px;
-  background-color: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(0, 0, 0, 0.10);
+  background-color: light-dark(rgba(255, 255, 255, 0.96), rgba(32, 32, 36, 0.96));
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.14));
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -159,12 +160,12 @@ const DEFAULT_STYLES = `@layer base {
 }
 :where([data-hold-menu-reaction]:hover),
 :where([data-hold-menu-reaction]:focus-visible) {
-  background-color: rgba(0, 0, 0, 0.06);
+  background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.10));
   transform: scale(1.16);
   outline: none;
 }
 :where([data-hold-menu-reaction][data-selected]) {
-  background-color: rgba(0, 122, 255, 0.16);
+  background-color: light-dark(rgba(0, 122, 255, 0.16), rgba(10, 132, 255, 0.28));
 }
 :where([data-hold-menu-more]) {
   width: 34px;
@@ -179,13 +180,13 @@ const DEFAULT_STYLES = `@layer base {
   justify-content: center;
   font-size: 18px;
   font-weight: 600;
-  color: #5A5A60;
+  color: light-dark(#5A5A60, #A1A1AA);
   background-color: transparent;
   transition: background-color 140ms ease;
 }
 :where([data-hold-menu-more]:hover),
 :where([data-hold-menu-more]:focus-visible) {
-  background-color: rgba(0, 0, 0, 0.06);
+  background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.10));
   outline: none;
 }
 :where([data-hold-menu-actions]) {
@@ -193,8 +194,8 @@ const DEFAULT_STYLES = `@layer base {
   max-width: 300px;
   padding: 4px 0;
   border-radius: 14px;
-  background-color: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(0, 0, 0, 0.10);
+  background-color: light-dark(rgba(255, 255, 255, 0.96), rgba(32, 32, 36, 0.96));
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.14));
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -204,7 +205,7 @@ const DEFAULT_STYLES = `@layer base {
   max-height: min(60vh, 420px);
 }
 :where([data-hold-menu-group] + [data-hold-menu-group]) {
-  border-top: 1px solid rgba(0, 0, 0, 0.09);
+  border-top: 1px solid light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.12));
   margin-top: 4px;
   padding-top: 4px;
 }
@@ -217,7 +218,7 @@ const DEFAULT_STYLES = `@layer base {
   font-size: 15px;
   font-weight: 500;
   line-height: 1.25;
-  color: #111113;
+  color: light-dark(#111113, #F5F5F7);
   background-color: transparent;
   cursor: pointer;
   outline: none;
@@ -225,10 +226,10 @@ const DEFAULT_STYLES = `@layer base {
 }
 :where([data-hold-menu-item][data-hovered]),
 :where([data-hold-menu-item][data-focused]) {
-  background-color: rgba(0, 0, 0, 0.06);
+  background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.10));
 }
 :where([data-hold-menu-item][data-destructive]) {
-  color: #D70015;
+  color: light-dark(#D70015, #FF6961);
 }
 :where([data-hold-menu-item][data-disabled]) {
   opacity: 0.42;
@@ -243,39 +244,6 @@ const DEFAULT_STYLES = `@layer base {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-}
-@media (prefers-color-scheme: dark) {
-  :where([data-hold-menu-reactions]),
-  :where([data-hold-menu-actions]) {
-    background-color: rgba(32, 32, 36, 0.96);
-    border-color: rgba(255, 255, 255, 0.14);
-  }
-  :where([data-hold-menu-reaction]:hover),
-  :where([data-hold-menu-reaction]:focus-visible),
-  :where([data-hold-menu-more]:hover),
-  :where([data-hold-menu-more]:focus-visible),
-  :where([data-hold-menu-item][data-hovered]),
-  :where([data-hold-menu-item][data-focused]) {
-    background-color: rgba(255, 255, 255, 0.10);
-  }
-  :where([data-hold-menu-reaction][data-selected]) {
-    background-color: rgba(10, 132, 255, 0.28);
-  }
-  :where([data-hold-menu-more]) {
-    color: #A1A1AA;
-  }
-  :where([data-hold-menu-group] + [data-hold-menu-group]) {
-    border-top-color: rgba(255, 255, 255, 0.12);
-  }
-  :where([data-hold-menu-item]) {
-    color: #F5F5F7;
-  }
-  :where([data-hold-menu-trigger][data-hold-menu-open])::after {
-    box-shadow: inset 0 0 0 2px #E0F2FE;
-  }
-  :where([data-hold-menu-item][data-destructive]) {
-    color: #FF6961;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   :where([data-hold-menu-trigger]),

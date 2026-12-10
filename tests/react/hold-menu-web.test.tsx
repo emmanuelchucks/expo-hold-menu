@@ -56,6 +56,9 @@ describe("HoldMenu (web)", () => {
     expect(styleEl?.textContent).toContain("@layer base");
     expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
     expect(styleEl?.textContent).not.toContain("--hold-menu-");
+    // Light or dark comes from the page's `color-scheme`, not only the OS setting.
+    expect(styleEl?.textContent).toContain("light-dark(");
+    expect(styleEl?.textContent).not.toContain("prefers-color-scheme");
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
     await act(async () => {

@@ -7,10 +7,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useColorScheme,
   View,
 } from "react-native";
 import { FlashList } from "@shopify/flash-list";
+import { useDark } from "./appearance";
 import { HoldMenu } from "expo-hold-menu";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
@@ -24,7 +24,7 @@ import { EmojiSheet } from "./EmojiSheet";
  * and native iOS root-snapshot shield on "+".
  */
 export function KavFlashScreen(): ReactNode {
-  const dark = useColorScheme() === "dark";
+  const dark = useDark();
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(() => INITIAL_MESSAGES.slice(0, 6));
   const [draft, setDraft] = useState("");

@@ -6,11 +6,11 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useColorScheme,
   View,
 } from "react-native";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { LegendList } from "@legendapp/list/react-native";
+import { useDark } from "./appearance";
 import { HoldMenu, useHoldMenu } from "expo-hold-menu";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -97,7 +97,7 @@ function MessageRow({
   onDelete,
   onInnerTap,
 }: MessageRowProps): ReactNode {
-  const dark = useColorScheme() === "dark";
+  const dark = useDark();
   const [expanded, setExpanded] = useState(false);
 
   const reactions = Object.entries(message.reactions)
@@ -202,7 +202,7 @@ function MessageRow({
 }
 
 export function ChatScreen(): ReactNode {
-  const dark = useColorScheme() === "dark";
+  const dark = useDark();
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [draft, setDraft] = useState("");

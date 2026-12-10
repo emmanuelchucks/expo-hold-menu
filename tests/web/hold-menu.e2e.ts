@@ -123,6 +123,26 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.getByTestId("lab-log")).toContainText("Picked from button-only menu");
   });
 
+  test("the menu follows the app's own light/dark toggle, not only the OS", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-2");
+    const actions = page.locator("[data-hold-menu-actions]");
+    const background = () => actions.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+    await page.getByTestId("toggle-scheme").click();
+    await expect(page.getByTestId("toggle-scheme")).toContainText("dark");
+    await bubble.click({ button: "right" });
+    expect(await background()).toBe("rgba(32, 32, 36, 0.96)");
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("toggle-scheme").click();
+    await expect(page.getByTestId("toggle-scheme")).toContainText("light");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await bubble.click({ button: "right" });
+    expect(await background()).toBe("rgba(255, 255, 255, 0.96)");
+  });
+
   test("mobile viewport touch drag scrolls without 0ms press-shrink bounce", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
