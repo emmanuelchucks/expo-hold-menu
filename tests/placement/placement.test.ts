@@ -359,6 +359,21 @@ describe("place() pinned answers, one per arrangement and side", () => {
       out: { arrangement: "keep", scale: 374 / 360, copy: r(8, 298.0556, 374, 103.8889), bar: r(8, 240.0556, 300, 50), actions: r(8, 409.9444, 250, 200) },
     },
     {
+      name: "iOS lift: a tall copy that fits whole at minScale of the trigger shrinks rather than cutting, though the lift took it past",
+      input: { ...phone, copy: r(16, 100, 200, 840), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "shrink", scale: 469 / 840, copy: r(16 - 13 / 42 * 10, 125, 200 * 469 / 840, 469), bar: r(16 - 13 / 42 * 10, 67, 300, 50), actions: r(16 - 13 / 42 * 10, 602, 250, 200) },
+    },
+    {
+      name: "iOS lift: a copy too tall for that is cut at minScale of the trigger, not of the lifted copy",
+      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "cut", scale: 0.55, copy: r(14.7, 125, 110, 469), bar: r(14.7, 67, 300, 50), actions: r(14.7, 602, 250, 200) },
+    },
+    {
+      name: "iOS lift: grown to the area's width on a fractional safe area, it starts at the area's edge and keeps",
+      input: { ...phone, safe: { ...phone.safe, left: 1 / 3 }, copy: r(16, 300, 360, 100), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "keep", scale: (374 - 1 / 3) / 360, copy: r(8 + 1 / 3, 300 + 50 - 50 * (374 - 1 / 3) / 360, 374 - 1 / 3, 100 * (374 - 1 / 3) / 360), bar: r(8 + 1 / 3, 300 + 50 - 50 * (374 - 1 / 3) / 360 - 58, 300, 50), actions: r(8 + 1 / 3, 350 + 50 * (374 - 1 / 3) / 360 + 8, 250, 200) },
+    },
+    {
       name: "beside in landscape, their message: actions to the right",
       input: { ...landscape, copy: r(87, 100, 200, 375), bar, actions, alignRight: false },
       out: { arrangement: "beside", scale: 0.8, copy: r(87, 66, 160, 300), bar: r(87, 8, 300, 50), actions: r(255, 66, 250, 200) },

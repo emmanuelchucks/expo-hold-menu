@@ -118,7 +118,6 @@ object HoldMenuLayout {
     options: HoldMenuLayoutOptions = HoldMenuLayoutOptions.DEFAULT,
   ): HoldMenuPlacement {
     val gap = options.gap
-    val minScale = options.minScale
     val leastShown = options.leastShown
     val area = area(window, safe, options.margin)
     val clip = HoldMenuRect(
@@ -130,6 +129,8 @@ object HoldMenuLayout {
 
     val lift = liftScale(trigger, area, options)
     val copy = if (lift > 1.0) lifted(trigger, lift, area) else trigger
+    // Against the lifted copy, so a trigger is never shown smaller than `options.minScale` of itself.
+    val minScale = options.minScale / lift
 
     val activeBar = bar?.takeIf { it.width > 0.0 && it.height > 0.0 }
     val activeActions = actions?.takeIf { it.width > 0.0 && it.height > 0.0 }
@@ -149,8 +150,7 @@ object HoldMenuLayout {
         1.0
       }
 
-    fun clampX(x: Double, width: Double): Double =
-      if (width >= area.width) area.x else min(max(x, area.x), area.maxX - width)
+    fun clampX(x: Double, width: Double): Double = clamp(x, width, area)
 
     fun edgeX(width: Double, copyX: Double, copyWidth: Double): Double {
       val wanted = if (alignRight) copyX + copyWidth - width else copyX
@@ -312,13 +312,16 @@ object HoldMenuLayout {
     return max(1.0, min(options.maxLift, min(1.0 + options.lift / longest, area.width / copy.width)))
   }
 
+  /** [x] for something [width] wide, moved into the area; as wide as the area or wider, it starts at its left edge. */
+  private fun clamp(x: Double, width: Double, area: HoldMenuRect): Double =
+    if (width >= area.width) area.x else min(max(x, area.x), area.maxX - width)
+
   /** [copy] grown about its middle, moved sideways into the area where the grow takes it past an edge. */
   private fun lifted(copy: HoldMenuRect, scale: Double, area: HoldMenuRect): HoldMenuRect {
     val width = min(copy.width * scale, area.width)
     val height = copy.height * scale
-    val x = copy.x + (copy.width - width) / 2.0
     return HoldMenuRect(
-      x = min(max(x, area.x), area.maxX - width),
+      x = clamp(copy.x + (copy.width - width) / 2.0, width, area),
       y = copy.y + (copy.height - height) / 2.0,
       width = width,
       height = height,

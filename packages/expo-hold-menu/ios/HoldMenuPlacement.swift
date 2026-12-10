@@ -203,7 +203,6 @@ public enum HoldMenuLayout {
     options: HoldMenuLayoutOptions = .default
   ) -> HoldMenuPlacement {
     let gap = options.gap
-    let minScale = options.minScale
     let leastShown = options.leastShown
     let area = area(window: window, safe: safe, margin: options.margin)
     let clip = HoldMenuRect(
@@ -215,6 +214,8 @@ public enum HoldMenuLayout {
 
     let lift = liftScale(trigger, area: area, options: options)
     let copy = lift > 1.0 ? lifted(trigger, by: lift, area: area) : trigger
+    // Against the lifted copy, so a trigger is never shown smaller than `options.minScale` of itself.
+    let minScale = options.minScale / lift
 
     let activeBar = barSize.flatMap { ($0.width > 0 && $0.height > 0) ? $0 : nil }
     let activeActions = actionsSize.flatMap { ($0.width > 0 && $0.height > 0) ? $0 : nil }
@@ -234,10 +235,7 @@ public enum HoldMenuLayout {
       widthCapScale = 1.0
     }
 
-    func clampX(_ x: Double, width: Double) -> Double {
-      if width >= area.width { return area.x }
-      return min(max(x, area.x), area.maxX - width)
-    }
+    func clampX(_ x: Double, width: Double) -> Double { clamp(x, width: width, area: area) }
 
     func edgeX(_ width: Double, copyX: Double, copyWidth: Double) -> Double {
       let wanted = alignRight ? (copyX + copyWidth - width) : copyX
@@ -403,13 +401,18 @@ public enum HoldMenuLayout {
     return max(1.0, min(options.maxLift, min(1.0 + options.lift / longest, area.width / copy.width)))
   }
 
+  /// `x` for something `width` wide, moved into the area; as wide as the area or wider, it starts at its left edge.
+  private static func clamp(_ x: Double, width: Double, area: HoldMenuRect) -> Double {
+    if width >= area.width { return area.x }
+    return min(max(x, area.x), area.maxX - width)
+  }
+
   /// `copy` grown about its middle, moved sideways into the area where the grow takes it past an edge.
   private static func lifted(_ copy: HoldMenuRect, by scale: Double, area: HoldMenuRect) -> HoldMenuRect {
     let width = min(copy.width * scale, area.width)
     let height = copy.height * scale
-    let x = copy.x + (copy.width - width) / 2.0
     return HoldMenuRect(
-      x: min(max(x, area.x), area.maxX - width),
+      x: clamp(copy.x + (copy.width - width) / 2.0, width: width, area: area),
       y: copy.y + (copy.height - height) / 2.0,
       width: width,
       height: height
