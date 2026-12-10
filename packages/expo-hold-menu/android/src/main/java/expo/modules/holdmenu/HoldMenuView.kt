@@ -579,7 +579,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
 
     capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps, capturedTransformed ->
-      if (stage !== waiting) return@capturePicture
+      if (stage !== waiting) {
+        bitmaps.forEach { it.recycle() }
+        return@capturePicture
+      }
       if (bitmaps.isEmpty()) {
         resetToResting(emitClose = true)
         return@capturePicture
@@ -851,13 +854,22 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     content.scaleX = 1f
     content.scaleY = 1f
     hideSourceForOverlay = false
+    val strips = ArrayList<Bitmap>()
     return try {
-      (0 until captureHeight step STRIP_PX).map { top ->
+      for (top in 0 until captureHeight step STRIP_PX) {
         val strip = StripPicture(w, min(STRIP_PX, captureHeight - top), top, surfaces)
         // Null when the GPU can't allocate it, despite the annotation.
         val bitmap: Bitmap? = Bitmap.createBitmap(strip, strip.width, strip.height, Bitmap.Config.HARDWARE)
-        bitmap ?: return emptyList()
+        if (bitmap == null) {
+          strips.forEach { it.recycle() }
+          return emptyList()
+        }
+        strips.add(bitmap)
       }
+      strips
+    } catch (error: Throwable) {
+      strips.forEach { it.recycle() }
+      throw error
     } finally {
       content.scaleX = prevSX
       content.scaleY = prevSY
@@ -866,6 +878,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   /** One strip of the trigger, recorded when `Bitmap.createBitmap` draws it on the GPU. */
+  @androidx.annotation.RequiresApi(28)
   private inner class StripPicture(
     private val w: Int,
     private val h: Int,
