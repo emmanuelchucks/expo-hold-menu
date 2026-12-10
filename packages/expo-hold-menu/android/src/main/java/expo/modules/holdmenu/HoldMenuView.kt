@@ -5,15 +5,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.ColorSpace
-import android.graphics.HardwareRenderer
 import android.graphics.Matrix
-import android.graphics.PixelFormat
+import android.graphics.Picture
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RenderNode
-import android.hardware.HardwareBuffer
-import android.media.ImageReader
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -53,7 +48,7 @@ import kotlin.math.roundToInt
  * Hosts children inside an inner container so press-shrink and source hiding never collide
  * with user-supplied `style.transform` or `opacity`. Owns system long-press & secondary-click
  * recognition, TalkBack ACTION_LONG_CLICK, native IME dismissal before lift, bounded
- * HardwareRenderer strip capture, SurfaceView PixelCopy compositing, and overlay lifecycle.
+ * hardware-bitmap strip capture with SurfaceView content, and overlay lifecycle.
  */
 class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var recyclingKey: String = ""
@@ -702,12 +697,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private fun computeWindowFrame(): Rect = mapViewBoundsToWindow(this)
 
-  private fun matrixToWindow(target: View): Matrix {
+  private fun matrixToWindow(target: View): Matrix = matrixTo(target, rootView)
+
+  /** Maps [target]'s coordinates into [ancestor]'s, through every transform in between. */
+  private fun matrixTo(target: View, ancestor: View): Matrix {
     val result = Matrix()
     result.set(target.matrix)
     result.postTranslate(target.left.toFloat(), target.top.toFloat())
     var current: View? = target.parent as? View
-    while (current != null && current !== rootView) {
+    while (current != null && current !== ancestor) {
       result.postTranslate(-current.scrollX.toFloat(), -current.scrollY.toFloat())
       result.postConcat(current.matrix)
       result.postTranslate(current.left.toFloat(), current.top.toFloat())
@@ -760,16 +758,29 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     if (w <= 0 || h <= 0) return done(emptyList(), false)
     val captureHeight = maxHeightPx?.let { min(h, it) } ?: h
     if (Build.VERSION.SDK_INT >= 29) {
-      val strips = runCatching { renderStripsApi29(w, captureHeight) }.getOrDefault(emptyList())
-      if (strips.isNotEmpty()) {
-        val surfaceViews = collectVisibleSurfaceViews(content)
-        if (surfaceViews.isEmpty()) {
-          return done(strips, false)
+      copySurfaceViews(collectVisibleSurfaceViews(content)) { surfaces ->
+        val strips = runCatching { renderStripsApi29(w, captureHeight, surfaces) }.getOrDefault(emptyList())
+        surfaces.forEach { it.bitmap.recycle() }
+        if (strips.isNotEmpty()) {
+          done(strips, false)
+        } else {
+          captureWindow(frame, maxHeightPx, hostWindow, w, captureHeight, done)
         }
-        compositeSurfaceViews(strips, surfaceViews) { composited -> done(composited, false) }
-        return
       }
+      return
     }
+    captureWindow(frame, maxHeightPx, hostWindow, w, captureHeight, done)
+  }
+
+  /** Before Android 10, or if rendering fails: the window's pixels where the trigger is. */
+  private fun captureWindow(
+    frame: Rect,
+    maxHeightPx: Int?,
+    hostWindow: Window?,
+    w: Int,
+    captureHeight: Int,
+    done: (List<Bitmap>, Boolean) -> Unit,
+  ) {
     if (Build.VERSION.SDK_INT >= 26 && hostWindow != null) {
       val frameW = frame.width().coerceAtLeast(1)
       val frameH = maxHeightPx?.let { min(frame.height(), it) } ?: frame.height()
@@ -823,10 +834,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }.getOrDefault(emptyList())
   }
 
+  /**
+   * The trigger's drawing at rest, top to bottom in strips of at most [STRIP_PX], each rendered
+   * by the GPU straight into a hardware bitmap (what Compose's `GraphicsLayer.toImageBitmap()`
+   * does): photos (hardware bitmaps, which a software canvas can't draw) come out right, and no
+   * pixels are read back to the CPU. SurfaceView content, which the view tree only draws as a
+   * hole, is drawn into the same recording from [surfaces].
+   */
   @androidx.annotation.RequiresApi(29)
-  private fun renderStripsApi29(w: Int, captureHeight: Int): List<Bitmap> {
-    // Keep content at scale 1f until after HardwareRenderer.syncAndDraw() completes, since
-    // hardware display lists reference child RenderNode transform properties at draw time.
+  private fun renderStripsApi29(w: Int, captureHeight: Int, surfaces: List<SurfaceCopy>): List<Bitmap> {
+    // Rendering is synchronous and reads the children's RenderNode properties as it goes, so
+    // the press-shrink and source hiding are undone until every strip is drawn.
     val prevSX = content.scaleX
     val prevSY = content.scaleY
     val prevHidden = hideSourceForOverlay
@@ -835,7 +853,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     hideSourceForOverlay = false
     return try {
       (0 until captureHeight step STRIP_PX).map { top ->
-        renderOneStrip(w, top, min(STRIP_PX, captureHeight - top)) ?: return emptyList()
+        val strip = StripPicture(w, min(STRIP_PX, captureHeight - top), top, surfaces)
+        // Null when the GPU can't allocate it, despite the annotation.
+        val bitmap: Bitmap? = Bitmap.createBitmap(strip, strip.width, strip.height, Bitmap.Config.HARDWARE)
+        bitmap ?: return emptyList()
       }
     } finally {
       content.scaleX = prevSX
@@ -844,41 +865,27 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
-  @androidx.annotation.RequiresApi(29)
-  private fun renderOneStrip(w: Int, top: Int, stripHeight: Int): Bitmap? {
-    val stripNode = RenderNode("hold-menu-strip-$top")
-    stripNode.setPosition(0, 0, w, stripHeight)
-    val canvas = stripNode.beginRecording(w, stripHeight)
-    canvas.translate(0f, -top.toFloat())
-    super.draw(canvas)
-    stripNode.endRecording()
+  /** One strip of the trigger, recorded when `Bitmap.createBitmap` draws it on the GPU. */
+  private inner class StripPicture(
+    private val w: Int,
+    private val h: Int,
+    private val top: Int,
+    private val surfaces: List<SurfaceCopy>,
+  ) : Picture() {
+    override fun getWidth(): Int = w
+    override fun getHeight(): Int = h
+    override fun requiresHardwareAcceleration(): Boolean = true
 
-    val reader = ImageReader.newInstance(
-      w,
-      stripHeight,
-      PixelFormat.RGBA_8888,
-      1,
-      HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
-    )
-    val renderer = HardwareRenderer()
-    return try {
-      val surface = reader.surface
-      if (!surface.isValid) return null
-      renderer.setContentRoot(stripNode)
-      renderer.setSurface(surface)
-      renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
-      reader.acquireNextImage()?.use { image ->
-        image.hardwareBuffer?.use { buffer ->
-          Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))
-            ?.copy(Bitmap.Config.ARGB_8888, true)
-        }
-      }
-    } finally {
-      renderer.destroy()
-      reader.close()
-      stripNode.discardDisplayList()
+    override fun draw(canvas: Canvas) {
+      canvas.translate(0f, -top.toFloat())
+      drawTrigger(canvas)
+      for (surface in surfaces) canvas.drawBitmap(surface.bitmap, surface.at, null)
     }
   }
+
+  private fun drawTrigger(canvas: Canvas) = super.draw(canvas)
+
+  private class SurfaceCopy(val bitmap: Bitmap, val at: Matrix)
 
   private fun collectVisibleSurfaceViews(view: View): List<SurfaceView> {
     val out = mutableListOf<SurfaceView>()
@@ -894,18 +901,21 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return out
   }
 
-  private fun compositeSurfaceViews(
-    strips: List<Bitmap>,
-    surfaceViews: List<SurfaceView>,
-    done: (List<Bitmap>) -> Unit,
-  ) {
-    val selfOrigin = IntArray(2).also { content.getLocationInWindow(it) }
+  /**
+   * The current frame of each SurfaceView, placed in the trigger's coordinates at rest (through
+   * any transforms between them, but not the press-shrink on [content]).
+   */
+  private fun copySurfaceViews(surfaceViews: List<SurfaceView>, done: (List<SurfaceCopy>) -> Unit) {
+    if (surfaceViews.isEmpty()) return done(emptyList())
     val handler = Handler(Looper.getMainLooper())
+    val copies = ArrayList<SurfaceCopy>()
     var remaining = surfaceViews.size
+    fun settled() {
+      remaining -= 1
+      if (remaining == 0) done(copies)
+    }
     for (sv in surfaceViews) {
-      val svOrigin = IntArray(2).also { sv.getLocationInWindow(it) }
-      val relX = (svOrigin[0] - selfOrigin[0]).toFloat()
-      val relY = (svOrigin[1] - selfOrigin[1]).toFloat()
+      val at = matrixTo(sv, content)
       val copy = Bitmap.createBitmap(sv.width, sv.height, Bitmap.Config.ARGB_8888)
       try {
         PixelCopy.request(
@@ -913,26 +923,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           copy,
           { result ->
             if (result == PixelCopy.SUCCESS) {
-              var stripTop = 0
-              for (strip in strips) {
-                val stripBottom = stripTop + strip.height
-                if (relY + sv.height > stripTop && relY < stripBottom) {
-                  val c = Canvas(strip)
-                  c.drawBitmap(copy, relX, relY - stripTop, null)
-                }
-                stripTop = stripBottom
-              }
+              copies.add(SurfaceCopy(copy, at))
+            } else {
+              copy.recycle()
             }
-            copy.recycle()
-            remaining -= 1
-            if (remaining == 0) done(strips)
+            settled()
           },
           handler,
         )
       } catch (_: IllegalArgumentException) {
         copy.recycle()
-        remaining -= 1
-        if (remaining == 0) done(strips)
+        settled()
       }
     }
   }

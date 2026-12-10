@@ -557,13 +557,13 @@ class HoldMenuOverlay(
     val firstFocus = remember { FocusRequester() }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    LaunchedEffect(handedOff, closing) {
+    LaunchedEffect(closing) {
       if (!closing) {
-        if (!handedOff) return@LaunchedEffect
+        // Opens on the hand-off itself, not on the recomposition it schedules a frame later.
+        snapshotFlow { handedOff }.first { it }
         if (reduceMotion) {
           progress.snapTo(1f)
         } else {
-          withFrameNanos {}
           progress.animateTo(1f, openMotion)
         }
         runCatching { firstFocus.requestFocus() }
