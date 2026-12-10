@@ -9,7 +9,7 @@ export interface NativeHoldMenuHandle {
 
 interface NativeHoldMenuViewProps extends ViewProps {
   menuId: string;
-  recyclingKey?: string | undefined;
+  recyclingKey?: string | null | undefined;
   disabled?: boolean | undefined;
   onHoldStart: (event: { nativeEvent: { token: number } }) => void;
   onOpen: () => void;

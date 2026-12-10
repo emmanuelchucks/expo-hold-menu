@@ -34,10 +34,10 @@ export interface HoldMenuWebStyleProps {
 
 export interface HoldMenuRootProps {
   /**
-   * Optional identity key for virtualized / recycling lists (LegendList, FlashList).
-   * If this changes while pressing or open, the active menu cancels with a fade.
+   * Optional identity key for virtualized / recycling lists (LegendList, FlashList), typed as
+   * `expo-image`'s is. If this changes while pressing or open, the active menu cancels with a fade.
    */
-  recyclingKey?: string | undefined;
+  recyclingKey?: string | null | undefined;
   /** Called with `true` when the menu finishes opening and `false` after it closes. */
   onOpenChange?: ((open: boolean) => void) | undefined;
   /** Imperative ref with `open(options?)` and `close()`. */

@@ -109,7 +109,7 @@ interface RootContextValue {
   opened: RootStore["opened"];
   closed: RootStore["closed"];
   menuId: string;
-  recyclingKey: string | undefined;
+  recyclingKey: string | null | undefined;
 }
 
 const RootContext = createContext<RootContextValue | null>(null);
