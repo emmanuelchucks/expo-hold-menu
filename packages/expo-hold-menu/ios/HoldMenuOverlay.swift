@@ -171,7 +171,7 @@ final class HoldMenuOverlay: UIView {
     )
     let barSize = offer.hasReactions ? buildBar(width: CGFloat(area.width)) : nil
     let panelSize = offer.hasActions ? buildPanel(width: CGFloat(area.width)) : nil
-    let options = HoldMenuLayoutOptions(pixelScale: Double(window.screen.scale))
+    let options = HoldMenuLayoutOptions(barGap: Double(Self.barLook.gap), pixelScale: Double(window.screen.scale))
     placement = HoldMenuLayout.place(
       window: menuSize(hostView.bounds.size),
       safe: menuInsets(hostView.safeAreaInsets),
@@ -252,9 +252,9 @@ final class HoldMenuOverlay: UIView {
       let barSpace = cgRect(placedBar)
       barRest = CGRect(
         x: barSpace.minX,
-        y: barSpace.minY + Self.focusReach,
+        y: barSpace.minY + Self.barLook.focusReach,
         width: barSpace.width,
-        height: max(0, barSpace.height - Self.focusReach)
+        height: max(0, barSpace.height - Self.barLook.focusReach)
       )
       bar.frame = barRest
       bar.insertSubview(barMaterial, at: 0)
@@ -311,10 +311,6 @@ final class HoldMenuOverlay: UIView {
 
   // MARK: - Surface Style & Constants
 
-  private static let barHeight: CGFloat = 52
-  private static let cell: CGFloat = 44
-  private static let barPadding: CGFloat = 6
-  private static let emojiSize: CGFloat = 28
   private static let titleSize: CGFloat = 17
   private static let openDuration: TimeInterval = 0.30
   private static let closeDuration: TimeInterval = 0.20
@@ -322,7 +318,6 @@ final class HoldMenuOverlay: UIView {
   private static let focusScale: CGFloat = 1.45
   private static let focusRise: CGFloat = 16
   private static let neighborNudge: CGFloat = 5
-  private static let focusReach = ceil(focusRise + (cell * focusScale - barHeight) / 2)
   private static let rowHeight: CGFloat = 44
   private static let panelWidth: CGFloat = 250
   private static let cutFade: CGFloat = 32
@@ -333,6 +328,23 @@ final class HoldMenuOverlay: UIView {
   private static let barBead: CGFloat = 32
   private static let glassPanelSeed: CGFloat = 0.5
   private static let roomShut = CGAffineTransform(scaleX: 1, y: 0.001)
+
+  private struct BarLook {
+    let height: CGFloat
+    let cell: CGFloat
+    let padding: CGFloat
+    let emojiSize: CGFloat
+    /// Space between the bar and the copy below it.
+    let gap: CGFloat
+    /// Room above the bar for a lifted emoji.
+    var focusReach: CGFloat { ceil(HoldMenuOverlay.focusRise + (cell * HoldMenuOverlay.focusScale - height) / 2) }
+  }
+
+  /// On 26+, Messages' own tapback row, measured on iOS 27.2: a 64 pt capsule of 49 pt cells, 8 pt in
+  /// from each end, its emoji drawn ~27 pt, 5 pt above the bubble.
+  private static let barLook: BarLook = hasGlass
+    ? BarLook(height: 64, cell: 49, padding: 8, emojiSize: 27, gap: 5)
+    : BarLook(height: 52, cell: 44, padding: 6, emojiSize: 28, gap: 8)
 
   private struct PanelLook {
     let radius: CGFloat
@@ -392,7 +404,8 @@ final class HoldMenuOverlay: UIView {
     guard let reactions = offer.reactions else { return nil }
     let plusButton = reactions.plus?.button
     let hasMore = plusButton != nil
-    let totalSlots = max(1, Int((width - 2 * Self.barPadding) / Self.cell))
+    let look = Self.barLook
+    let totalSlots = max(1, Int((width - 2 * look.padding) / look.cell))
     let emojiRoom = hasMore ? max(0, totalSlots - 1) : totalSlots
 
     var kept = reactions.items
@@ -416,10 +429,10 @@ final class HoldMenuOverlay: UIView {
 
     for (index, slot) in ordered.enumerated() {
       let slotFrame = CGRect(
-        x: Self.barPadding + CGFloat(index) * Self.cell,
-        y: (Self.barHeight - Self.cell) / 2,
-        width: Self.cell,
-        height: Self.cell
+        x: look.padding + CGFloat(index) * look.cell,
+        y: (look.height - look.cell) / 2,
+        width: look.cell,
+        height: look.cell
       )
       // The tap target sits in `barMaterial.contentView` so iOS 26+ interactive glass responds to it; what's
       // drawn sits in `barGlyphs`, which shows only what's inside the glass, plus each glyph's lift room.
@@ -429,15 +442,15 @@ final class HoldMenuOverlay: UIView {
 
       let glyphHolder = UIView(frame: slotFrame)
       glyphHolder.isUserInteractionEnabled = false
-      glyphHolder.layer.cornerRadius = Self.cell / 2
+      glyphHolder.layer.cornerRadius = look.cell / 2
 
       // Shut, it shows nothing; open, it shows the lifted glyph above the glass. It opens on the glyph's own
       // spring, from the bar's middle, and is tall enough that its top stays above the rising glyph's.
       let room = UIView()
       room.backgroundColor = .black
       room.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
-      room.bounds = CGRect(x: 0, y: 0, width: Self.cell * Self.focusScale, height: Self.barHeight + 2 * Self.focusReach)
-      room.center = CGPoint(x: slotFrame.midX, y: Self.barHeight / 2)
+      room.bounds = CGRect(x: 0, y: 0, width: look.cell * Self.focusScale, height: look.height + 2 * look.focusReach)
+      room.center = CGPoint(x: slotFrame.midX, y: look.height / 2)
       room.transform = Self.roomShut
       barWindow.addSubview(room)
 
@@ -451,7 +464,7 @@ final class HoldMenuOverlay: UIView {
         isSelected = reaction.selected
         let label = UILabel(frame: glyphHolder.bounds)
         label.text = reaction.emoji
-        label.font = .systemFont(ofSize: Self.emojiSize)
+        label.font = .systemFont(ofSize: look.emojiSize)
         label.textAlignment = .center
         glyphHolder.addSubview(label)
         glyph = label
@@ -464,13 +477,14 @@ final class HoldMenuOverlay: UIView {
       case .more:
         item = .anyEmoji
         isSelected = false
-        let plus = UIImageView(image: UIImage(systemName: "plus"))
-        plus.tintColor = .secondaryLabel
-        plus.contentMode = .center
-        plus.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-        plus.frame = glyphHolder.bounds
-        glyphHolder.addSubview(plus)
-        glyph = plus
+        // Messages ends its tapbacks with a grey smiley that opens the emoji keyboard.
+        let more = UIImageView(image: UIImage(systemName: "face.smiling"))
+        more.tintColor = .secondaryLabel
+        more.contentMode = .center
+        more.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        more.frame = glyphHolder.bounds
+        glyphHolder.addSubview(more)
+        glyph = more
         control.accessibilityLabel = plusButton?.accessibilityLabel
         control.accessibilityIdentifier = plusButton?.testID
       }
@@ -482,8 +496,8 @@ final class HoldMenuOverlay: UIView {
     }
 
     return CGSize(
-      width: CGFloat(cells.count) * Self.cell + 2 * Self.barPadding,
-      height: Self.barHeight + Self.focusReach
+      width: CGFloat(cells.count) * look.cell + 2 * look.padding,
+      height: look.height + look.focusReach
     )
   }
 
@@ -1143,9 +1157,9 @@ final class HoldMenuOverlay: UIView {
       let barRect = stage.convert(resting(bar), to: self)
       return CGRect(
         x: barRect.minX,
-        y: barRect.minY - Self.focusReach,
+        y: barRect.minY - Self.barLook.focusReach,
         width: barRect.width,
-        height: barRect.height + Self.focusReach
+        height: barRect.height + Self.barLook.focusReach
       )
     }() : nil
 
@@ -1388,7 +1402,7 @@ final class HoldMenuOverlay: UIView {
     let top = convert(end, from: nil).minY
     let copy = stage.convert(target, to: self)
     let topBound = offer.hasReactions
-      ? stage.convert(resting(bar), to: self).minY - Self.focusReach
+      ? stage.convert(resting(bar), to: self).minY - Self.barLook.focusReach
       : copy.minY
     let wanted = min(0, top - CGFloat(HoldMenuLayoutOptions.default.gap) - copy.maxY)
     let lift = max(wanted, CGFloat(placement.viewport.y) - topBound)
