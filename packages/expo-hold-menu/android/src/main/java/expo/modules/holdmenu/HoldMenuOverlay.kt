@@ -536,7 +536,7 @@ class HoldMenuOverlay(
   private fun barItems(): List<OverlayItem> {
     val reactions = offer.reactions ?: return emptyList()
     val hasMore = reactions.plus != null
-    val totalSlots = max(1, ((area.width - 2.0 * BAR_PADDING) / CELL).toInt())
+    val totalSlots = max(1, ((area.width - 2.0 * BAR_PADDING_H) / CELL).toInt())
     val emojiRoom = if (hasMore) max(0, totalSlots - 1) else totalSlots
     val kept = reactions.items.toMutableList()
     while (kept.size > emojiRoom) {
@@ -715,7 +715,13 @@ class HoldMenuOverlay(
           null
         },
         alignRight = offer.alignRight,
-        options = HoldMenuLayoutOptions(pixelScale = density.toDouble()),
+        // Google Messages starts its reaction row at the leading margin, 4 dp above the message,
+        // whichever side the message is on.
+        options = HoldMenuLayoutOptions(
+          pixelScale = density.toDouble(),
+          barGap = BAR_GAP,
+          barEdge = if (offer.rtl) HoldMenuBarEdge.VIEWPORT_RIGHT else HoldMenuBarEdge.VIEWPORT_LEFT,
+        ),
       ).also { placement = it }
 
       val actionsPlaceable = if (hasActions && shown.actions != null) {
@@ -951,11 +957,11 @@ class HoldMenuOverlay(
           modifier = Modifier.matchParentSize(),
           shape = CircleShape,
           shadowElevation = BAR_ELEVATION.dp,
-          color = resolvedColors.surface,
+          color = resolvedColors.barSurface,
         ) {}
         Row(
           Modifier
-            .padding(BAR_PADDING.toFloat().dp)
+            .padding(horizontal = BAR_PADDING_H.toFloat().dp, vertical = BAR_PADDING_V.toFloat().dp)
             .let { mod ->
               val label = reactions.accessibilityLabel
               if (!label.isNullOrEmpty()) mod.semantics { contentDescription = label } else mod
@@ -1043,7 +1049,7 @@ class HoldMenuOverlay(
                     translationY = liftY
                   },
                 )
-                else -> PlusGlyph(tint = resolvedColors.secondaryText)
+                else -> AddReactionGlyph(tint = resolvedColors.secondaryText)
               }
             }
           }
@@ -1053,13 +1059,13 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun PlusGlyph(tint: Color) {
+  private fun AddReactionGlyph(tint: Color) {
     Icon(
-      painter = painterResource(id = R.drawable.ic_hold_menu_add),
+      painter = painterResource(id = R.drawable.ic_hold_menu_add_reaction),
       contentDescription = null,
       tint = tint,
       modifier = Modifier
-        .size(20.dp)
+        .size(24.dp)
         .clearAndSetSemantics {},
     )
   }
@@ -1319,9 +1325,13 @@ class HoldMenuOverlay(
   }
 
   companion object {
-    private const val BAR_PADDING = 6.0
-    private const val CELL = 44.0
-    private const val EMOJI_SIZE_DP = 26.0
+    // Google Messages' own reaction row, measured: a 56 dp pill of 48 dp cells, 8 dp in
+    // from each end, its emoji drawn ~22 sp.
+    private const val BAR_PADDING_H = 8.0
+    private const val BAR_PADDING_V = 4.0
+    private const val BAR_GAP = 4.0
+    private const val CELL = 48.0
+    private const val EMOJI_SIZE_DP = 22.0
     private const val TITLE_SIZE_SP = 16.0
     private const val MAX_FONT_SCALE = 2.0f
     private const val FOCUS_SCALE = 1.45f

@@ -23,8 +23,18 @@ data class HoldMenuRect(val x: Double, val y: Double, val width: Double, val hei
 
 data class HoldMenuInsets(val top: Double, val left: Double, val bottom: Double, val right: Double)
 
+/**
+ * Where the reaction bar sits across the screen: on the copy's own edge, as Messages on iOS places its
+ * tapbacks, or at one side of the viewport whichever side the copy is on, as Google Messages starts its
+ * reaction row at the leading margin for both sent and received messages.
+ */
+enum class HoldMenuBarEdge { COPY, VIEWPORT_LEFT, VIEWPORT_RIGHT }
+
 data class HoldMenuLayoutOptions(
   val gap: Double = 8.0,
+  /** Space between the reaction bar and the copy below it. */
+  val barGap: Double = 8.0,
+  val barEdge: HoldMenuBarEdge = HoldMenuBarEdge.COPY,
   val margin: Double = 8.0,
   val minScale: Double = 0.55,
   val leastShown: Double = 44.0,
@@ -109,7 +119,7 @@ object HoldMenuLayout {
     val actionsWidth = activeActions?.let { min(it.width, area.width) } ?: 0.0
     val actionsHeight = activeActions?.height ?: 0.0
 
-    val above = if (activeBar != null) barHeight + gap else 0.0
+    val above = if (activeBar != null) barHeight + options.barGap else 0.0
     val below = if (activeActions != null) gap + actionsHeight else 0.0
 
     val widthCapScale =
@@ -126,6 +136,13 @@ object HoldMenuLayout {
       val wanted = if (alignRight) copyX + copyWidth - width else copyX
       return clampX(wanted, width)
     }
+
+    fun barX(copyX: Double, copyWidth: Double): Double =
+      when (options.barEdge) {
+        HoldMenuBarEdge.COPY -> edgeX(barWidth, copyX, copyWidth)
+        HoldMenuBarEdge.VIEWPORT_LEFT -> clampX(area.x, barWidth)
+        HoldMenuBarEdge.VIEWPORT_RIGHT -> clampX(area.maxX - barWidth, barWidth)
+      }
 
     fun shrunk(scale: Double, y: Double): HoldMenuRect {
       val width = copy.width * scale
@@ -164,7 +181,7 @@ object HoldMenuLayout {
 
       val placedBar = activeBar?.let {
         HoldMenuRect(
-          edgeX(barWidth, placedCopy.x, placedCopy.width),
+          barX(placedCopy.x, placedCopy.width),
           placedCopy.y - above,
           barWidth,
           barHeight,
@@ -228,7 +245,7 @@ object HoldMenuLayout {
           val copyY = max(min(copy.y, area.maxY - besideHeight), area.y + above)
           val placedCopy = HoldMenuRect(copyX, copyY, width, height)
           val placedBar = activeBar?.let {
-            HoldMenuRect(edgeX(barWidth, copyX, width), copyY - above, barWidth, barHeight)
+            HoldMenuRect(barX(copyX, width), copyY - above, barWidth, barHeight)
           }
           val placedActions = HoldMenuRect(
             if (alignRight) left else copyX + width + gap,

@@ -1,3 +1,4 @@
+import expo.modules.holdmenu.HoldMenuBarEdge
 import expo.modules.holdmenu.HoldMenuInsets
 import expo.modules.holdmenu.HoldMenuLayout
 import expo.modules.holdmenu.HoldMenuLayoutOptions
@@ -28,7 +29,11 @@ private fun runPlacement(parts: List<String>): String {
   val actions = if (nums[12] >= 0.0 && nums[13] >= 0.0) HoldMenuSize(nums[12], nums[13]) else null
   val alignRight = nums[14] != 0.0
   val pixelScale = nums[15]
-  val options = HoldMenuLayoutOptions(pixelScale = pixelScale)
+  val options = HoldMenuLayoutOptions(
+    pixelScale = pixelScale,
+    barGap = nums[16],
+    barEdge = HoldMenuBarEdge.entries[nums[17].toInt()],
+  )
 
   val p = HoldMenuLayout.place(window, safe, copy, bar, actions, alignRight, options)
   return listOf(

@@ -40,7 +40,11 @@ interface HoldMenuPlacementInput {
   readonly bar: HoldMenuSize | null;
   readonly actions: HoldMenuSize | null;
   readonly alignRight: boolean;
-  readonly options?: { readonly pixelScale?: number };
+  readonly options?: {
+    readonly pixelScale?: number;
+    readonly barGap?: number;
+    readonly barEdge?: "copy" | "viewportLeft" | "viewportRight";
+  };
 }
 
 const root = join(import.meta.dirname, "../..");
@@ -112,6 +116,8 @@ function placementLine(input: HoldMenuPlacementInput): string {
     actions ? actions.height : -1,
     alignRight ? 1 : 0,
     options?.pixelScale ?? 0,
+    options?.barGap ?? 8,
+    ["copy", "viewportLeft", "viewportRight"].indexOf(options?.barEdge ?? "copy"),
   ].join(" ");
 }
 
@@ -264,6 +270,16 @@ describe("place() pinned answers, one per arrangement and side", () => {
       name: "keep, my message: bar and actions end at the copy's right edge",
       input: { ...phone, copy: r(174, 300, 200, 60), bar, actions, alignRight: true },
       out: { arrangement: "keep", scale: 1, copy: r(174, 300, 200, 60), bar: r(74, 242, 300, 50), actions: r(124, 368, 250, 200) },
+    },
+    {
+      name: "keep, my message, bar at the viewport's left 4 above the copy (Google Messages)",
+      input: { ...phone, copy: r(174, 300, 200, 60), bar, actions, alignRight: true, options: { barGap: 4, barEdge: "viewportLeft" } },
+      out: { arrangement: "keep", scale: 1, copy: r(174, 300, 200, 60), bar: r(8, 246, 300, 50), actions: r(124, 368, 250, 200) },
+    },
+    {
+      name: "keep, their message, bar at the viewport's right (right-to-left)",
+      input: { ...phone, copy: r(16, 300, 200, 60), bar, actions, alignRight: false, options: { barEdge: "viewportRight" } },
+      out: { arrangement: "keep", scale: 1, copy: r(16, 300, 200, 60), bar: r(82, 242, 300, 50), actions: r(16, 368, 250, 200) },
     },
     {
       name: "shift up from the bottom so the actions fit",
@@ -458,6 +474,8 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
         ),
         alignRight: fc.boolean(),
         pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
+        barGap: fc.constantFrom(4, 5, 8),
+        barEdge: fc.constantFrom("copy" as const, "viewportLeft" as const, "viewportRight" as const),
       }),
       400,
     );
@@ -469,7 +487,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       bar: s.bar,
       actions: s.actions,
       alignRight: s.alignRight,
-      options: { pixelScale: s.pixelScale },
+      options: { pixelScale: s.pixelScale, barGap: s.barGap, barEdge: s.barEdge },
     }));
 
     const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));

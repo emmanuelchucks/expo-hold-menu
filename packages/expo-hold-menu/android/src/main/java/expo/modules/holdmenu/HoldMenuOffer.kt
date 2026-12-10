@@ -17,6 +17,7 @@ data class HoldMenuResolvedColors(
   val isDark: Boolean,
   val colorScheme: ColorScheme,
   val surface: Color,
+  val barSurface: Color,
   val text: Color,
   val secondaryText: Color,
   val destructive: Color,
@@ -40,6 +41,8 @@ data class HoldMenuResolvedColors(
         isDark = isDark,
         colorScheme = scheme,
         surface = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainer,
+        // Google Messages draws its reaction row a container tone above its menu.
+        barSurface = scheme.surfaceContainerHighest,
         text = scheme.onSurface,
         secondaryText = scheme.onSurfaceVariant,
         destructive = scheme.error,

@@ -58,8 +58,20 @@ public struct HoldMenuInsets: Equatable, Sendable {
   }
 }
 
+/// Where the reaction bar sits across the screen: on the copy's own edge, as Messages on iOS places its
+/// tapbacks, or at one side of the viewport whichever side the copy is on, as Google Messages starts its
+/// reaction row at the leading margin for both sent and received messages.
+public enum HoldMenuBarEdge: Equatable, Sendable {
+  case copy
+  case viewportLeft
+  case viewportRight
+}
+
 public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public var gap: Double
+  /// Space between the reaction bar and the copy below it.
+  public var barGap: Double
+  public var barEdge: HoldMenuBarEdge
   public var margin: Double
   public var minScale: Double
   public var leastShown: Double
@@ -68,12 +80,16 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
 
   public init(
     gap: Double = 8.0,
+    barGap: Double = 8.0,
+    barEdge: HoldMenuBarEdge = .copy,
     margin: Double = 8.0,
     minScale: Double = 0.55,
     leastShown: Double = 44.0,
     pixelScale: Double = 0.0
   ) {
     self.gap = gap
+    self.barGap = barGap
+    self.barEdge = barEdge
     self.margin = margin
     self.minScale = minScale
     self.leastShown = leastShown
@@ -183,7 +199,7 @@ public enum HoldMenuLayout {
     let actionsWidth = activeActions.map { min($0.width, area.width) } ?? 0.0
     let actionsHeight = activeActions?.height ?? 0.0
 
-    let above = activeBar != nil ? barHeight + gap : 0.0
+    let above = activeBar != nil ? barHeight + options.barGap : 0.0
     let below = activeActions != nil ? gap + actionsHeight : 0.0
 
     let widthCapScale: Double
@@ -201,6 +217,14 @@ public enum HoldMenuLayout {
     func edgeX(_ width: Double, copyX: Double, copyWidth: Double) -> Double {
       let wanted = alignRight ? (copyX + copyWidth - width) : copyX
       return clampX(wanted, width: width)
+    }
+
+    func barX(copyX: Double, copyWidth: Double) -> Double {
+      switch options.barEdge {
+      case .copy: return edgeX(barWidth, copyX: copyX, copyWidth: copyWidth)
+      case .viewportLeft: return clampX(area.x, width: barWidth)
+      case .viewportRight: return clampX(area.maxX - barWidth, width: barWidth)
+      }
     }
 
     func shrunk(_ scale: Double, y: Double) -> HoldMenuRect {
@@ -240,7 +264,7 @@ public enum HoldMenuLayout {
 
       let placedBar = activeBar.map { _ in
         HoldMenuRect(
-          x: edgeX(barWidth, copyX: placedCopy.x, copyWidth: placedCopy.width),
+          x: barX(copyX: placedCopy.x, copyWidth: placedCopy.width),
           y: placedCopy.y - above,
           width: barWidth,
           height: barHeight
@@ -303,7 +327,7 @@ public enum HoldMenuLayout {
           let placedCopy = HoldMenuRect(x: copyX, y: copyY, width: width, height: height)
           let placedBar = activeBar.map { _ in
             HoldMenuRect(
-              x: edgeX(barWidth, copyX: copyX, copyWidth: width),
+              x: barX(copyX: copyX, copyWidth: width),
               y: copyY - above,
               width: barWidth,
               height: barHeight
