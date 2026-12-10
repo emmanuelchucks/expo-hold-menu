@@ -63,9 +63,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   var menuId: String = ""
     set(value) {
       if (field == value) return
-      HoldMenuRegistry.unregister(this, field)
+      if (isAttachedToWindow) HoldMenuRegistry.unregister(this, field)
       field = value
-      HoldMenuRegistry.register(this, value)
+      if (isAttachedToWindow) HoldMenuRegistry.register(this, value)
     }
 
   /**
@@ -404,8 +404,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
+  /** Only an attached trigger is registered, so the registry never holds a stale view. */
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    HoldMenuRegistry.register(this, menuId)
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    HoldMenuRegistry.unregister(this, menuId)
     clearImeListener()
     when (val now = stage) {
       is Stage.Resting -> {
@@ -449,7 +456,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
       return false
     }
-    val token = HoldMenuCoordinator.tryAcquire(this) ?: return false
+    val token = HoldMenuCoordinator.acquire(this)
     coordinatorToken = token
     if (grabEvent != null) {
       grab(grabEvent)

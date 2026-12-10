@@ -3,19 +3,17 @@ package expo.modules.holdmenu
 import java.lang.ref.WeakReference
 
 /**
- * Process-wide single-active-menu coordinator for Android.
- * Guarantees at most one HoldMenuView is pressing, waiting, or open across all windows.
+ * Keeps one menu pressing, waiting or open at a time, across all windows, as Web does: a new open
+ * closes the one before it, so a menu the user can no longer see (in a hidden window) never blocks the next.
  */
 object HoldMenuCoordinator {
   private var activeOwner: WeakReference<HoldMenuView>? = null
   private var activeToken: Long = 0L
   private var nextToken: Long = 1L
 
-  fun tryAcquire(owner: HoldMenuView): Long? {
+  fun acquire(owner: HoldMenuView): Long {
     val current = activeOwner?.get()
-    if (current != null && current !== owner && current.isAttachedToWindow) {
-      return null
-    }
+    if (current != null && current !== owner) current.closeProgrammatically()
     val token = nextToken
     nextToken += 1L
     if (nextToken <= 0L) nextToken = 1L

@@ -10,7 +10,6 @@ import android.view.ViewGroup
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
-import java.lang.ref.WeakReference
 
 /**
  * Base for the menu's part views (`<HoldMenu.Content>`, `<HoldMenu.Item>`, …).
@@ -154,21 +153,20 @@ class HoldMenuItemIconView(context: Context, appContext: AppContext) : HoldMenuP
 /**
  * Links each `<HoldMenu.Content>` to its `<HoldMenu.Trigger>` by the id `<HoldMenu.Root>` gives both,
  * since the two are siblings in the React tree rather than parent and child. Main thread only.
+ * Holds only attached triggers: each adds itself when attached and removes itself when detached.
  */
 object HoldMenuRegistry {
-  private val triggers = HashMap<String, WeakReference<HoldMenuView>>()
+  private val triggers = HashMap<String, HoldMenuView>()
 
   fun register(trigger: HoldMenuView, id: String) {
-    if (id.isEmpty()) return
-    triggers.entries.removeAll { it.value.get() == null }
-    triggers[id] = WeakReference(trigger)
+    if (id.isNotEmpty()) triggers[id] = trigger
   }
 
   fun unregister(trigger: HoldMenuView, id: String) {
-    if (triggers[id]?.get() === trigger) triggers.remove(id)
+    if (triggers[id] === trigger) triggers.remove(id)
   }
 
-  fun trigger(id: String): HoldMenuView? = if (id.isEmpty()) null else triggers[id]?.get()
+  fun trigger(id: String): HoldMenuView? = triggers[id]
 }
 
 /** The part views behind a presented offer, so a pick reaches the part that was chosen. */

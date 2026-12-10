@@ -42,7 +42,7 @@ final class HoldMenuView: ExpoView {
 
   var menuId = "" {
     didSet {
-      guard oldValue != menuId else { return }
+      guard oldValue != menuId, window != nil else { return }
       HoldMenuRegistry.shared.unregister(self, id: oldValue)
       HoldMenuRegistry.shared.register(self, id: menuId)
     }
@@ -138,9 +138,14 @@ final class HoldMenuView: ExpoView {
     inner.frame = content.bounds
   }
 
+  /// Only a trigger in a window is registered, so the registry never holds a stale view.
   override func willMove(toWindow newWindow: UIWindow?) {
     super.willMove(toWindow: newWindow)
-    guard newWindow == nil else { return }
+    guard newWindow == nil else {
+      HoldMenuRegistry.shared.register(self, id: menuId)
+      return
+    }
+    HoldMenuRegistry.shared.unregister(self, id: menuId)
     teardownImmediately()
   }
 
@@ -330,7 +335,7 @@ final class HoldMenuView: ExpoView {
 
   private func begin(finger: CGPoint?, touchRecognizers: [UIGestureRecognizer]) -> Bool {
     guard case .resting = stage, let window else { return false }
-    guard let token = HoldMenuCoordinator.shared.tryAcquire(owner: self) else { return false }
+    let token = HoldMenuCoordinator.shared.acquire(owner: self)
     coordinatorToken = token
 
     let hostView = resolveHostView(in: window)
