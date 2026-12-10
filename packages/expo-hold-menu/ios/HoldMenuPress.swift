@@ -43,9 +43,6 @@ struct HoldMenuPressGrow {
     return a * CGFloat(exp(-pow(x, k)) * k * pow(x, k - 1) / tau)
   }
 
-  /// UIKit's soft shadow, cast from the view's own pixels, outermost first.
-  var shadows: [HoldMenuShadow] { HoldMenuShadow.current }
-
   /// The time at which the grow reaches `grown` points (0 for none), so a new press continues from there.
   func elapsed(forPoints grown: CGFloat) -> TimeInterval {
     guard grown > 0 else { return 0 }

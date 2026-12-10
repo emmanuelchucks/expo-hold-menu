@@ -65,7 +65,17 @@ final class HoldMenuView: ExpoView {
   private let inner = UIView()
   private let hold = HoldRecognizer()
   private let secondaryClick = SecondaryClickRecognizer()
-  private var stage: Stage = .resting
+  private var stage: Stage = .resting {
+    didSet {
+      if case .waiting = stage { return }
+      shield?.removeFromSuperview()
+      shield = nil
+    }
+  }
+  /// Covers the screen while a hold waits for its menu (its content mounting, the keyboard going down). UIKit's menu
+  /// takes the screen the moment its lift begins, and a touch then dismisses it; here a touch ends the hold before
+  /// the menu shows, rather than reaching the app and leaving a menu to open after it.
+  private var shield: UIControl?
   private var coordinatorToken: UInt64?
   private var keyboardHideObserver: NSObjectProtocol?
   /// When the running press grow would have started from zero, so a release knows its speed.
@@ -275,7 +285,7 @@ final class HoldMenuView: ExpoView {
   private func animatePress(_ down: Bool) {
     guard case .resting = stage, bounds.width > 0, bounds.height > 0 else { return }
     let curve = HoldMenuPressGrow.current
-    let shades = zip(shadowCasters, curve.shadows).map { layer, shadow in
+    let shades = zip(shadowCasters, HoldMenuShadow.current).map { layer, shadow in
       let shown = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
       layer.removeAnimation(forKey: "pressShadow")
       layer.shadowOpacity = shown
@@ -474,6 +484,12 @@ final class HoldMenuView: ExpoView {
       hardTimeout: hardTimeout
     )
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.presentTimeout, execute: hardTimeout)
+    let shield = UIControl(frame: hostView.bounds)
+    shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    shield.isAccessibilityElement = false
+    shield.addAction(UIAction { [weak self] _ in _ = self?.closeProgrammatically() }, for: .touchDown)
+    hostView.addSubview(shield)
+    self.shield = shield
     if finger == nil, hold.isHolding {
       // A finger already resting on the trigger doesn't drive this menu; its grow carries on into the lift.
       cancelActiveRecognizers()
@@ -551,8 +567,8 @@ final class HoldMenuView: ExpoView {
 
     let previousFocus = UIAccessibility.focusedElement(using: nil)
 
-    let shownTransform = content.layer.presentation()?.affineTransform() ?? .identity
-    let shownShadow = content.layer.presentation()?.shadowOpacity ?? 0
+    let shownTransform = content.layer.presentation()?.affineTransform() ?? content.transform
+    let shownShadow = content.layer.presentation()?.shadowOpacity ?? content.layer.shadowOpacity
     content.layer.removeAllAnimations()
     content.transform = shownTransform
     clearPressShadow()
