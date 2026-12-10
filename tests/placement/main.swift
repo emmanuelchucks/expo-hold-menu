@@ -22,7 +22,7 @@ func runPlacement(_ parts: [Substring]) -> String {
   let actions: HoldMenuSize? = (nums[12] >= 0 && nums[13] >= 0) ? HoldMenuSize(width: nums[12], height: nums[13]) : nil
   let alignRight = nums[14] != 0
   let pixelScale = nums[15]
-  let options = HoldMenuLayoutOptions(pixelScale: pixelScale)
+  let options = HoldMenuLayoutOptions(barGap: nums[16], pixelScale: pixelScale)
 
   let p = HoldMenuLayout.place(
     window: window, safe: safe, copy: copy, bar: bar, actions: actions,
@@ -37,6 +37,12 @@ func runPlacement(_ parts: [Substring]) -> String {
     fmtRect(p.viewport),
     fmtRect(p.clip),
   ].joined(separator: " | ")
+}
+
+func runRow(_ parts: [Substring]) -> String {
+  let n = parts.dropFirst().compactMap { Double($0) }
+  let row = HoldMenuLayout.row(count: Int(n[0]), room: n[1], cell: n[2], minCell: n[3], inset: n[4], minInset: n[5])
+  return "\(row.count) \(fmt(row.pitch)) \(fmt(row.inset))"
 }
 
 func runSnap(_ parts: [Substring]) -> String {
@@ -142,6 +148,7 @@ while let line = readLine() {
   switch parts.first {
   case "P": print(runPlacement(parts))
   case "N": print(runSnap(parts))
+  case "R": print(runRow(parts))
   case "S": print(runSlide(line))
   case "T": print(runStretch(parts))
   default: print("unknown")

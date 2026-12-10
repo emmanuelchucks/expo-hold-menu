@@ -28,7 +28,7 @@ private fun runPlacement(parts: List<String>): String {
   val actions = if (nums[12] >= 0.0 && nums[13] >= 0.0) HoldMenuSize(nums[12], nums[13]) else null
   val alignRight = nums[14] != 0.0
   val pixelScale = nums[15]
-  val options = HoldMenuLayoutOptions(pixelScale = pixelScale)
+  val options = HoldMenuLayoutOptions(pixelScale = pixelScale, barGap = nums[16])
 
   val p = HoldMenuLayout.place(window, safe, copy, bar, actions, alignRight, options)
   return listOf(
@@ -40,6 +40,12 @@ private fun runPlacement(parts: List<String>): String {
     fmtRect(p.viewport),
     fmtRect(p.clip),
   ).joinToString(" | ")
+}
+
+private fun runRow(parts: List<String>): String {
+  val n = parts.drop(1).map { it.toDouble() }
+  val row = HoldMenuLayout.row(n[0].toInt(), n[1], n[2], n[3], n[4], n[5])
+  return "${row.count} ${fmt(row.pitch)} ${fmt(row.inset)}"
 }
 
 private fun runSnap(parts: List<String>): String {
@@ -95,6 +101,7 @@ fun main() {
     val ans = when (parts.firstOrNull()) {
       "P" -> runPlacement(parts)
       "N" -> runSnap(parts)
+      "R" -> runRow(parts)
       "S" -> runSlide(line)
       else -> "unknown"
     }

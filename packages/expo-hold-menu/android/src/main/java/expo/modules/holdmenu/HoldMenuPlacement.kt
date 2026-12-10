@@ -25,6 +25,8 @@ data class HoldMenuInsets(val top: Double, val left: Double, val bottom: Double,
 
 data class HoldMenuLayoutOptions(
   val gap: Double = 8.0,
+  /** Space between the reaction bar and the copy below it. */
+  val barGap: Double = 8.0,
   val margin: Double = 8.0,
   val minScale: Double = 0.55,
   val leastShown: Double = 44.0,
@@ -69,7 +71,22 @@ data class HoldMenuPlacement(
   val clip: HoldMenuRect,
 )
 
+/** The reaction bar's cells across the room the screen gives it: how many fit, their pitch, and the end insets. */
+data class HoldMenuRow(val count: Int, val pitch: Double, val inset: Double)
+
 object HoldMenuLayout {
+  /**
+   * Fits [count] cells of [cell] across [room], [inset] in from each end. Short of room, the ends close in to
+   * [minInset], then the cells narrow to [minCell] (the platform's least touch target), and only then are cells
+   * left out.
+   */
+  fun row(count: Int, room: Double, cell: Double, minCell: Double, inset: Double, minInset: Double): HoldMenuRow {
+    val span = max(0.0, room - 2.0 * minInset)
+    val fits = min(count, max(1, ((span + 1e-6) / minCell).toInt()))
+    val pitch = if (fits > 0) min(cell, max(minCell, span / fits.toDouble())) else cell
+    return HoldMenuRow(fits, pitch, min(inset, (room - fits.toDouble() * pitch) / 2.0))
+  }
+
   fun area(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
@@ -109,7 +126,7 @@ object HoldMenuLayout {
     val actionsWidth = activeActions?.let { min(it.width, area.width) } ?: 0.0
     val actionsHeight = activeActions?.height ?: 0.0
 
-    val above = if (activeBar != null) barHeight + gap else 0.0
+    val above = if (activeBar != null) barHeight + options.barGap else 0.0
     val below = if (activeActions != null) gap + actionsHeight else 0.0
 
     val widthCapScale =

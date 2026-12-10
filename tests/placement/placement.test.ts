@@ -40,7 +40,10 @@ interface HoldMenuPlacementInput {
   readonly bar: HoldMenuSize | null;
   readonly actions: HoldMenuSize | null;
   readonly alignRight: boolean;
-  readonly options?: { readonly pixelScale?: number };
+  readonly options?: {
+    readonly pixelScale?: number;
+    readonly barGap?: number;
+  };
 }
 
 const root = join(import.meta.dirname, "../..");
@@ -112,6 +115,7 @@ function placementLine(input: HoldMenuPlacementInput): string {
     actions ? actions.height : -1,
     alignRight ? 1 : 0,
     options?.pixelScale ?? 0,
+    options?.barGap ?? 8,
   ].join(" ");
 }
 
@@ -194,6 +198,9 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
   }
   // Order: the bar sits above the copy; the actions sit below it, or beside it on the trigger's own side.
   if (p.bar !== null && p.bar.y + p.bar.height > p.copy.y + 0.01) errs.push("bar not above copy");
+  if (p.bar !== null && (p.bar.x >= p.copy.x + p.copy.width - 0.01 || p.bar.x + p.bar.width <= p.copy.x + 0.01)) {
+    errs.push("bar detached from copy");
+  }
   if (p.actions !== null && p.arrangement !== "beside" && p.actions.y < p.copy.y + p.copy.height - 0.01) {
     errs.push("actions not below copy");
   }
@@ -242,6 +249,53 @@ describe("deterministic snap() in Swift and Kotlin", () => {
   });
 });
 
+describe("reaction row fit in Swift and Kotlin", () => {
+  // [count, room, cell, minCell, inset, minInset] -> "count pitch inset"
+  const cases: Array<[string, number[], string]> = [
+    ["Android 360 dp phone (Galaxy A02), 6 emoji + picker: ends close in, all 7 stay", [7, 344, 48, 48, 8, 4], "7 48.0000 4.0000"],
+    ["Android 411 dp phone, 6 + picker: Google's own sizes", [7, 395.4286, 48, 48, 8, 4], "7 48.0000 8.0000"],
+    ["Android 3 emoji + picker", [4, 344, 48, 48, 8, 4], "4 48.0000 8.0000"],
+    ["Android at a large display size (320 dp): one emoji left out", [7, 304, 48, 48, 8, 4], "6 48.0000 8.0000"],
+    ["iOS 26+ on a 375 pt iPhone: Messages' sizes fit exactly", [7, 359, 49, 44, 8, 7.5], "7 49.0000 8.0000"],
+    ["iOS 26+ zoomed to 320 pt: cells narrow, then one is left out", [7, 304, 49, 44, 8, 7.5], "6 48.1667 7.5000"],
+    ["iOS 18 at 320 pt", [7, 304, 44, 44, 6, 4], "6 44.0000 6.0000"],
+    ["no cells", [0, 344, 48, 48, 8, 4], "0 48.0000 8.0000"],
+  ];
+
+  it("pins the platforms' phones", () => {
+    const { swift, kotlin } = runNativeTwins(cases.map(([, n]) => ["R", ...n].join(" ")));
+    cases.forEach(([name, , expected], i) => {
+      expect(swift[i], name).toBe(expected);
+      expect(kotlin[i], name).toBe(expected);
+    });
+  });
+
+  it("agrees across random rooms and never goes below the floors", () => {
+    const samples = fc.sample(
+      fc.record({
+        count: fc.integer({ min: 0, max: 14 }),
+        room: fc.double({ min: 40, max: 1200, noNaN: true }),
+        look: fc.constantFrom([48, 48, 8, 4], [49, 44, 8, 7.5], [44, 44, 6, 4]),
+      }),
+      400,
+    );
+    const lines = samples.map(({ count, room, look }) => ["R", count, room, ...look].join(" "));
+    const { swift, kotlin } = runNativeTwins(lines);
+    expect(swift).toEqual(kotlin);
+    samples.forEach(({ count, room, look: [cell = 0, minCell = 0, , minInset = 0] }, i) => {
+      const [fits = 0, pitch = 0, inset = 0] = (swift[i] ?? "").split(" ").map(Number);
+      expect(fits).toBeLessThanOrEqual(count);
+      if (fits === 0) return;
+      expect(pitch).toBeGreaterThanOrEqual(Math.min(cell, minCell) - 1e-4);
+      expect(pitch).toBeLessThanOrEqual(cell + 1e-4);
+      if (fits > 1 || room >= minCell + 2 * minInset) {
+        expect(fits * pitch + 2 * inset).toBeLessThanOrEqual(room + 1e-3);
+        expect(inset).toBeGreaterThanOrEqual(minInset - 1e-4);
+      }
+    });
+  });
+});
+
 describe("place() pinned answers, one per arrangement and side", () => {
   // Worked out by hand from the rules (gap 8, margin 8, minScale 0.55, no pixel snapping), so a
   // mistake made the same way in Swift and Kotlin can't pass on agreement alone.
@@ -264,6 +318,11 @@ describe("place() pinned answers, one per arrangement and side", () => {
       name: "keep, my message: bar and actions end at the copy's right edge",
       input: { ...phone, copy: r(174, 300, 200, 60), bar, actions, alignRight: true },
       out: { arrangement: "keep", scale: 1, copy: r(174, 300, 200, 60), bar: r(74, 242, 300, 50), actions: r(124, 368, 250, 200) },
+    },
+    {
+      name: "keep, my message, bar on its edge 4 above the copy (Google Messages' gap)",
+      input: { ...phone, copy: r(174, 300, 200, 60), bar, actions, alignRight: true, options: { barGap: 4 } },
+      out: { arrangement: "keep", scale: 1, copy: r(174, 300, 200, 60), bar: r(74, 246, 300, 50), actions: r(124, 368, 250, 200) },
     },
     {
       name: "shift up from the bottom so the actions fit",
@@ -321,10 +380,15 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
     { name: "ipad-wide", w: 1194, h: 834, safe: { top: 24, left: 0, bottom: 20, right: 0 } },
   ];
 
+  // Each platform's real bar (cells plus the lift room above them) and its gap to the copy: 6 emoji and the
+  // picker, and 3 and the picker.
   const barVariants = [
-    { width: 344, height: 67 },
-    { width: 240, height: 67 },
-    null, // actions-only
+    { bar: { width: 352, height: 79 }, barGap: 4 }, // Android
+    { bar: { width: 208, height: 79 }, barGap: 4 },
+    { bar: { width: 359, height: 84 }, barGap: 5 }, // iOS 26+
+    { bar: { width: 212, height: 84 }, barGap: 5 },
+    { bar: { width: 320, height: 67 }, barGap: 8 }, // iOS 18
+    { bar: null, barGap: 8 }, // actions-only
   ];
 
   const actionVariants = [
@@ -339,7 +403,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   const sweep: HoldMenuPlacementInput[] = [];
   for (const win of windows) {
-    for (const bar of barVariants) {
+    for (const { bar, barGap } of barVariants) {
       for (const actions of actionVariants) {
         for (const ch of copyHeights) {
           for (const cy of yPositions) {
@@ -355,7 +419,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
                 bar,
                 actions,
                 alignRight,
-                options: { pixelScale: 2 },
+                options: { pixelScale: 2, barGap },
               });
             }
           }
@@ -458,6 +522,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
         ),
         alignRight: fc.boolean(),
         pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
+        barGap: fc.constantFrom(4, 5, 8),
       }),
       400,
     );
@@ -469,7 +534,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       bar: s.bar,
       actions: s.actions,
       alignRight: s.alignRight,
-      options: { pixelScale: s.pixelScale },
+      options: { pixelScale: s.pixelScale, barGap: s.barGap },
     }));
 
     const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));

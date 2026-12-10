@@ -121,6 +121,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -533,11 +534,20 @@ class HoldMenuOverlay(
     }
   }
 
-  private fun barItems(): List<OverlayItem> {
-    val reactions = offer.reactions ?: return emptyList()
-    val hasMore = reactions.plus != null
-    val totalSlots = max(1, ((area.width - 2.0 * BAR_PADDING) / CELL).toInt())
-    val emojiRoom = if (hasMore) max(0, totalSlots - 1) else totalSlots
+  private fun barItems(): Pair<HoldMenuRow, List<OverlayItem>>? {
+    val reactions = offer.reactions ?: return null
+    val hasMore = reactions.moreEmoji != null
+    val buttonSlot = if (hasMore) 1 else 0
+    val row = HoldMenuLayout.row(
+      count = reactions.items.size + buttonSlot,
+      room = area.width,
+      cell = CELL,
+      // Material's least touch target is 48 dp, the cell itself, so the row never narrows its cells.
+      minCell = CELL,
+      inset = BAR_INSET,
+      minInset = (BAR_HEIGHT - CELL) / 2.0,
+    )
+    val emojiRoom = max(0, row.count - buttonSlot)
     val kept = reactions.items.toMutableList()
     while (kept.size > emojiRoom) {
       val drop = kept.indexOfLast { !it.selected }
@@ -545,7 +555,7 @@ class HoldMenuOverlay(
     }
     val list = kept.map { OverlayItem.Reaction(it) }.toMutableList<OverlayItem>()
     if (hasMore) list.add(OverlayItem.AnyEmoji)
-    return list
+    return row to list
   }
 
   private fun registerItem(item: OverlayItem, coords: LayoutCoordinates) {
@@ -715,7 +725,7 @@ class HoldMenuOverlay(
           null
         },
         alignRight = offer.alignRight,
-        options = HoldMenuLayoutOptions(pixelScale = density.toDouble()),
+        options = HoldMenuLayoutOptions(pixelScale = density.toDouble(), barGap = BAR_GAP),
       ).also { placement = it }
 
       val actionsPlaceable = if (hasActions && shown.actions != null) {
@@ -942,20 +952,22 @@ class HoldMenuOverlay(
   private fun Bar(firstFocus: FocusRequester) {
     val localDensity = LocalDensity.current
     val reactions = offer.reactions ?: return
-    val items = barItems()
+    val (row, items) = barItems() ?: return
+    // graphicsLayer offsets aren't mirrored in right-to-left layouts, so the nudge follows the screen.
+    val away = if (offer.rtl) -1f else 1f
     val focusedIndex = items.indexOfFirst { it.id == highlighted && it is OverlayItem.Reaction }
 
-    Box(Modifier.padding(top = FOCUS_REACH.dp)) {
+    Box(Modifier.padding(top = FOCUS_REACH.toFloat().dp)) {
       Box {
         Surface(
           modifier = Modifier.matchParentSize(),
           shape = CircleShape,
           shadowElevation = BAR_ELEVATION.dp,
-          color = resolvedColors.surface,
+          color = resolvedColors.barSurface,
         ) {}
         Row(
           Modifier
-            .padding(BAR_PADDING.toFloat().dp)
+            .padding(horizontal = row.inset.toFloat().dp)
             .let { mod ->
               val label = reactions.accessibilityLabel
               if (!label.isNullOrEmpty()) mod.semantics { contentDescription = label } else mod
@@ -977,8 +989,8 @@ class HoldMenuOverlay(
             )
             val nudgeTarget = when {
               reduceMotion || lifts || focusedIndex < 0 -> 0f
-              index == focusedIndex - 1 -> -NEIGHBOR_NUDGE * density
-              index == focusedIndex + 1 -> NEIGHBOR_NUDGE * density
+              index == focusedIndex - 1 -> -away * NEIGHBOR_NUDGE * density
+              index == focusedIndex + 1 -> away * NEIGHBOR_NUDGE * density
               else -> 0f
             }
             val nudgeX by animateFloatAsState(
@@ -988,12 +1000,13 @@ class HoldMenuOverlay(
             )
             val itemTestTag = when (item) {
               is OverlayItem.Reaction -> item.reaction.testID
-              is OverlayItem.AnyEmoji -> reactions.plus?.testID
+              is OverlayItem.AnyEmoji -> reactions.moreEmoji?.testID
               is OverlayItem.Action -> null
             }
             Box(
               Modifier
-                .size(CELL.toFloat().dp)
+                .width(row.pitch.toFloat().dp)
+                .height(BAR_HEIGHT.toFloat().dp)
                 .let { mod -> itemTestTag?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
                 .let { if (index == 0) it.focusRequester(firstFocus) else it }
@@ -1009,18 +1022,19 @@ class HoldMenuOverlay(
                   translationX = nudgeX
                   translationY = entryDrop
                 }
-                .background(
-                  when {
+                .drawBehind {
+                  val fill = when {
                     isSelected -> resolvedColors.reactionSelected
                     isFocused && !lifts -> resolvedColors.highlight
                     else -> Color.Transparent
-                  },
-                  CircleShape,
-                )
+                  }
+                  // The whole height takes touches; the circle stays a cell wide, in the middle.
+                  drawCircle(fill, radius = min(CELL, row.pitch).toFloat().dp.toPx() / 2f)
+                }
                 .semantics {
                   val desc = when (item) {
                     is OverlayItem.Reaction -> item.reaction.accessibilityLabel
-                    is OverlayItem.AnyEmoji -> reactions.plus?.accessibilityLabel
+                    is OverlayItem.AnyEmoji -> reactions.moreEmoji?.accessibilityLabel
                     is OverlayItem.Action -> null
                   }
                   if (!desc.isNullOrEmpty()) contentDescription = desc
@@ -1043,7 +1057,7 @@ class HoldMenuOverlay(
                     translationY = liftY
                   },
                 )
-                else -> PlusGlyph(tint = resolvedColors.secondaryText)
+                else -> AddReactionGlyph(tint = resolvedColors.secondaryText)
               }
             }
           }
@@ -1053,13 +1067,13 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun PlusGlyph(tint: Color) {
+  private fun AddReactionGlyph(tint: Color) {
     Icon(
-      painter = painterResource(id = R.drawable.ic_hold_menu_add),
+      painter = painterResource(id = R.drawable.ic_hold_menu_add_reaction),
       contentDescription = null,
       tint = tint,
       modifier = Modifier
-        .size(20.dp)
+        .size(MORE_ICON_SIZE_DP.dp)
         .clearAndSetSemantics {},
     )
   }
@@ -1319,15 +1333,21 @@ class HoldMenuOverlay(
   }
 
   companion object {
-    private const val BAR_PADDING = 6.0
-    private const val CELL = 44.0
-    private const val EMOJI_SIZE_DP = 26.0
+    // Google Messages' own reaction row, measured: a 56 dp pill of 48 dp cells, 8 dp in from each
+    // end, 4 dp above the message, its emoji drawn at a fixed 22 dp and its add_reaction icon 24 dp.
+    private const val BAR_HEIGHT = 56.0
+    private const val BAR_INSET = 8.0
+    private const val BAR_GAP = 4.0
+    private const val CELL = 48.0
+    private const val EMOJI_SIZE_DP = 22.0
+    private const val MORE_ICON_SIZE_DP = 24f
     private const val TITLE_SIZE_SP = 16.0
     private const val MAX_FONT_SCALE = 2.0f
     private const val FOCUS_SCALE = 1.45f
     private const val FOCUS_RISE = 16f
     private const val NEIGHBOR_NUDGE = 5f
-    private const val FOCUS_REACH = 22f
+    // Room above the bar for a lifted emoji.
+    private val FOCUS_REACH = ceil(FOCUS_RISE + (CELL * FOCUS_SCALE - BAR_HEIGHT) / 2.0)
     private const val BAR_ELEVATION = 2f
     private const val MENU_WIDTH = 212f
     private const val SURFACE_FROM = 0.2f

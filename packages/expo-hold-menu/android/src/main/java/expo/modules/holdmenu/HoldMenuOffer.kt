@@ -17,6 +17,7 @@ data class HoldMenuResolvedColors(
   val isDark: Boolean,
   val colorScheme: ColorScheme,
   val surface: Color,
+  val barSurface: Color,
   val text: Color,
   val secondaryText: Color,
   val destructive: Color,
@@ -40,6 +41,8 @@ data class HoldMenuResolvedColors(
         isDark = isDark,
         colorScheme = scheme,
         surface = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainer,
+        // Google Messages draws its reaction row one container role above its menu (measured in dark).
+        barSurface = if (isDark) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh,
         text = scheme.onSurface,
         secondaryText = scheme.onSurfaceVariant,
         destructive = scheme.error,
@@ -83,8 +86,8 @@ data class HoldMenuOffer(
     val testID: String?,
   )
 
-  /** A `+` at the end of the reaction bar. */
-  data class PlusButton(
+  /** The emoji button at the end of the reaction bar: Material's `add_reaction`, as Google Messages ends its row. */
+  data class EmojiButton(
     val accessibilityLabel: String,
     val testID: String?,
   )
@@ -93,17 +96,17 @@ data class HoldMenuOffer(
     val items: List<Reaction>,
     val accessibilityLabel: String?,
     /** `<HoldMenu.EmojiPicker>`: the system emoji picker sheet. */
-    val emojiPicker: PlusButton?,
+    val emojiPicker: EmojiButton?,
     /** `<HoldMenu.MoreReactions>`: the app's own picker. */
-    val moreReactions: PlusButton?,
+    val moreReactions: EmojiButton?,
   ) {
-    /** Android always has the system picker, so it's the `+` whenever the app offers it. */
-    val plus: PlusButton? get() = emojiPicker ?: moreReactions
+    /** Android always has the system picker, so it's the button whenever the app offers it. */
+    val moreEmoji: EmojiButton? get() = emojiPicker ?: moreReactions
   }
 
   val hasActions: Boolean get() = groups.any { it.items.isNotEmpty() }
   val hasReactions: Boolean
-    get() = reactions != null && (reactions.items.isNotEmpty() || reactions.plus != null)
+    get() = reactions != null && (reactions.items.isNotEmpty() || reactions.moreEmoji != null)
   val isEmpty: Boolean get() = !hasActions && !hasReactions
 }
 

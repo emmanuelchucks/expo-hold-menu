@@ -772,7 +772,7 @@ function HoldMenuContentOpen({
 
   // Each signal below is a ref on the element it describes, so it fires when that element is
   // really in the DOM (after anything suspending has resolved; the boundary is outside):
-  // - a row (reaction, "+", action) mounting announces the menu open;
+  // - a row (reaction, emoji button, action) mounting announces the menu open;
   // - a popover with neither reactions nor an actions list is empty and closes.
   // React Aria builds an actions list's items in a later pass, so a list that turns out empty
   // can't be told apart here; the stylesheet keeps such a popover invisible instead.
@@ -939,7 +939,7 @@ function HoldMenuReaction({
 }
 HoldMenuReaction.displayName = "HoldMenu.Reaction";
 
-// Browsers have no emoji picker to open, so a sibling `<HoldMenu.MoreReactions>` takes the `+`.
+// Browsers have no emoji picker to open, so a sibling `<HoldMenu.MoreReactions>` takes the emoji button.
 function HoldMenuEmojiPicker(_props: HoldMenuEmojiPickerProps): ReactNode {
   useScope("EmojiPicker", "Reactions", "reactions");
   return null;

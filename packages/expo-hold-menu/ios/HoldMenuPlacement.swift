@@ -60,6 +60,8 @@ public struct HoldMenuInsets: Equatable, Sendable {
 
 public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public var gap: Double
+  /// Space between the reaction bar and the copy below it.
+  public var barGap: Double
   public var margin: Double
   public var minScale: Double
   public var leastShown: Double
@@ -68,12 +70,14 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
 
   public init(
     gap: Double = 8.0,
+    barGap: Double = 8.0,
     margin: Double = 8.0,
     minScale: Double = 0.55,
     leastShown: Double = 44.0,
     pixelScale: Double = 0.0
   ) {
     self.gap = gap
+    self.barGap = barGap
     self.margin = margin
     self.minScale = minScale
     self.leastShown = leastShown
@@ -141,7 +145,31 @@ public struct HoldMenuPlacement: Equatable, Sendable {
   }
 }
 
+/// The reaction bar's cells across the room the screen gives it: how many fit, their pitch, and the end insets.
+public struct HoldMenuRow: Equatable, Sendable {
+  public var count: Int
+  public var pitch: Double
+  public var inset: Double
+}
+
 public enum HoldMenuLayout {
+  /// Fits `count` cells of `cell` across `room`, `inset` in from each end. Short of room, the ends close in to
+  /// `minInset`, then the cells narrow to `minCell` (the platform's least touch target), and only then are cells
+  /// left out.
+  public static func row(
+    count: Int,
+    room: Double,
+    cell: Double,
+    minCell: Double,
+    inset: Double,
+    minInset: Double
+  ) -> HoldMenuRow {
+    let span = max(0.0, room - 2.0 * minInset)
+    let fits = min(count, max(1, Int((span + 1e-6) / minCell)))
+    let pitch = fits > 0 ? min(cell, max(minCell, span / Double(fits))) : cell
+    return HoldMenuRow(count: fits, pitch: pitch, inset: min(inset, (room - Double(fits) * pitch) / 2.0))
+  }
+
   public static func area(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
@@ -183,7 +211,7 @@ public enum HoldMenuLayout {
     let actionsWidth = activeActions.map { min($0.width, area.width) } ?? 0.0
     let actionsHeight = activeActions?.height ?? 0.0
 
-    let above = activeBar != nil ? barHeight + gap : 0.0
+    let above = activeBar != nil ? barHeight + options.barGap : 0.0
     let below = activeActions != nil ? gap + actionsHeight : 0.0
 
     let widthCapScale: Double

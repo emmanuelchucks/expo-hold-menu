@@ -81,31 +81,33 @@ export interface HoldMenuReactionProps extends HoldMenuWebStyleProps {
 }
 
 /**
- * A `+` that opens the system emoji picker: the emoji keyboard on iOS, the picker sheet on Android.
- * Hidden on Web and on an iPhone without the emoji keyboard or with a hardware keyboard, where a sibling
- * `<HoldMenu.MoreReactions>` takes the `+` instead.
+ * The emoji button that opens the system emoji picker: the emoji keyboard on iOS, the picker sheet on
+ * Android. It ends the bar as each platform's messaging app does, with a grey smiley on iOS and Material's
+ * `add_reaction` on Android. Hidden on Web and on an iPhone without the emoji keyboard or with a hardware
+ * keyboard, where a sibling `<HoldMenu.MoreReactions>` takes the button instead.
  */
 export interface HoldMenuEmojiPickerProps {
   /** Receives the picked emoji after the menu has closed. */
   onSelect: (emoji: string) => void;
   /**
-   * What a screen reader says for the `+`, in the user's language (for example "More emoji").
-   * Required because the `+` shows no text, as React Aria requires a label on icon-only buttons.
+   * What a screen reader says for the button, in the user's language (for example "More emoji").
+   * Required because the button shows only an icon, as React Aria requires a label on icon-only buttons.
    */
   accessibilityLabel: string;
   testID?: string | undefined;
 }
 
 /**
- * A `+` that runs your own picker. Next to `<HoldMenu.EmojiPicker>` it's the `+` only where the
- * system picker isn't available (Web, or an iPhone without the emoji keyboard or with a hardware keyboard).
+ * The emoji button that runs your own picker: a grey smiley on iOS, `add_reaction` on Android, `+` on Web.
+ * Next to `<HoldMenu.EmojiPicker>` it's the button only where the system picker isn't available (Web, or an
+ * iPhone without the emoji keyboard or with a hardware keyboard).
  */
 export interface HoldMenuMoreReactionsProps extends HoldMenuWebStyleProps {
   /** Runs after the menu has closed. */
   onSelect: () => void;
   /**
-   * What a screen reader says for the `+`, in the user's language (for example "More emoji").
-   * Required because the `+` shows no text, as React Aria requires a label on icon-only buttons.
+   * What a screen reader says for the button, in the user's language (for example "More emoji").
+   * Required because the button shows only an icon, as React Aria requires a label on icon-only buttons.
    */
   accessibilityLabel: string;
   testID?: string | undefined;

@@ -25,29 +25,29 @@ struct HoldMenuOffer {
     let testID: String?
   }
 
-  /// A `+` at the end of the reaction bar.
-  struct PlusButton {
+  /// The emoji button at the end of the reaction bar: a grey smiley, as Messages ends its tapbacks.
+  struct EmojiButton {
     let accessibilityLabel: String
     let testID: String?
   }
 
-  enum Plus {
+  enum MoreEmoji {
     /// `<HoldMenu.EmojiPicker>`, where the device has the emoji keyboard.
-    case emojiKeyboard(PlusButton)
+    case emojiKeyboard(EmojiButton)
     /// `<HoldMenu.MoreReactions>`: the app's own picker.
-    case moreReactions(PlusButton)
+    case moreReactions(EmojiButton)
 
-    var button: PlusButton {
+    var button: EmojiButton {
       switch self {
       case .emojiKeyboard(let button), .moreReactions(let button): return button
       }
     }
 
     /// The emoji keyboard when the app offers it and the device has one, else the app's own picker.
-    /// Decided once per menu, so the `+` drawn is the `+` that runs.
-    static func resolve(emojiPicker: PlusButton?, moreReactions: PlusButton?) -> Plus? {
+    /// Decided once per menu, so the button drawn is the one that runs.
+    static func resolve(emojiPicker: EmojiButton?, moreReactions: EmojiButton?) -> MoreEmoji? {
       if let emojiPicker, hasEmojiKeyboard { return .emojiKeyboard(emojiPicker) }
-      return moreReactions.map(Plus.moreReactions)
+      return moreReactions.map(MoreEmoji.moreReactions)
     }
 
     private static var hasEmojiKeyboard: Bool {
@@ -59,7 +59,7 @@ struct HoldMenuOffer {
   struct Reactions {
     let items: [Reaction]
     let accessibilityLabel: String?
-    let plus: Plus?
+    let moreEmoji: MoreEmoji?
   }
 
   let alignRight: Bool
@@ -75,7 +75,7 @@ struct HoldMenuOffer {
 
   var hasReactions: Bool {
     guard let reactions else { return false }
-    return !reactions.items.isEmpty || reactions.plus != nil
+    return !reactions.items.isEmpty || reactions.moreEmoji != nil
   }
 
   var isEmpty: Bool {
