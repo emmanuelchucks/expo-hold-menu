@@ -574,6 +574,21 @@ describe("slide scrubber state machine (Swift vs Kotlin)", () => {
       out: "1:action:reply 1:action:copy 1:none stayOpen",
     },
     { name: "cancel over action stays open", start: [40, 200], steps: ["M:80,280", "C"], out: "1:action:reply stayOpen" },
+    // An item the menu brought in under a resting finger, measured against UIKit's own context menu (iOS 27.2):
+    // lifting there picks nothing, a tremor under the start distance picks nothing, and a deliberate move picks it.
+    { name: "lifting on an item that arrived under the finger stays open", start: [40, 120], steps: ["E:40,120"], out: "stayOpen" },
+    {
+      name: "a tremor over an item that arrived under the finger stays open",
+      start: [40, 120],
+      steps: ["M:47,120", "M:40,120", "E:40,120"],
+      out: "0:none 0:none stayOpen",
+    },
+    {
+      name: "moving 12 pt and back over an item that arrived under the finger picks it",
+      start: [40, 120],
+      steps: ["M:52,120", "M:40,120", "E:40,120"],
+      out: "1:emoji:👍 0:emoji:👍 pick:emoji:👍",
+    },
   ];
 
   it("produces the same transitions in Swift and Kotlin", () => {
