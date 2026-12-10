@@ -51,11 +51,14 @@ type AnchorSpec =
   | { kind: "element"; ref: RefObject<Element | null> }
   | { kind: "point"; x: number; y: number };
 
+type Scheme = "light" | "dark";
+
 interface WebOpenState {
   isOpen: boolean;
   seq: number;
   anchor: AnchorSpec | null;
   source: OpenSource;
+  scheme: Scheme;
 }
 
 const CLOSED_STATE: WebOpenState = {
@@ -63,7 +66,28 @@ const CLOSED_STATE: WebOpenState = {
   seq: 0,
   anchor: null,
   source: "programmatic",
+  scheme: "light",
 };
+const returnClosedState = () => CLOSED_STATE;
+
+const DARK_MARK = ".dark, [data-theme='dark']";
+const SCHEME_MARK = ".dark, .light, [data-theme='dark'], [data-theme='light']";
+
+// Light or dark for a menu opened from `el`, read once per open: a single `color-scheme` the page
+// declares there, then the common `.dark` / `data-theme` marker, then the OS (a page that declares
+// neither, like a stock Expo Web app, follows it). Resolved here rather than with CSS `light-dark()`,
+// which Safari before 17.5 drops, leaving the surfaces transparent.
+function resolveScheme(el: Element | null): Scheme {
+  if (typeof window === "undefined") return "light";
+  const at = el ?? document.documentElement;
+  const declared = (getComputedStyle(at).colorScheme || "").split(" ");
+  if (declared.includes("dark") !== declared.includes("light")) {
+    return declared.includes("dark") ? "dark" : "light";
+  }
+  const marked = at.closest(SCHEME_MARK);
+  if (marked !== null) return marked.matches(DARK_MARK) ? "dark" : "light";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
 
 interface WebRootStore {
   getState: () => WebOpenState;
@@ -89,7 +113,7 @@ let landing: (() => void) | null = null;
 
 // Rendered with React 19's `<style href precedence>`, which dedupes it and works with SSR.
 // `@layer base` keeps these defaults below app styles, including Tailwind's components and utilities.
-// Colours follow the page's `color-scheme` through `light-dark()`, as the browser's own controls do.
+// Dark colours apply under `data-hold-menu-scheme="dark"`, which each open sets (see `resolveScheme`).
 const DEFAULT_STYLES = `@layer base {
 @keyframes expoHoldMenuPop {
   from { opacity: 0; transform: scale(0.96); }
@@ -111,7 +135,7 @@ const DEFAULT_STYLES = `@layer base {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 2px light-dark(#0F172A, #E0F2FE);
+  box-shadow: inset 0 0 0 2px #0F172A;
   pointer-events: none;
   z-index: 1;
 }
@@ -138,8 +162,8 @@ const DEFAULT_STYLES = `@layer base {
   gap: 4px;
   padding: 6px 8px;
   border-radius: 9999px;
-  background-color: light-dark(rgba(255, 255, 255, 0.96), rgba(32, 32, 36, 0.96));
-  border: 1px solid light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.14));
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.10);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -162,12 +186,12 @@ const DEFAULT_STYLES = `@layer base {
 }
 :where([data-hold-menu-reaction]:hover),
 :where([data-hold-menu-reaction]:focus-visible) {
-  background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.10));
+  background-color: rgba(0, 0, 0, 0.06);
   transform: scale(1.16);
   outline: none;
 }
 :where([data-hold-menu-reaction][data-selected]) {
-  background-color: light-dark(rgba(0, 122, 255, 0.16), rgba(10, 132, 255, 0.28));
+  background-color: rgba(0, 122, 255, 0.16);
 }
 :where([data-hold-menu-more]) {
   width: 34px;
@@ -182,13 +206,13 @@ const DEFAULT_STYLES = `@layer base {
   justify-content: center;
   font-size: 18px;
   font-weight: 600;
-  color: light-dark(#5A5A60, #A1A1AA);
+  color: #5A5A60;
   background-color: transparent;
   transition: background-color 140ms ease;
 }
 :where([data-hold-menu-more]:hover),
 :where([data-hold-menu-more]:focus-visible) {
-  background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.10));
+  background-color: rgba(0, 0, 0, 0.06);
   outline: none;
 }
 :where([data-hold-menu-actions]) {
@@ -196,8 +220,8 @@ const DEFAULT_STYLES = `@layer base {
   max-width: 300px;
   padding: 4px 0;
   border-radius: 14px;
-  background-color: light-dark(rgba(255, 255, 255, 0.96), rgba(32, 32, 36, 0.96));
-  border: 1px solid light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.14));
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.10);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -207,7 +231,7 @@ const DEFAULT_STYLES = `@layer base {
   max-height: min(60vh, 420px);
 }
 :where([data-hold-menu-group] + [data-hold-menu-group]) {
-  border-top: 1px solid light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.12));
+  border-top: 1px solid rgba(0, 0, 0, 0.09);
   margin-top: 4px;
   padding-top: 4px;
 }
@@ -220,7 +244,7 @@ const DEFAULT_STYLES = `@layer base {
   font-size: 15px;
   font-weight: 500;
   line-height: 1.25;
-  color: light-dark(#111113, #F5F5F7);
+  color: #111113;
   background-color: transparent;
   cursor: pointer;
   outline: none;
@@ -228,10 +252,10 @@ const DEFAULT_STYLES = `@layer base {
 }
 :where([data-hold-menu-item][data-hovered]),
 :where([data-hold-menu-item][data-focused]) {
-  background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.10));
+  background-color: rgba(0, 0, 0, 0.06);
 }
 :where([data-hold-menu-item][data-destructive]) {
-  color: light-dark(#D70015, #FF6961);
+  color: #D70015;
 }
 :where([data-hold-menu-item][data-disabled]) {
   opacity: 0.42;
@@ -255,6 +279,41 @@ const DEFAULT_STYLES = `@layer base {
     animation: none;
     transition: none;
   }
+}
+/* After the light colours above, so they win in a menu opened from a dark page. */
+:where([data-hold-menu-content][data-hold-menu-scheme="dark"]) {
+  color-scheme: dark;
+}
+:where([data-hold-menu-trigger][data-hold-menu-open][data-hold-menu-scheme="dark"])::after {
+  box-shadow: inset 0 0 0 2px #E0F2FE;
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reactions]),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-actions]) {
+  background-color: rgba(32, 32, 36, 0.96);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reaction]:hover),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reaction]:focus-visible),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-more]:hover),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-more]:focus-visible),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item][data-hovered]),
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item][data-focused]) {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-reaction][data-selected]) {
+  background-color: rgba(10, 132, 255, 0.28);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-more]) {
+  color: #A1A1AA;
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-group] + [data-hold-menu-group]) {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item]) {
+  color: #F5F5F7;
+}
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-item][data-destructive]) {
+  color: #FF6961;
 }
 /* Last, so it wins over the display rules above: a part with nothing to show takes no space. */
 :where([data-hold-menu-reactions]:not(:has([data-hold-menu-reaction], [data-hold-menu-more]))),
@@ -358,7 +417,7 @@ function createWebRootStore(): WebRootStore {
         announcedOpen = false;
       }
       activeWebStore = store;
-      state = { isOpen: true, seq: nextSeq++, anchor, source };
+      state = { isOpen: true, seq: nextSeq++, anchor, source, scheme: resolveScheme(triggerElement) };
       // Closed after this one owns the slot: if its onOpenChange(false) opens yet another menu,
       // that one closes this one, and the newest still wins.
       if (previous !== null && previous !== store) previous.closeSync();
@@ -504,11 +563,12 @@ function HoldMenuTrigger({
   const lastPointerTypeRef = useRef<string | null>(null);
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
-  const isOpen = useSyncExternalStore(
+  const openState = useSyncExternalStore(
     store ? store.subscribe : noopSubscribe,
-    store ? store.getIsOpen : returnFalse,
-    returnFalse,
+    store ? store.getState : returnClosedState,
+    returnClosedState,
   );
+  const isOpen = openState.isOpen;
 
   const clearShrinkTimer = () => {
     touchStartRef.current = null;
@@ -666,7 +726,7 @@ function HoldMenuTrigger({
     dataSet: {
       ...userDataSet,
       holdMenuTrigger: "",
-      ...(isOpen ? { holdMenuOpen: "" } : {}),
+      ...(isOpen ? { holdMenuOpen: "", holdMenuScheme: openState.scheme } : {}),
       ...(pressing ? { holdMenuPressing: "" } : {}),
     },
     // Reactions and Actions are labelled by the trigger, so its id comes from the Root.
@@ -759,6 +819,7 @@ function HoldMenuContentOpen({
         containerPadding={12}
         data-align={align}
         data-hold-menu-content=""
+        data-hold-menu-scheme={openState.scheme}
         data-testid={testID}
         isOpen
         offset={8}
@@ -818,7 +879,6 @@ function HoldMenuContent({
 }
 HoldMenuContent.displayName = "HoldMenu.Content";
 
-const returnClosedState = () => CLOSED_STATE;
 
 function HoldMenuReactions({
   accessibilityLabel,

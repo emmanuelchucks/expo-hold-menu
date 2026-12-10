@@ -143,6 +143,49 @@ test.describe("expo-hold-menu Web", () => {
     expect(await background()).toBe("rgba(255, 255, 255, 0.96)");
   });
 
+  test("a page that declares no color-scheme follows the OS; a .dark marker beats the OS; a declared one beats both", async ({
+    page,
+  }) => {
+    const bubble = page.getByTestId("bubble-msg-2");
+    const background = async () => {
+      await bubble.click({ button: "right" });
+      const value = await page
+        .locator("[data-hold-menu-actions]")
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+      return value;
+    };
+    const dark = "rgba(32, 32, 36, 0.96)";
+    const light = "rgba(255, 255, 255, 0.96)";
+
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("normal");
+    expect(await background()).toBe(dark);
+    await page.emulateMedia({ colorScheme: "light" });
+    expect(await background()).toBe(light);
+
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    expect(await background()).toBe(dark);
+    await page.evaluate(() => {
+      document.documentElement.style.colorScheme = "light";
+    });
+    expect(await background()).toBe(light);
+  });
+
+  test("a newer open replaces the open menu: one menu at a time, the old one's close reported first", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("replace-btn").click();
+    await expect(page.getByTestId("replace-pick-A")).toBeVisible();
+    await expect(page.getByTestId("replace-pick-B")).toBeVisible();
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(1);
+    await expect(page.getByTestId("replace-log")).toHaveText("A open › A closed › B open");
+  });
+
   test("showcase link shows the chat alone, in the scheme the link names", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`${BASE_URL}/?showcase&scheme=dark`, { waitUntil: "networkidle" });

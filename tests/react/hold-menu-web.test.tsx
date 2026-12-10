@@ -9,9 +9,16 @@ import {
 } from "../../packages/expo-hold-menu/src/HoldMenu.web";
 import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
 
+let osDark = false;
+window.matchMedia = ((query: string) => ({
+  matches: query === "(prefers-color-scheme: dark)" && osDark,
+})) as unknown as typeof window.matchMedia;
+
 describe("HoldMenu (web)", () => {
   afterEach(() => {
     cleanup();
+    osDark = false;
+    document.documentElement.className = "";
   });
 
   it("mounts Content only when open, injects zero-specificity :where() CSS, and forwards className", async () => {
@@ -56,8 +63,9 @@ describe("HoldMenu (web)", () => {
     expect(styleEl?.textContent).toContain("@layer base");
     expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
     expect(styleEl?.textContent).not.toContain("--hold-menu-");
-    // Light or dark comes from the page's `color-scheme`, not only the OS setting.
-    expect(styleEl?.textContent).toContain("light-dark(");
+    // Dark colours hang off the scheme each open resolves; no `light-dark()`, which older Safari drops.
+    expect(styleEl?.textContent).toContain('[data-hold-menu-scheme="dark"]');
+    expect(styleEl?.textContent).not.toContain("light-dark(");
     expect(styleEl?.textContent).not.toContain("prefers-color-scheme");
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
@@ -237,6 +245,38 @@ describe("HoldMenu (web)", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
     expect(events).toEqual(["B 👍", "B closed", "A open"]);
+  });
+
+  it("opens light or dark from the OS on a page that declares neither, and from a .dark marker over the OS", async () => {
+    const menuRef = createRef<HoldMenuHandle>();
+    render(
+      <HoldMenu.Root ref={menuRef}>
+        <HoldMenu.Trigger>
+          <span>Row</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="scheme-menu">
+          <HoldMenu.Reactions>
+            <HoldMenu.Reaction emoji="👍" onSelect={() => {}} />
+          </HoldMenu.Reactions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    const schemeOnOpen = async () => {
+      await act(async () => {
+        await menuRef.current!.open();
+      });
+      const scheme = screen.getByTestId("scheme-menu").getAttribute("data-hold-menu-scheme");
+      await act(async () => {
+        await menuRef.current!.close();
+      });
+      return scheme;
+    };
+    expect(await schemeOnOpen()).toBe("light");
+    osDark = true;
+    expect(await schemeOnOpen()).toBe("dark");
+    osDark = false;
+    document.documentElement.className = "dark";
+    expect(await schemeOnOpen()).toBe("dark");
   });
 
   it("ends a press-shrink when disabled turns on mid-press", () => {

@@ -17,12 +17,13 @@ const getChoice = () => choice;
 
 /**
  * Sets the app's light or dark the way any app does: `Appearance.setColorScheme` on iOS and Android,
- * the page's CSS `color-scheme` on the Web. The hold menu follows both with no prop.
+ * the page's CSS `color-scheme` on the Web, where "system" declares none, as a stock Expo Web page
+ * doesn't. The hold menu follows each with no prop.
  */
 export function setScheme(next: SchemeChoice): void {
   choice = next;
   if (Platform.OS === "web") {
-    document.documentElement.style.colorScheme = next === "system" ? "light dark" : next;
+    document.documentElement.style.colorScheme = next === "system" ? "" : next;
   } else {
     Appearance.setColorScheme(next === "system" ? "unspecified" : next);
   }
@@ -38,6 +39,3 @@ export function useDark(): boolean {
   const current = useSchemeChoice();
   return current === "system" ? system === "dark" : current === "dark";
 }
-
-// The page follows the OS until the app picks otherwise.
-if (Platform.OS === "web" && typeof document !== "undefined") setScheme("system");
