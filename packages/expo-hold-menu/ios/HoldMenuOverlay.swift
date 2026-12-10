@@ -1208,12 +1208,12 @@ final class HoldMenuOverlay: UIView {
 
   private func installRootShieldIfNeeded() {
     guard rootShield == nil, let hostView else { return }
-    // Capture the topmost underlying view behind our overlay before the keyboard rises so
-    // KeyboardAvoidingView or react-native-keyboard-controller shifts stay completely hidden
-    // (including when presented over a React Native <Modal>).
-    if let underlying = hostView.subviews.last(where: { $0 !== self && !$0.isHidden && $0.alpha > 0 }),
-      let snap = underlying.snapshotView(afterScreenUpdates: false)
-    {
+    // Freeze the app's screen behind the overlay before the keyboard rises, so KeyboardAvoidingView or
+    // react-native-keyboard-controller shifts stay hidden (also over a React Native <Modal>). The screen
+    // is the host's subview that holds the trigger.
+    var appScreen = sourceAccessibilityElement
+    while let view = appScreen, view.superview !== hostView { appScreen = view.superview }
+    if let appScreen, let snap = appScreen.snapshotView(afterScreenUpdates: false) {
       snap.frame = bounds
       snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       snap.isUserInteractionEnabled = false
