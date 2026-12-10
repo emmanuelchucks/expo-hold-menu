@@ -6,9 +6,9 @@
  * The floor is read from `peerDependencies.expo`, so the claim and the test can't drift apart. The SDK's
  * own versions of React, React Native and the example's other dependencies come from the `expo` package's
  * `bundledNativeModules.json` (what `expo install --fix` aligns to), and the script fails when the
- * `react` or `react-native` peer floor isn't what that SDK ships. The podspec needs iOS 16.4, which is
- * the default from SDK 56; on SDK 55 (default 15.1) the app sets it with `expo-build-properties`, as a user
- * must, or autolinking leaves the pod out without a word.
+ * `react` or `react-native` peer floor isn't what that SDK ships. The floor stays at SDK 56 or later because
+ * the podspec needs iOS 16.4, the default from SDK 56; on SDK 55 (default 15.1) autolinking would leave the
+ * pod out without a word unless the app raised its deployment target.
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -56,13 +56,10 @@ for (const [name, range] of Object.entries(example.dependencies)) {
   else if (name === "expo") dependencies[name] = `~${expoVersion}`;
   else dependencies[name] = pins[name] ?? range;
 }
-dependencies["expo-build-properties"] = pins["expo-build-properties"];
 const app = join(out, "app");
 mkdirSync(app, { recursive: true });
 for (const file of ["src", "index.ts"]) cpSync(join(exampleDir, file), join(app, file), { recursive: true });
-const config = readJson(join(exampleDir, "app.json"));
-config.expo.plugins = [["expo-build-properties", { ios: { deploymentTarget: "16.4" } }]];
-writeFileSync(join(app, "app.json"), JSON.stringify(config, null, 2));
+cpSync(join(exampleDir, "app.json"), join(app, "app.json"));
 writeFileSync(join(app, "package.json"), JSON.stringify({ name: `example-sdk${sdk}`, private: true, main: "index.ts", dependencies }, null, 2));
 run("npm", ["install", "--no-audit", "--no-fund", "--legacy-peer-deps"], app);
 console.log(`Expo SDK ${sdk} example (react ${pins.react}, react-native ${pins["react-native"]}) in ${app}`);
