@@ -30,6 +30,9 @@ def emojiPickerVersion = rootProject.ext.has('holdMenuEmojiPickerVersion')
 android {
   namespace "expo.modules.holdmenu"
   defaultConfig {
+    // Expo SDK 55-57's module Gradle plugin reads `versionName` (SDK 58 reads `project.version`).
+    versionCode 1
+    versionName version
     consumerProguardFiles 'consumer-proguard-rules.pro'
   }
   buildFeatures {

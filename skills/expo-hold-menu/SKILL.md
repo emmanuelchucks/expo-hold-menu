@@ -79,4 +79,4 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`) and children (Web). Don't load an icon font yourself.
 - On Web, attach a hover pill button with `const { open } = useHoldMenu(); open({ anchorRef })`.
 - `onSelect` always fires *after* the overlay has fully closed and any keyboard is dismissed, followed by `onOpenChange(false)`.
-- Requires React 19.2+, React Native 0.82+, Expo SDK 55+, and a dev build (not Expo Go) on native.
+- Requires React 19.2+, React Native 0.85+, Expo SDK 56+, iOS 16.4+ (SDK 56's default), and a dev build (not Expo Go) on native.

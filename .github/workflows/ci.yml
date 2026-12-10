@@ -121,3 +121,52 @@ jobs:
           npx expo prebuild --platform ios --no-install
           cd ios && pod install
           xcodebuild -workspace HoldMenuExample.xcworkspace -scheme HoldMenuExample -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+
+  # The peer floor (peerDependencies.expo and its React and React Native) is only a promise if CI builds it:
+  # scripts/floor-app.mjs makes the example on that SDK, consuming the packed package.
+  floor-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+      - name: Install dependencies & build package
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Make the example on the floor SDK
+        run: node scripts/floor-app.mjs "$RUNNER_TEMP/floor"
+      - name: Prebuild & compile Android release APK
+        run: |
+          cd "$RUNNER_TEMP/floor/app"
+          npx expo prebuild --platform android --no-install
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64
+
+  floor-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies & build package
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Make the example on the floor SDK
+        run: node scripts/floor-app.mjs "$RUNNER_TEMP/floor"
+      - name: Prebuild & compile iOS example (simulator, Release)
+        run: |
+          cd "$RUNNER_TEMP/floor/app"
+          npx expo prebuild --platform ios --no-install
+          cd ios && pod install
+          xcodebuild -workspace HoldMenuExample.xcworkspace -scheme HoldMenuExample -configuration Release -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
