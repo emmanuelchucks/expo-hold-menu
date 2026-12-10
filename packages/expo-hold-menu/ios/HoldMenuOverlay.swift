@@ -171,7 +171,12 @@ final class HoldMenuOverlay: UIView {
     )
     let barSize = offer.hasReactions ? buildBar(width: CGFloat(area.width)) : nil
     let panelSize = offer.hasActions ? buildPanel(width: CGFloat(area.width)) : nil
-    let options = HoldMenuLayoutOptions(barGap: Double(Self.barLook.gap), pixelScale: Double(window.screen.scale))
+    let options = HoldMenuLayoutOptions(
+      barGap: Double(Self.barLook.gap),
+      pixelScale: Double(window.screen.scale),
+      lift: Self.liftGrow,
+      maxLift: Self.liftMaxScale
+    )
     placement = HoldMenuLayout.place(
       window: menuSize(hostView.bounds.size),
       safe: menuInsets(hostView.safeAreaInsets),
@@ -321,6 +326,10 @@ final class HoldMenuOverlay: UIView {
   private static let rowHeight: CGFloat = 44
   private static let panelWidth: CGFloat = 250
   private static let cutFade: CGFloat = 32
+  /// UIKit's lifted preview on iOS 18.5, 26.5 and 27.2 (`measure-press`): 26 pt more on its longest side than the
+  /// view, at most 1.15×, and no wider than the screen allows. The press grow carries straight on into it.
+  private static let liftGrow = 26.0
+  private static let liftMaxScale = 1.15
   /// iOS 26+, from Messages on 27.2 at 60 fps: the panel grows from about half size, tucked under the bubble, and
   /// is full by ~180 ms. The tapback bar appears at ~110 ms as a glass bead on the bubble's top corner nearest the
   /// screen's middle (16 pt, 32 pt by ~220 ms), then widens into the pill by ~450 ms; on close it folds back there.

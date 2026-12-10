@@ -31,6 +31,12 @@ data class HoldMenuLayoutOptions(
   val minScale: Double = 0.55,
   val leastShown: Double = 44.0,
   val pixelScale: Double = 0.0,
+  /**
+   * Points the lifted copy grows by on its longest side, about its middle, before it's placed; at most [maxLift]
+   * times its size and never wider than the area.
+   */
+  val lift: Double = 0.0,
+  val maxLift: Double = 1.0,
 ) {
   companion object {
     val DEFAULT = HoldMenuLayoutOptions()
@@ -98,10 +104,14 @@ object HoldMenuLayout {
     height = max(0.0, window.height - safe.top - safe.bottom - 2.0 * margin),
   )
 
+  /**
+   * Places the lifted copy and the menu around it. `scale` is the copy's size against the [trigger]'s: the lift's
+   * grow times any shrink the screen needs.
+   */
   fun place(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
-    copy: HoldMenuRect,
+    trigger: HoldMenuRect,
     bar: HoldMenuSize?,
     actions: HoldMenuSize?,
     alignRight: Boolean,
@@ -117,6 +127,9 @@ object HoldMenuLayout {
       width = max(0.0, window.width),
       height = max(0.0, window.height - area.y),
     )
+
+    val lift = liftScale(trigger, area, options)
+    val copy = if (lift > 1.0) lifted(trigger, lift, area) else trigger
 
     val activeBar = bar?.takeIf { it.width > 0.0 && it.height > 0.0 }
     val activeActions = actions?.takeIf { it.width > 0.0 && it.height > 0.0 }
@@ -151,7 +164,8 @@ object HoldMenuLayout {
       return HoldMenuRect(clampX(rawX, width), y, width, height)
     }
 
-    fun finalize(placement: HoldMenuPlacement): HoldMenuPlacement {
+    fun finalize(unlifted: HoldMenuPlacement): HoldMenuPlacement {
+      val placement = unlifted.copy(scale = unlifted.scale * lift)
       val ps = options.pixelScale
       if (ps <= 0.0) return placement
       return HoldMenuPlacement(
@@ -290,6 +304,25 @@ object HoldMenuLayout {
     val cutActionsHeight = if (activeActions != null) min(actionsHeight, remainingForActions) else 0.0
 
     return stacked(HoldMenuArrangement.CUT, effectiveScale, shown, cutActionsHeight)
+  }
+
+  private fun liftScale(copy: HoldMenuRect, area: HoldMenuRect, options: HoldMenuLayoutOptions): Double {
+    val longest = max(copy.width, copy.height)
+    if (options.lift <= 0.0 || longest <= 0.0 || copy.width <= 0.0) return 1.0
+    return max(1.0, min(options.maxLift, min(1.0 + options.lift / longest, area.width / copy.width)))
+  }
+
+  /** [copy] grown about its middle, moved sideways into the area where the grow takes it past an edge. */
+  private fun lifted(copy: HoldMenuRect, scale: Double, area: HoldMenuRect): HoldMenuRect {
+    val width = min(copy.width * scale, area.width)
+    val height = copy.height * scale
+    val x = copy.x + (copy.width - width) / 2.0
+    return HoldMenuRect(
+      x = min(max(x, area.x), area.maxX - width),
+      y = copy.y + (copy.height - height) / 2.0,
+      width = width,
+      height = height,
+    )
   }
 }
 
