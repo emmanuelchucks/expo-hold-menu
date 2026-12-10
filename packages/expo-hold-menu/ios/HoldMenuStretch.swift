@@ -31,10 +31,10 @@ public struct HoldMenuDrag: Equatable, Sendable {
   public static let ios18 = HoldMenuDrag(
     panelShrinks: true, barFollowsSideways: true, omega: 12, damping: 0.82, releaseDelay: 0.04
   )
-  /// Fitted to UIKit's targeted preview on iOS 27.2: ω 11.4–11.9, ζ 0.85–0.88, 46–51 ms from the lift to the
-  /// first frame that moves (ours adds ~16 ms of display link and render to its coded delay).
+  /// Fitted to UIKit's targeted preview on iOS 27.2 at 60 fps: ω 11.35–11.63, ζ 0.857–0.858, moving 40–46 ms
+  /// after the lift.
   public static let liquidGlass = HoldMenuDrag(
-    panelShrinks: false, barFollowsSideways: false, omega: 11.65, damping: 0.865, releaseDelay: 0.032
+    panelShrinks: false, barFollowsSideways: false, omega: 11.5, damping: 0.86, releaseDelay: 0.048
   )
 }
 
