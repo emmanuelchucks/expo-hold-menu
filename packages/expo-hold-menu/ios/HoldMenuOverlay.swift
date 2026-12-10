@@ -243,8 +243,7 @@ final class HoldMenuOverlay: UIView {
 
     let initialClip = convert(sourceClip, to: stage)
     let mask = WindowMask(hasCutFade: placement.arrangement == .cut, fade: Self.cutFade)
-    let initialWindow = still ? restWindow : (listWindow(frame: startFrame, clip: initialClip) ?? startFrame)
-    mask.apply(initialWindow, cutFadeActive: still)
+    mask.apply(listWindow(frame: startFrame, clip: initialClip) ?? startFrame, cutFadeActive: false)
     copyClipHost.mask = mask
     windowMask = mask
 
@@ -871,14 +870,12 @@ final class HoldMenuOverlay: UIView {
     picture.transform = startTransform
     copyLiftShadow.transform = startTransform
 
+    // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
+    // fades in rather than growing.
     let glass = Self.hasGlass
     if still {
       bar.alpha = 0
       panel.alpha = 0
-      picture.center = restCenter
-      picture.transform = restTransform
-      copyLiftShadow.center = CGPoint(x: target.midX, y: target.midY)
-      copyLiftShadow.transform = restTransform
     } else {
       if offer.hasReactions {
         if glass {
@@ -932,9 +929,7 @@ final class HoldMenuOverlay: UIView {
       self.copyLiftShadow.transform = self.restTransform
       self.copyLiftShadow.center = CGPoint(x: self.target.midX, y: self.target.midY)
       self.copyLiftShadow.layer.shadowOpacity = self.liftShadowOpacity
-      if !self.still {
-        self.windowMask?.apply(self.restWindow, cutFadeActive: true)
-      }
+      self.windowMask?.apply(self.restWindow, cutFadeActive: true)
     }
     if glass {
       glassSpring(duration: 0.38, bounce: 0.10, copyChanges)
