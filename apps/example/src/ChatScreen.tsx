@@ -18,6 +18,7 @@ import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
 import { EmojiSheet } from "./EmojiSheet";
+import { useCopy } from "./i18n";
 
 const HOVER_PILL_STYLE_ID = "example-chat-hover-pill";
 
@@ -98,6 +99,7 @@ function MessageRow({
   onInnerTap,
 }: MessageRowProps): ReactNode {
   const dark = useDark();
+  const t = useCopy();
   const [expanded, setExpanded] = useState(false);
 
   const reactions = Object.entries(message.reactions)
@@ -126,6 +128,7 @@ function MessageRow({
       <HoldMenu.Root recyclingKey={message.id}>
         <View style={[styles.rowInner, message.mine ? styles.rowInnerMine : styles.rowInnerOther]}>
           <HoldMenu.Trigger
+            accessibilityActions={[{ name: "longpress", label: t.showMenu }]}
             style={styles.trigger}
             tabIndex={0}
             testID={`bubble-${message.id}`}
