@@ -49,6 +49,8 @@ final class HoldMenuOverlay: UIView {
   private let bar = UIView()
   private let barMaterial = UIVisualEffectView(effect: nil)
   private let barGlyphs = PassThroughView()
+  private let barWindow = UIView()
+  private let barShape = UIView()
   private let panel = UIView()
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
@@ -57,12 +59,16 @@ final class HoldMenuOverlay: UIView {
   private var windowMask: WindowMask?
   private let anyEmoji = EmojiField(frame: .zero)
 
-  private var cells: [(item: HoldMenuItem, view: UIControl, glyphHolder: UIView, glyph: UIView, selected: Bool)] = []
+  private var cells: [
+    (item: HoldMenuItem, view: UIControl, glyphHolder: UIView, glyph: UIView, room: UIView, selected: Bool)
+  ] = []
   private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = []
   private var placement = HoldMenuPlacement.unplaced
+  private var barRest = CGRect.zero
   private var slide: HoldMenuSlide?
 
   private let follows = PassThroughView()
+  private let rides = PassThroughView()
   private let lifted = PassThroughView()
   private let stays = PassThroughView()
   private let fingerStart: CGPoint?
@@ -182,16 +188,18 @@ final class HoldMenuOverlay: UIView {
     clip.clipsToBounds = true
     addSubview(clip)
 
-    for holder in [stays, follows] {
+    // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
+    // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink.
+    for holder in [stays, lifted] {
       holder.frame = clip.bounds
       holder.bounds = holder.frame
       stage.addSubview(holder)
     }
-
-    // `follows` owns stretch only; `lifted` owns keyboard lift only.
-    lifted.frame = clip.bounds
-    lifted.bounds = lifted.frame
-    follows.addSubview(lifted)
+    for holder in [follows, rides] {
+      holder.frame = clip.bounds
+      holder.bounds = holder.frame
+      lifted.addSubview(holder)
+    }
 
     if let placedActions = placement.actions, let naturalPanel = panelSize {
       panel.frame = cgRect(placedActions)
@@ -217,11 +225,11 @@ final class HoldMenuOverlay: UIView {
       roundedRect: copyLiftShadow.bounds,
       cornerRadius: min(18, min(copyLiftShadow.bounds.width, copyLiftShadow.bounds.height) / 4)
     ).cgPath
-    lifted.addSubview(copyLiftShadow)
+    follows.addSubview(copyLiftShadow)
 
     copyClipHost.frame = clip.bounds
     copyClipHost.bounds = copyClipHost.frame
-    lifted.addSubview(copyClipHost)
+    follows.addSubview(copyClipHost)
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
@@ -242,22 +250,24 @@ final class HoldMenuOverlay: UIView {
 
     if let placedBar = placement.bar {
       let barSpace = cgRect(placedBar)
-      bar.frame = CGRect(
+      barRest = CGRect(
         x: barSpace.minX,
         y: barSpace.minY + Self.focusReach,
         width: barSpace.width,
         height: max(0, barSpace.height - Self.focusReach)
       )
-      barMaterial.frame = bar.bounds
-      barMaterial.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      bar.frame = barRest
       bar.insertSubview(barMaterial, at: 0)
       barGlyphs.frame = bar.bounds
-      barGlyphs.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      barGlyphs.clipsToBounds = false
       barGlyphs.isUserInteractionEnabled = false
       barGlyphs.accessibilityElementsHidden = true
+      barShape.backgroundColor = .black
+      barWindow.insertSubview(barShape, at: 0)
+      barWindow.frame = bar.bounds
+      barGlyphs.mask = barWindow
       bar.addSubview(barGlyphs)
-      lifted.addSubview(bar)
+      rides.addSubview(bar)
+      layOutBar(bar.bounds)
     }
 
     roundSurfaces()
@@ -316,6 +326,13 @@ final class HoldMenuOverlay: UIView {
   private static let rowHeight: CGFloat = 44
   private static let panelWidth: CGFloat = 250
   private static let cutFade: CGFloat = 32
+  /// iOS 26+, from Messages on 27.2 at 60 fps: the panel grows from about half size, tucked under the bubble, and
+  /// is full by ~180 ms. The tapback bar appears at ~110 ms as a glass bead on the bubble's top corner nearest the
+  /// screen's middle (16 pt, 32 pt by ~220 ms), then widens into the pill by ~450 ms; on close it folds back there.
+  /// Ours starts at the 32 pt bead: a glass can't take a size spring on top of another without its radius lagging.
+  private static let barBead: CGFloat = 32
+  private static let glassPanelSeed: CGFloat = 0.5
+  private static let roomShut = CGAffineTransform(scaleX: 1, y: 0.001)
 
   private struct PanelLook {
     let radius: CGFloat
@@ -334,6 +351,8 @@ final class HoldMenuOverlay: UIView {
     #endif
     return false
   }()
+
+  private static let drag: HoldMenuDrag = hasGlass ? .liquidGlass : .ios18
 
   private var panelLook: PanelLook {
     if Self.hasGlass {
@@ -402,17 +421,25 @@ final class HoldMenuOverlay: UIView {
         width: Self.cell,
         height: Self.cell
       )
-      // Place interactive tap target inside `barMaterial.contentView` so iOS 26+ interactive
-      // UIGlassEffect responds natively to direct taps, while rendering the glyph in the
-      // unclipped `barGlyphs` sibling layer so 1.45x lift never clips against the capsule.
+      // The tap target sits in `barMaterial.contentView` so iOS 26+ interactive glass responds to it; what's
+      // drawn sits in `barGlyphs`, which shows only what's inside the glass, plus each glyph's lift room.
       let control = UIControl(frame: slotFrame)
-      control.layer.cornerRadius = Self.cell / 2
       control.isAccessibilityElement = true
       control.accessibilityTraits = .button
 
       let glyphHolder = UIView(frame: slotFrame)
       glyphHolder.isUserInteractionEnabled = false
-      glyphHolder.clipsToBounds = false
+      glyphHolder.layer.cornerRadius = Self.cell / 2
+
+      // Shut, it shows nothing; open, it shows the lifted glyph above the glass. It opens on the glyph's own
+      // spring, from the bar's middle, and is tall enough that its top stays above the rising glyph's.
+      let room = UIView()
+      room.backgroundColor = .black
+      room.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
+      room.bounds = CGRect(x: 0, y: 0, width: Self.cell * Self.focusScale, height: Self.barHeight + 2 * Self.focusReach)
+      room.center = CGPoint(x: slotFrame.midX, y: Self.barHeight / 2)
+      room.transform = Self.roomShut
+      barWindow.addSubview(room)
 
       let item: HoldMenuItem
       let glyph: UIView
@@ -431,7 +458,7 @@ final class HoldMenuOverlay: UIView {
         control.accessibilityLabel = reaction.accessibilityLabel
         control.accessibilityIdentifier = reaction.testID
         if reaction.selected {
-          control.backgroundColor = reactionSelectedColor
+          glyphHolder.backgroundColor = reactionSelectedColor
           control.accessibilityTraits.insert(.selected)
         }
       case .more:
@@ -451,7 +478,7 @@ final class HoldMenuOverlay: UIView {
       control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
       barMaterial.contentView.addSubview(control)
       barGlyphs.addSubview(glyphHolder)
-      cells.append((item, control, glyphHolder, glyph, isSelected))
+      cells.append((item, control, glyphHolder, glyph, room, isSelected))
     }
 
     return CGSize(
@@ -561,9 +588,6 @@ final class HoldMenuOverlay: UIView {
 
     #if compiler(>=6.2)
     if Self.hasGlass, #available(iOS 26.0, *) {
-      if offer.hasReactions {
-        barMaterial.cornerConfiguration = .capsule()
-      }
       if offer.hasActions {
         let panelRadius = min(look.radius, panel.bounds.height / 2)
         panelMaterial.cornerConfiguration = .uniformCorners(
@@ -572,7 +596,6 @@ final class HoldMenuOverlay: UIView {
         panelMaterial.contentView.layer.cornerRadius = panelRadius
         panelMaterial.contentView.layer.cornerCurve = .continuous
         panelMaterial.contentView.clipsToBounds = true
-        shade(panel, radius: panelRadius)
       }
       return
     }
@@ -668,9 +691,21 @@ final class HoldMenuOverlay: UIView {
     return CGPoint(x: x, y: y)
   }
 
+  /// `view` scaled about the copy's corner beside it (iOS 18), or about its own middle along the copy's edge it
+  /// faces (iOS 26+), and carried with the copy.
   private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
-    let corner = anchor(of: resting(view), on: target)
-    let moved = anchor(of: resting(view), on: visibleEdgeRect(of: copy, clip: clipRect))
+    let visible = visibleEdgeRect(of: copy, clip: clipRect)
+    var corner = anchor(of: resting(view), on: target)
+    var moved = anchor(of: resting(view), on: visible)
+    if Self.hasGlass {
+      if placement.arrangement == .beside {
+        corner.y = view.center.y
+        moved.y = view.center.y + visible.midY - target.midY
+      } else {
+        corner.x = view.center.x
+        moved.x = view.center.x + visible.midX - target.midX
+      }
+    }
     let dx = corner.x - view.center.x
     let dy = corner.y - view.center.y
     let grow = CGAffineTransform(translationX: dx, y: dy)
@@ -679,6 +714,38 @@ final class HoldMenuOverlay: UIView {
     return grow.concatenating(
       CGAffineTransform(translationX: moved.x - corner.x, y: moved.y - corner.y)
     )
+  }
+
+  /// The x of the copy's top corner nearest the screen's middle, `inset` in from it.
+  private func innerCorner(of copy: CGRect, inset: CGFloat) -> CGFloat {
+    offer.alignRight ? copy.minX + inset : copy.maxX - inset
+  }
+
+  /// iOS 26+: the bar's glass as a bead on the visible copy's inner top corner, within the bar's span (carried
+  /// with the copy's aligned edge) and the stage, in the bar's coordinates.
+  private func barBead(on copy: CGRect, clip clipRect: CGRect) -> CGRect {
+    let visible = visibleEdgeRect(of: copy, clip: clipRect)
+    let size = min(Self.barBead, barRest.height)
+    let carried = offer.alignRight ? copy.maxX - target.maxX : copy.minX - target.minX
+    let span = barRest.offsetBy(dx: carried, dy: 0).insetBy(dx: size / 2, dy: 0)
+    let midX = min(max(innerCorner(of: visible, inset: 4), span.minX), span.maxX)
+    let y = max(stage.bounds.minY, visible.minY + 2 - size)
+    return CGRect(x: midX - size / 2 - barRest.minX, y: y - barRest.minY, width: size, height: size)
+  }
+
+  /// Shapes the bar's glass, and the window its glyphs show through, to `glass` in the bar's coordinates. The bar
+  /// itself never moves, so the glyphs and tap targets stay put while the glass grows over them. The glass is
+  /// resized with an explicit radius, never scaled by a transform or given `.capsule()`, which draw a small bead
+  /// as a diamond.
+  private func layOutBar(_ glass: CGRect) {
+    barMaterial.frame = glass
+    barShape.frame = glass
+    barShape.layer.cornerRadius = glass.height / 2
+    #if compiler(>=6.2)
+    if Self.hasGlass, #available(iOS 26.0, *) {
+      barMaterial.cornerConfiguration = .uniformCorners(radius: UICornerRadius(floatLiteral: Double(glass.height / 2)))
+    }
+    #endif
   }
 
   private func spring(
@@ -753,19 +820,24 @@ final class HoldMenuOverlay: UIView {
       copyLiftShadow.transform = restTransform
     } else {
       if offer.hasReactions {
-        bar.transform = shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
+        if glass {
+          layOutBar(barBead(on: target, clip: stage.bounds))
+          bar.alpha = 0
+          barMaterial.effect = surfaceEffect
+        } else {
+          bar.transform = shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
+        }
       }
       if offer.hasActions {
-        panel.transform = shrunk(panel, scale: 0.2, copy: start, clip: initialClip)
+        panel.transform = shrunk(panel, scale: glass ? Self.glassPanelSeed : 0.2, copy: start, clip: initialClip)
       }
     }
 
-    let step = glass ? 0.014 : Self.openDuration / 22
     for (index, cell) in cells.enumerated() {
       cell.view.alpha = 0
       cell.glyphHolder.alpha = 0
-      if !still {
-        let initialT = CGAffineTransform(translationX: 0, y: glass ? 10 : 12).scaledBy(x: 0.65, y: 0.65)
+      if !still && !glass {
+        let initialT = CGAffineTransform(translationX: 0, y: 12).scaledBy(x: 0.65, y: 0.65)
         cell.view.transform = initialT
         cell.glyphHolder.transform = initialT
       }
@@ -776,11 +848,12 @@ final class HoldMenuOverlay: UIView {
         cell.glyphHolder.transform = .identity
       }
       if glass {
-        glassSpring(duration: 0.36, bounce: 0.32, delay: step * Double(index), reveal)
+        // As Messages': they fade in where they rest, shown only once the widening glass reaches them.
+        glassSpring(duration: 0.25, bounce: 0, delay: still ? 0 : 0.27, reveal)
       } else {
         UIView.animate(
           withDuration: Self.openDuration * 0.72,
-          delay: step * Double(1 + index),
+          delay: Self.openDuration / 22 * Double(1 + index),
           usingSpringWithDamping: 0.78,
           initialSpringVelocity: 0.2,
           options: [.allowUserInteraction],
@@ -808,17 +881,19 @@ final class HoldMenuOverlay: UIView {
       spring(Self.openDuration, damping: 1, copyChanges)
     }
 
+    let barChanges: () -> Void = {
+      guard self.offer.hasReactions else { return }
+      self.barMaterial.effect = self.surfaceEffect
+      self.bar.transform = .identity
+      self.bar.alpha = 1
+    }
     let menuChanges: () -> Void = {
       if !glass {
         self.blur.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         self.scrim.alpha = 0.12
+        barChanges()
       } else {
         self.scrim.alpha = 1
-      }
-      if self.offer.hasReactions {
-        self.barMaterial.effect = self.surfaceEffect
-        self.bar.transform = .identity
-        self.bar.alpha = 1
       }
       if self.offer.hasActions {
         self.panelMaterial.effect = self.surfaceEffect
@@ -835,7 +910,13 @@ final class HoldMenuOverlay: UIView {
       }
     }
     if glass {
-      glassSpring(duration: 0.44, bounce: 0.26, menuChanges, completion: menuCompletion)
+      glassSpring(duration: 0.25, bounce: 0.1, menuChanges, completion: menuCompletion)
+      if still {
+        glassSpring(duration: 0.25, bounce: 0, barChanges)
+      } else if offer.hasReactions {
+        UIView.animate(withDuration: 0.05, delay: 0.09, options: [.allowUserInteraction]) { self.bar.alpha = 1 }
+        glassSpring(duration: 0.33, bounce: 0, delay: 0.2) { self.layOutBar(self.bar.bounds) }
+      }
     } else {
       spring(Self.openDuration, damping: 0.82, menuChanges, completion: menuCompletion)
     }
@@ -876,19 +957,24 @@ final class HoldMenuOverlay: UIView {
     let glass = Self.hasGlass
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
+      self.rides.transform = .identity
       self.lifted.transform = .identity
       self.stays.transform = .identity
       if !self.still {
         if self.offer.hasActions {
-          self.panel.transform = self.shrunk(self.panel, scale: 0.2, copy: copyEnd, clip: closeClip)
+          let scale = glass ? Self.glassPanelSeed : 0.2
+          self.panel.transform = self.shrunk(self.panel, scale: scale, copy: copyEnd, clip: closeClip)
         }
         if self.offer.hasReactions {
-          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
+          if glass {
+            self.layOutBar(self.barBead(on: copyEnd, clip: closeClip))
+          } else {
+            self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: closeClip)
+          }
         }
       }
       self.panelMaterial.effect = nil
-      self.panel.alpha = 0
-      self.barMaterial.effect = nil
+      if !glass { self.barMaterial.effect = nil }
       self.bar.alpha = 0
       self.blur.effect = nil
       self.scrim.alpha = 0
@@ -914,9 +1000,18 @@ final class HoldMenuOverlay: UIView {
       self.handBackIfReady()
     }
     if glass {
-      glassSpring(duration: 0.28, bounce: 0, closeChanges, completion: closeCompletion)
+      // Messages 27.2: the panel and the emoji are gone within ~100 ms of the close, while the bubble and a fading
+      // bar of glass take ~200 ms to fold home.
+      UIView.animate(withDuration: 0.08, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+        self.panel.alpha = 0
+        self.barGlyphs.alpha = 0
+      }
+      glassSpring(duration: 0.25, bounce: 0, closeChanges, completion: closeCompletion)
     } else {
-      spring(Self.closeDuration, damping: 1, closeChanges, completion: closeCompletion)
+      spring(Self.closeDuration, damping: 1, {
+        closeChanges()
+        self.panel.alpha = 0
+      }, completion: closeCompletion)
     }
   }
 
@@ -1068,7 +1163,8 @@ final class HoldMenuOverlay: UIView {
           shape.pull(CGVector(dx: point.x - origin.x, dy: point.y - origin.y)),
           clipTop: clip.frame.minY
         )
-    aimStretch(move: move, scale: shape.scale(at: point, enteredSurface: enteredSurface))
+    let scale = Self.drag.panelShrinks ? shape.scale(at: point, enteredSurface: enteredSurface) : 1
+    aimStretch(move: move, scale: scale)
   }
 
   private func aimStretch(move: CGVector, scale: CGFloat) {
@@ -1086,9 +1182,10 @@ final class HoldMenuOverlay: UIView {
     }
     let time = CGFloat(link.targetTimestamp - (stretchSteppedTo ?? link.timestamp))
     stretchSteppedTo = link.targetTimestamp
-    stretchX.step(toward: stretchAim.move.dx, by: time)
-    stretchY.step(toward: stretchAim.move.dy, by: time)
-    stretchScale.step(toward: stretchAim.scale, by: time)
+    let drag = Self.drag
+    stretchX.step(toward: stretchAim.move.dx, by: time, omega: drag.omega, damping: drag.damping)
+    stretchY.step(toward: stretchAim.move.dy, by: time, omega: drag.omega, damping: drag.damping)
+    stretchScale.step(toward: stretchAim.scale, by: time, omega: drag.omega, damping: drag.damping)
 
     let settled = stretchReleaseAt == nil
       && stretchX.settled(at: stretchAim.move.dx, within: 0.02)
@@ -1104,8 +1201,10 @@ final class HoldMenuOverlay: UIView {
   }
 
   private func drawStretch() {
-    follows.transform = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
-    guard offer.hasActions else { return }
+    let move = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
+    follows.transform = move
+    rides.transform = Self.drag.barFollowsSideways ? move : CGAffineTransform(translationX: 0, y: stretchY.value)
+    guard Self.drag.panelShrinks, offer.hasActions else { return }
     let corner = HoldMenuStretch.anchor(copy: target, actions: resting(panel), alignRight: offer.alignRight)
     let dx = corner.x - stays.bounds.midX
     let dy = corner.y - stays.bounds.midY
@@ -1136,7 +1235,7 @@ final class HoldMenuOverlay: UIView {
       stretchReleaseAt = nil
       aimStretch(move: .zero, scale: 1)
     } else {
-      stretchReleaseAt = CACurrentMediaTime() + 0.04
+      stretchReleaseAt = CACurrentMediaTime() + Self.drag.releaseDelay
       aimStretch(move: stretchAim.move, scale: stretchAim.scale)
     }
   }
@@ -1191,8 +1290,9 @@ final class HoldMenuOverlay: UIView {
         entry.view.transform = slotTransform
         entry.glyphHolder.transform = slotTransform
         entry.glyph.transform = glyphTransform
+        entry.room.transform = lifts ? .identity : Self.roomShut
       }
-      entry.view.backgroundColor = entry.selected
+      entry.glyphHolder.backgroundColor = entry.selected
         ? reactionSelectedColor
         : (focused && !lifts ? highlightColor : .clear)
     }

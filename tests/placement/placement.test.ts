@@ -529,7 +529,9 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
       `T scale ${base} 73 180 1`, // crossing upper half of copy between bar and actions -> stays 1.0
       `T scale ${base} 330 400 1`, // 60pt outside actions -> 0.8
       `T kept ${base} 3 -12 90`, // bar top 94, clipTop 90 -> clamped to -4
-      "T spring 12 0 0.016667 45", // 0.75s at 60Hz -> settled at 0
+      "T spring 12 0 0.016667 45", // 0.75s at 60Hz -> settled at 0 (iOS 18)
+      "T spring 12 0 0.016667 45 1", // same on iOS 26+'s spring
+      "T spring 12 0 0.016667 6 1", // 0.1s in: still on its way, not past rest
     ];
     const out = runBatch(queries, swiftBin());
 
@@ -543,5 +545,9 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
     expect(out[7]).toBe("0.8000");
     expect(out[8]).toBe("3.0000 -4.0000");
     expect(out[9]?.endsWith(" 1")).toBe(true);
+    expect(out[10]?.endsWith(" 1")).toBe(true);
+    const early = Number(out[11]?.split(" ")[0]);
+    expect(early).toBeGreaterThan(0);
+    expect(early).toBeLessThan(12);
   });
 });
