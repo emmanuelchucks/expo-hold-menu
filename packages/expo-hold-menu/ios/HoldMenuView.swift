@@ -141,12 +141,14 @@ final class HoldMenuView: ExpoView {
   /// Only a trigger in a window is registered, so the registry never holds a stale view.
   override func willMove(toWindow newWindow: UIWindow?) {
     super.willMove(toWindow: newWindow)
-    guard newWindow == nil else {
-      HoldMenuRegistry.shared.register(self, id: menuId)
-      return
+    guard newWindow !== window else { return }
+    if window != nil {
+      HoldMenuRegistry.shared.unregister(self, id: menuId)
+      teardownImmediately()
     }
-    HoldMenuRegistry.shared.unregister(self, id: menuId)
-    teardownImmediately()
+    if newWindow != nil {
+      HoldMenuRegistry.shared.register(self, id: menuId)
+    }
   }
 
   private func clearKeyboardObserver() {
