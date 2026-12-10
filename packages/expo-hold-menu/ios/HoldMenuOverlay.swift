@@ -958,11 +958,9 @@ final class HoldMenuOverlay: UIView {
       self.picture.center = self.restCenter
       self.windowMask?.apply(self.restWindow, cutFadeActive: true)
     }
-    if glass {
-      glassSpring(duration: 0.38, bounce: 0.10, copyChanges)
-    } else {
-      spring(Self.openDuration, damping: 1, copyChanges)
-    }
+    // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
+    // ζ 0.76–0.83.
+    glassSpring(duration: 0.33, bounce: 0.2, copyChanges)
     shade(over: Self.openDuration) { $0.lifted }
 
     let barChanges: () -> Void = {
