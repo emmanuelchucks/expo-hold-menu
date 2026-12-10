@@ -201,7 +201,7 @@ function MessageRow({
   );
 }
 
-export function ChatScreen(): ReactNode {
+export function ChatScreen({ showcase = false }: { showcase?: boolean }): ReactNode {
   const dark = useDark();
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
@@ -282,23 +282,25 @@ export function ChatScreen(): ReactNode {
 
   return (
     <View style={styles.screen}>
-      <View
-        style={[
-          styles.banner,
-          {
-            backgroundColor: dark ? "#181A1F" : "#F3F4F6",
-            borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
-          },
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          style={[styles.bannerText, { color: dark ? "#D1D5DB" : "#374151" }]}
-          testID="status-banner"
+      {!showcase && (
+        <View
+          style={[
+            styles.banner,
+            {
+              backgroundColor: dark ? "#181A1F" : "#F3F4F6",
+              borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
+            },
+          ]}
         >
-          {status}
-        </Text>
-      </View>
+          <Text
+            numberOfLines={1}
+            style={[styles.bannerText, { color: dark ? "#D1D5DB" : "#374151" }]}
+            testID="status-banner"
+          >
+            {status}
+          </Text>
+        </View>
+      )}
 
       <ListComponent
         contentContainerStyle={styles.listContent}

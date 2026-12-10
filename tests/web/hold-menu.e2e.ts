@@ -143,6 +143,24 @@ test.describe("expo-hold-menu Web", () => {
     expect(await background()).toBe("rgba(255, 255, 255, 0.96)");
   });
 
+  test("showcase link shows the chat alone, in the scheme the link names", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`${BASE_URL}/?showcase&scheme=dark`, { waitUntil: "networkidle" });
+    await expect(page.getByText("Kofi Mensah")).toBeVisible();
+    await expect(page.getByTestId("tab-chat")).toHaveCount(0);
+    await expect(page.getByTestId("toggle-scheme")).toHaveCount(0);
+    await expect(page.getByTestId("status-banner")).toHaveCount(0);
+
+    const tall = page.getByTestId("bubble-msg-7");
+    await tall.scrollIntoViewIfNeeded();
+    await expect(tall).toContainText("Read more");
+    await tall.click({ button: "right" });
+    const background = await page
+      .locator("[data-hold-menu-actions]")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(background).toBe("rgba(32, 32, 36, 0.96)");
+  });
+
   test("mobile viewport touch drag scrolls without 0ms press-shrink bounce", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });

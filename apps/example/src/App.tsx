@@ -12,6 +12,7 @@ import type { LocaleCode } from "./i18n";
 import { LocaleProvider } from "./i18n";
 import { KavFlashScreen } from "./KavFlashScreen";
 import { LabScreen } from "./LabScreen";
+import { useLaunch } from "./launch";
 
 type TabId = "chat" | "kav" | "lab";
 
@@ -22,6 +23,12 @@ export function App(): ReactNode {
   const [locale, setLocale] = useState<LocaleCode>("en");
   const schemeChoice = useSchemeChoice();
   const dark = useDark();
+  const launch = useLaunch();
+  if (launch === null) return null;
+  const headerColors = {
+    backgroundColor: dark ? "#16181C" : "#FFFFFF",
+    borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
+  };
 
   return (
     <GestureHandlerRootView style={styles.root}>
@@ -34,15 +41,14 @@ export function App(): ReactNode {
             >
               <StatusBar style={dark ? "light" : "dark"} />
               <View style={[styles.shell, Platform.OS === "web" && styles.webShell]}>
-                <View
-                  style={[
-                    styles.header,
-                    {
-                      backgroundColor: dark ? "#16181C" : "#FFFFFF",
-                      borderBottomColor: dark ? "#2A2D34" : "#E5E7EB",
-                    },
-                  ]}
-                >
+                {launch.showcase ? (
+                  <View style={[styles.header, styles.chatHeader, headerColors]}>
+                    <Text style={[styles.chatTitle, { color: dark ? "#F9FAFB" : "#111827" }]}>
+                      Kofi Mensah
+                    </Text>
+                  </View>
+                ) : (
+                <View style={[styles.header, headerColors]}>
                   <View style={styles.tabs}>
                     {(
                       [
@@ -99,11 +105,13 @@ export function App(): ReactNode {
                     </Pressable>
                   </View>
                 </View>
+                )}
 
                 <View style={styles.body}>
-                  {tab === "chat" && <ChatScreen />}
-                  {tab === "kav" && <KavFlashScreen />}
-                  {tab === "lab" && <LabScreen />}
+                  {launch.showcase && <ChatScreen showcase />}
+                  {!launch.showcase && tab === "chat" && <ChatScreen />}
+                  {!launch.showcase && tab === "kav" && <KavFlashScreen />}
+                  {!launch.showcase && tab === "lab" && <LabScreen />}
                 </View>
               </View>
             </SafeAreaView>
@@ -127,6 +135,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  chatHeader: { justifyContent: "center", paddingVertical: 12 },
+  chatTitle: { fontSize: 17, fontWeight: "600" },
   tabs: { flexDirection: "row", gap: 4 },
   tab: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
   tabText: { fontSize: 13, fontWeight: "600" },
