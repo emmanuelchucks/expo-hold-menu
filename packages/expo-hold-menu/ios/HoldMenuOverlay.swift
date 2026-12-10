@@ -85,6 +85,8 @@ final class HoldMenuOverlay: UIView {
   private var stretchAim = (move: CGVector.zero, scale: CGFloat(1))
   private var stretchReleaseAt: CFTimeInterval?
   private var stretching = false
+  /// Where the sliding finger last was, in the overlay's coordinates.
+  private var finger: CGPoint?
   private var frameLink: CADisplayLink?
   private var steppedTo: CFTimeInterval?
   /// iOS 26+: the bar's glass, and the aims it moves to over time.
@@ -1209,9 +1211,17 @@ final class HoldMenuOverlay: UIView {
   }
 
   func track(_ at: CGPoint) {
-    guard !phase.isClosingOrClosed, var slide else { return }
+    guard !phase.isClosingOrClosed, slide != nil else { return }
+    finger = at
     stretch(toward: at)
-    let changed = slide.move(to: menuPoint(at)) { itemAt($0) }
+    hover()
+  }
+
+  /// What's under the finger depends on where the finger is and where the stretch has carried the bar and panel,
+  /// so it's looked up again whenever either moves.
+  private func hover() {
+    guard !phase.isClosingOrClosed, var slide, let finger else { return }
+    let changed = slide.move(to: menuPoint(finger)) { itemAt($0) }
     self.slide = slide
     guard changed else { return }
     highlight(slide.over)
@@ -1287,6 +1297,7 @@ final class HoldMenuOverlay: UIView {
     steppedTo = link.targetTimestamp
     let stretchMoves = stepStretch(at: link.timestamp, by: time)
     let glassMoves = stepGlass(at: link.timestamp, by: time)
+    hover()
     if !stretchMoves && !glassMoves { stopFrames() }
   }
 
@@ -1373,6 +1384,7 @@ final class HoldMenuOverlay: UIView {
     guard !phase.isClosingOrClosed, var slide else { return }
     let ending = at.map { slide.end(at: menuPoint($0)) { itemAt($0) } } ?? slide.cancel()
     self.slide = nil
+    finger = nil
     highlight(nil)
     if case .pick(let id) = ending {
       if let picked = cells.first(where: { $0.item.id == id })?.item {
