@@ -221,7 +221,7 @@ final class HoldMenuOverlay: UIView {
 
     copyLiftShadow.isUserInteractionEnabled = false
     copyLiftShadow.bounds = CGRect(origin: .zero, size: picture.bounds.size)
-    copyLiftShadow.center = convert(CGPoint(x: from.midX, y: from.midY), to: stage)
+    copyLiftShadow.center = startCenter
     copyLiftShadow.layer.shadowColor = UIColor.black.cgColor
     copyLiftShadow.layer.shadowOpacity = 0.0
     copyLiftShadow.layer.shadowRadius = Self.hasGlass ? 14 : 16
@@ -238,17 +238,12 @@ final class HoldMenuOverlay: UIView {
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
-    picture.center = convert(
-      placement.arrangement == .cut
-        ? CGPoint(x: from.midX, y: from.minY + picture.bounds.height / 2)
-        : CGPoint(x: from.midX, y: from.midY),
-      to: stage
-    )
+    picture.center = startCenter
     copyClipHost.addSubview(picture)
 
     let initialClip = convert(sourceClip, to: stage)
-    let initialWindow = still ? restWindow : (listWindow(frame: fromInStage, clip: initialClip) ?? fromInStage)
     let mask = WindowMask(hasCutFade: placement.arrangement == .cut, fade: Self.cutFade)
+    let initialWindow = still ? restWindow : (listWindow(frame: startFrame, clip: initialClip) ?? startFrame)
     mask.apply(initialWindow, cutFadeActive: still)
     copyClipHost.mask = mask
     windowMask = mask
@@ -697,6 +692,31 @@ final class HoldMenuOverlay: UIView {
   }
   private var fromInStage: CGRect { convert(from, to: stage) }
 
+  /// The trigger as the press left it on frame 0: grown about its own middle.
+  private var startFrame: CGRect {
+    let middle = CGPoint(x: fromInStage.midX, y: fromInStage.midY)
+    return fromInStage.applying(
+      CGAffineTransform(translationX: -middle.x, y: -middle.y)
+        .concatenating(pressGrow)
+        .concatenating(CGAffineTransform(translationX: middle.x, y: middle.y))
+    )
+  }
+
+  /// The copy's centre on frame 0. A capped capture covers only the trigger's top, so its centre is carried by the
+  /// press grow about the whole trigger's middle rather than grown about.
+  private var startCenter: CGPoint {
+    let middle = CGPoint(x: fromInStage.midX, y: fromInStage.midY)
+    let offset = CGPoint(
+      x: 0,
+      y: placement.arrangement == .cut ? (picture.bounds.height - fromInStage.height) / 2 : 0
+    ).applying(pressGrow)
+    return CGPoint(x: middle.x + offset.x, y: middle.y + offset.y)
+  }
+
+  private var pressGrow: CGAffineTransform {
+    CGAffineTransform(a: shownTransform.a, b: shownTransform.b, c: shownTransform.c, d: shownTransform.d, tx: 0, ty: 0)
+  }
+
   private func listWindow(frame: CGRect, clip clipRect: CGRect) -> CGRect? {
     let visible = frame.intersection(clipRect)
     guard !visible.isNull, !visible.isEmpty else { return nil }
@@ -846,7 +866,7 @@ final class HoldMenuOverlay: UIView {
   }
 
   func open() {
-    let start = fromInStage
+    let start = startFrame
     let initialClip = convert(sourceClip, to: stage)
     picture.transform = startTransform
     copyLiftShadow.transform = startTransform
