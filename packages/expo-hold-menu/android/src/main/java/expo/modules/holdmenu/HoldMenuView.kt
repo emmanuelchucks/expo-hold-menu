@@ -23,7 +23,6 @@ import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import androidx.core.view.WindowInsetsCompat
@@ -43,10 +42,11 @@ import kotlin.math.roundToInt
 
 /**
  * Native Android wrapper around the trigger element.
- * Hosts children inside an inner container so press-shrink and source hiding never collide
- * with user-supplied `style.transform` or `opacity`. Owns system long-press & secondary-click
- * recognition, TalkBack ACTION_LONG_CLICK, native IME dismissal before lift, bounded
- * hardware-bitmap strip capture with SurfaceView content, and overlay lifecycle.
+ * The held bubble shows no press feedback before the menu lifts, as in Google Messages. Owns
+ * system long-press & secondary-click recognition, TalkBack ACTION_LONG_CLICK, native IME
+ * dismissal before lift, bounded hardware-bitmap strip capture with SurfaceView content, source
+ * hiding while the menu is up (by not drawing, so the app's own `transform` and `opacity` are
+ * never touched), and overlay lifecycle.
  */
 class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   var recyclingKey: String = ""
@@ -76,15 +76,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private val onHoldStart by EventDispatcher()
   private val onOpen by EventDispatcher()
   private val onClose by EventDispatcher()
-
-  private val content = object : FrameLayout(context) {
-    init {
-      clipChildren = false
-      clipToPadding = false
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
-  }
 
   private sealed interface Stage {
     data object Resting : Stage
@@ -126,17 +117,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
-  private val shrinkRunnable = Runnable { animatePress(true) }
 
   init {
     clipChildren = false
     clipToPadding = false
     setWillNotDraw(false)
-    super.addView(
-      content,
-      0,
-      LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
-    )
   }
 
   private fun setSourceHidden(hidden: Boolean) {
@@ -150,30 +135,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     super.draw(canvas)
   }
 
-  // MARK: - GroupView Inner Container Delegation
-
-  val contentChildCount: Int get() = content.childCount
-
-  fun addContentChild(child: View, index: Int) {
-    val safeIndex = index.coerceIn(0, content.childCount)
-    content.addView(child, safeIndex)
-  }
-
-  fun getContentChildAt(index: Int): View? = content.getChildAt(index)
-
-  fun removeContentChildAt(index: Int) {
-    if (index in 0 until content.childCount) {
-      content.removeViewAt(index)
-    }
-  }
-
-  fun removeContentChild(child: View) {
-    content.removeView(child)
-  }
-
-  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-    content.layout(0, 0, right - left, bottom - top)
-  }
+  /** React Native places the children; `LinearLayout`'s own layout pass would move them. */
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (disabled && stage is Stage.Resting) {
@@ -199,13 +162,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
           if (!started && stage === pressing) {
             stage = Stage.Resting
-            animatePress(false)
           }
         }
         pressing = Stage.Pressing(event.rawX, event.rawY, start, fire)
         stage = pressing
         postDelayed(fire, longPressTimeout)
-        postDelayed(shrinkRunnable, REST_BEFORE_SHRINK_MS)
       }
 
       is Stage.Pressing -> when (event.actionMasked) {
@@ -245,10 +206,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private fun stopPressing(pressing: Stage.Pressing) {
     removeCallbacks(pressing.fire)
-    removeCallbacks(shrinkRunnable)
     pressing.recycleStartOnce()
     stage = Stage.Resting
-    animatePress(false)
   }
 
   private fun computeSourceClipRect(hostContainer: ViewGroup): Rect {
@@ -272,47 +231,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       cursor = cursor.parent
     }
     return clip
-  }
-
-  private fun computePressedScale(frame: Rect, clip: Rect?): Float {
-    val density = resources.displayMetrics.density.coerceAtLeast(1f)
-    val visW = if (clip != null) {
-      (minOf(frame.right, clip.right) - maxOf(frame.left, clip.left)).coerceAtLeast(0)
-    } else {
-      frame.width()
-    }
-    val visH = if (clip != null) {
-      (minOf(frame.bottom, clip.bottom) - maxOf(frame.top, clip.top)).coerceAtLeast(0)
-    } else {
-      frame.height()
-    }
-    val longestDp = maxOf(visW, visH, 1) / density
-    return 1f - min(0.04f, 12f / longestDp)
-  }
-
-  private fun animatePress(down: Boolean) {
-    if (stage !is Stage.Pressing && stage !is Stage.Resting) return
-    var targetScale = 1f
-    if (down && content.height > 0 && content.width > 0) {
-      content.pivotX = content.width / 2f
-      val host = resolveHost()
-      val frame = computeWindowFrame()
-      if (host != null) {
-        val clip = computeSourceClipRect(host.container)
-        val visibleTop = maxOf(frame.top, clip.top)
-        val visibleBottom = minOf(frame.bottom, clip.bottom)
-        content.pivotY = if (visibleBottom > visibleTop) {
-          ((visibleTop + visibleBottom) / 2f - frame.top).coerceIn(0f, content.height.toFloat())
-        } else {
-          content.height / 2f
-        }
-        targetScale = computePressedScale(frame, clip)
-      } else {
-        content.pivotY = content.height / 2f
-        targetScale = computePressedScale(frame, null)
-      }
-    }
-    content.animate().scaleX(targetScale).scaleY(targetScale).setDuration(200).start()
   }
 
   private fun grab(event: MotionEvent) {
@@ -382,12 +300,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private fun handleRecycle() {
     when (val now = stage) {
-      is Stage.Resting -> {
-        content.animate().cancel()
-        content.scaleX = 1f
-        content.scaleY = 1f
-        setSourceHidden(false)
-      }
+      is Stage.Resting -> setSourceHidden(false)
       is Stage.Pressing -> stopPressing(now)
       is Stage.Waiting -> {
         now.keyboardCap?.let { removeCallbacks(it) }
@@ -421,7 +334,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       }
       is Stage.Pressing -> {
         removeCallbacks(now.fire)
-        removeCallbacks(shrinkRunnable)
         now.recycleStartOnce()
       }
       is Stage.Waiting -> {
@@ -435,9 +347,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private fun resetToResting(emitClose: Boolean) {
     clearImeListener()
-    content.animate().cancel()
-    content.scaleX = 1f
-    content.scaleY = 1f
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
@@ -548,14 +457,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
     val previousA11yFocus = findAccessibilityFocusedView(host.container) ?: this
 
-    val shownScale = content.scaleX
-    val shownPivotYFraction = if (content.height > 0) {
-      (content.pivotY / content.height.toFloat()).coerceIn(0f, 1f)
-    } else {
-      0.5f
-    }
-    content.animate().cancel()
-
     val frame = computeWindowFrame()
     val sourceTransform = computeWindowTransform()
     val sourceClip = computeSourceClipRect(host.container)
@@ -592,8 +493,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         from = frame,
         sourceClip = sourceClip,
         picture = bitmaps,
-        shownScale = shownScale,
-        shownPivotYFraction = shownPivotYFraction,
         sourceRotation = if (capturedTransformed) 0f else sourceTransform.rotation,
         sourceScaleX = if (capturedTransformed) 1f else sourceTransform.scaleX,
         sourceScaleY = if (capturedTransformed) 1f else sourceTransform.scaleY,
@@ -604,8 +503,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         ready = {
           if ((stage as? Stage.Open)?.holdToken == expectedToken) {
             setSourceHidden(true)
-            content.scaleX = 1f
-            content.scaleY = 1f
             onOpen(emptyMap())
           }
         },
@@ -633,8 +530,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val sources = (stage as? Stage.Open)?.sources
     val deliver = !dropPendingPick
     dropPendingPick = false
-    content.scaleX = 1f
-    content.scaleY = 1f
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
@@ -749,12 +644,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     hostWindow: Window?,
     done: (List<Bitmap>, Boolean) -> Unit,
   ) {
-    val w = content.width
-    val h = content.height
+    val w = width
+    val h = height
     if (w <= 0 || h <= 0) return done(emptyList(), false)
     val captureHeight = maxHeightPx?.let { min(h, it) } ?: h
     if (Build.VERSION.SDK_INT >= 29) {
-      copySurfaceViews(collectVisibleSurfaceViews(content)) { surfaces ->
+      copySurfaceViews(collectVisibleSurfaceViews(this)) { surfaces ->
         val strips = runCatching { renderStripsApi29(w, captureHeight, surfaces) }.getOrDefault(emptyList())
         surfaces.forEach { it.bitmap.recycle() }
         if (strips.isNotEmpty()) {
@@ -805,27 +700,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     done(drawSoftwareFallback(w, captureHeight), false)
   }
 
-  private fun drawTriggerUnscaled(canvas: Canvas) {
-    val prevSX = content.scaleX
-    val prevSY = content.scaleY
-    val prevHidden = hideSourceForOverlay
-    content.scaleX = 1f
-    content.scaleY = 1f
-    hideSourceForOverlay = false
-    try {
-      super.draw(canvas)
-    } finally {
-      content.scaleX = prevSX
-      content.scaleY = prevSY
-      hideSourceForOverlay = prevHidden
-    }
-  }
-
   private fun drawSoftwareFallback(w: Int, captureHeight: Int): List<Bitmap> {
     return runCatching {
       val bitmap = Bitmap.createBitmap(w, captureHeight, Bitmap.Config.ARGB_8888)
       val canvas = Canvas(bitmap)
-      drawTriggerUnscaled(canvas)
+      drawTrigger(canvas)
       listOf(bitmap)
     }.getOrDefault(emptyList())
   }
@@ -839,14 +718,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    */
   @androidx.annotation.RequiresApi(29)
   private fun renderStripsApi29(w: Int, captureHeight: Int, surfaces: List<SurfaceCopy>): List<Bitmap> {
-    // Rendering is synchronous and reads the children's RenderNode properties as it goes, so
-    // the press-shrink and source hiding are undone until every strip is drawn.
-    val prevSX = content.scaleX
-    val prevSY = content.scaleY
-    val prevHidden = hideSourceForOverlay
-    content.scaleX = 1f
-    content.scaleY = 1f
-    hideSourceForOverlay = false
     val strips = ArrayList<Bitmap>()
     return try {
       for (top in 0 until captureHeight step STRIP_PX) {
@@ -863,10 +734,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     } catch (error: Throwable) {
       strips.forEach { it.recycle() }
       throw error
-    } finally {
-      content.scaleX = prevSX
-      content.scaleY = prevSY
-      hideSourceForOverlay = prevHidden
     }
   }
 
@@ -889,6 +756,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
   }
 
+  /** The trigger as it looks at rest, even while it's hidden for the overlay. */
   private fun drawTrigger(canvas: Canvas) = super.draw(canvas)
 
   private class SurfaceCopy(val bitmap: Bitmap, val at: Matrix)
@@ -909,7 +777,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /**
    * The current frame of each SurfaceView, placed in the trigger's coordinates at rest (through
-   * any transforms between them, but not the press-shrink on [content]).
+   * any transforms between them).
    */
   private fun copySurfaceViews(surfaceViews: List<SurfaceView>, done: (List<SurfaceCopy>) -> Unit) {
     if (surfaceViews.isEmpty()) return done(emptyList())
@@ -921,7 +789,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       if (remaining == 0) done(copies)
     }
     for (sv in surfaceViews) {
-      val at = matrixTo(sv, content)
+      val at = matrixTo(sv, this)
       val copy = Bitmap.createBitmap(sv.width, sv.height, Bitmap.Config.ARGB_8888)
       try {
         PixelCopy.request(
@@ -945,7 +813,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   companion object {
-    private const val REST_BEFORE_SHRINK_MS = 150L
     private const val KEYBOARD_DISMISS_CAP_MS = 600L
     private const val PRESENT_TIMEOUT_MS = 1000L
     private const val STRIP_PX = 2048

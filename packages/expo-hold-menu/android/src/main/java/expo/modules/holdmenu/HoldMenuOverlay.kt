@@ -164,8 +164,6 @@ class HoldMenuOverlay(
   private val from: Rect,
   private val sourceClip: Rect,
   private val picture: List<Bitmap>,
-  private val shownScale: Float,
-  private val shownPivotYFraction: Float = 0.5f,
   private val sourceRotation: Float = 0f,
   private val sourceScaleX: Float = 1f,
   private val sourceScaleY: Float = 1f,
@@ -768,11 +766,10 @@ class HoldMenuOverlay(
               start.exactCenterY() - origin[1].toFloat()
             },
           )
-          val startScale = if (closing) 1f else shownScale
           return Offset(
             startCenter.x + (targetCenter.x - startCenter.x) * p,
             startCenter.y + (targetCenter.y - startCenter.y) * p,
-          ) to (startScale + (rest - startScale) * p)
+          ) to (1f + (rest - 1f) * p)
         }
 
         copyPlaceable.placeWithLayer(0, 0) {
@@ -784,8 +781,7 @@ class HoldMenuOverlay(
           scaleX = scale * sourceScaleX
           scaleY = scale * sourceScaleY
           rotationZ = sourceRotation
-          val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
-          transformOrigin = TransformOrigin(0.5f, pivotYFrac)
+          transformOrigin = TransformOrigin(0.5f, 0.5f)
           alpha = if (reduceMotion || (closing && back == null)) p else 1f
           compositingStrategy = CompositingStrategy.ModulateAlpha
         }
@@ -894,13 +890,11 @@ class HoldMenuOverlay(
           } else {
             startFrame.exactCenterY() - origin[1].toFloat()
           }
-          val startScale = if (closing) 1f else shownScale
           val centerY = if (fadingOut) targetCenterY else startCenterY + (targetCenterY - startCenterY) * p
-          val scale = (if (fadingOut) rest else startScale + (rest - startScale) * p).coerceAtLeast(0.01f)
+          val scale = (if (fadingOut) rest else 1f + (rest - 1f) * p).coerceAtLeast(0.01f)
           val effectiveScale = (scale * scaleYMag).coerceAtLeast(0.01f)
 
-          val pivotYFrac = if (closing || reduceMotion) 0.5f else shownPivotYFraction + (0.5f - shownPivotYFraction) * p
-          val pivotY = h * pivotYFrac
+          val pivotY = h / 2f
           val layerTop = centerY - h / 2f
           val localTop = pivotY + (winTop - (layerTop + pivotY)) / effectiveScale
           val localBottom = pivotY + (winBottom - (layerTop + pivotY)) / effectiveScale

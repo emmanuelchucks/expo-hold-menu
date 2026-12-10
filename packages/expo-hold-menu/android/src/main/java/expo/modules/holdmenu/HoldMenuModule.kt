@@ -1,6 +1,5 @@
 package expo.modules.holdmenu
 
-import android.view.View
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -15,14 +14,6 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuView::class) {
       Name("HoldMenuView")
-      GroupView<HoldMenuView> {
-        AddChildView { parent, child: View, index -> parent.addContentChild(child, index) }
-        GetChildCount { parent -> parent.contentChildCount }
-        GetChildViewAt { parent, index -> parent.getContentChildAt(index) }
-        RemoveChildViewAt { parent, index -> parent.removeContentChildAt(index) }
-        RemoveChildView { parent, child: View -> parent.removeContentChild(child) }
-      }
-
       Events("onHoldStart", "onOpen", "onClose")
 
       Prop("menuId") { view: HoldMenuView, id: String ->

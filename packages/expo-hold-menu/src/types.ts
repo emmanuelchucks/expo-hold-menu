@@ -47,12 +47,12 @@ export interface HoldMenuRootProps {
 
 /**
  * A layout wrapper around your message: `style` sizes and places it. Put the bubble's own look
- * (background, border, padding) on your child, which is what lifts, shrinks and is captured.
+ * (background, border, padding) on your child, the part that's pressed, lifted and captured.
  */
 export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
   /**
    * Turns off the user's ways to open the menu: hold, secondary click, `Shift+F10`/`ContextMenu`,
-   * the accessibility action, and the press-shrink. Your own `open()` still opens it, so a menu
+   * the accessibility action, and the press feedback. Your own `open()` still opens it, so a menu
    * opened only from your own button works.
    */
   disabled?: boolean | undefined;

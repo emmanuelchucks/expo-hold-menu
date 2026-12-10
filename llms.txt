@@ -17,11 +17,11 @@ Peer requirements: `react >= 19.2.0`, `react-native >= 0.85.0`, `expo >= 56.0.0`
 ## Key behaviors
 
 - `<HoldMenu.Content>` mounts children only while holding/open; components using hooks (`useTranslation`, context) work directly inside it.
-- `<HoldMenu.Trigger>` is a layout wrapper: style your bubble on its child (which shrinks, lifts and is captured), not on the Trigger.
+- `<HoldMenu.Trigger>` is a layout wrapper: style your bubble on its child (the part that's pressed, lifted and captured), not on the Trigger.
 - Parts must sit inside their parent (`Item` in `Actions`/`Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws naming where it belongs. `ItemTitle` takes plain text.
 - Every pick is `onSelect` (`Reaction`, `EmojiPicker(emoji)`, `MoreReactions`, `Item`); it runs after the menu has closed and any keyboard is down, then `onOpenChange(false)`.
 - `recyclingKey={item.id}` on `<HoldMenu.Root>` in recycling lists (LegendList, FlashList), with the same name, type (`string | null`) and job as `expo-image`'s: a reused row closes its menu and drops a pick made for the old item.
-- `disabled` on `<HoldMenu.Trigger>` turns off the user's ways to open (hold, secondary click, `Shift+F10`/`ContextMenu`, the accessibility action, press-shrink) but not `open()`, so a menu can open only from the app's own button.
+- `disabled` on `<HoldMenu.Trigger>` turns off the user's ways to open (hold, secondary click, `Shift+F10`/`ContextMenu`, the accessibility action, press feedback) but not `open()`, so a menu can open only from the app's own button.
 - The `+`: `<HoldMenu.EmojiPicker accessibilityLabel onSelect={(emoji) => ...} />` opens the system emoji picker (iOS emoji keyboard, Android `EmojiPickerView`); `<HoldMenu.MoreReactions accessibilityLabel onSelect={...} />` opens your own. With both, one `+` shows: the system picker where it exists (not on Web, or an iPhone without the emoji keyboard or with a hardware keyboard), else yours. Both require `accessibilityLabel`, since the `+` shows no text.
 - `<HoldMenu.ItemIcon sf="arrowshape.turn.up.backward" md="reply">{webIcon}</HoldMenu.ItemIcon>`: SF Symbol on iOS, Material Symbol on Android (needs `expo-symbols`), children on Web.
 - The screen-reader action that opens the menu is React Native's own `longpress`: name it with `accessibilityActions={[{ name: "longpress", label: t("Show menu") }]}` on the Trigger. Unnamed, TalkBack uses its own words and VoiceOver users double-tap and hold. Web uses the browser's context-menu command (`Shift+F10`, `ContextMenu`, VoiceOver's Control-Option-Shift-M) on a Trigger with `tabIndex={0}`.
