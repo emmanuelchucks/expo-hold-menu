@@ -23,18 +23,10 @@ data class HoldMenuRect(val x: Double, val y: Double, val width: Double, val hei
 
 data class HoldMenuInsets(val top: Double, val left: Double, val bottom: Double, val right: Double)
 
-/**
- * Where the reaction bar sits across the screen: on the copy's own edge, as Messages on iOS places its
- * tapbacks, or at one side of the viewport whichever side the copy is on, as Google Messages starts its
- * reaction row at the leading margin for both sent and received messages.
- */
-enum class HoldMenuBarEdge { COPY, VIEWPORT_LEFT, VIEWPORT_RIGHT }
-
 data class HoldMenuLayoutOptions(
   val gap: Double = 8.0,
   /** Space between the reaction bar and the copy below it. */
   val barGap: Double = 8.0,
-  val barEdge: HoldMenuBarEdge = HoldMenuBarEdge.COPY,
   val margin: Double = 8.0,
   val minScale: Double = 0.55,
   val leastShown: Double = 44.0,
@@ -79,7 +71,22 @@ data class HoldMenuPlacement(
   val clip: HoldMenuRect,
 )
 
+/** The reaction bar's cells across the room the screen gives it: how many fit, their pitch, and the end insets. */
+data class HoldMenuRow(val count: Int, val pitch: Double, val inset: Double)
+
 object HoldMenuLayout {
+  /**
+   * Fits [count] cells of [cell] across [room], [inset] in from each end. Short of room, the ends close in to
+   * [minInset], then the cells narrow to [minCell] (the platform's least touch target), and only then are cells
+   * left out.
+   */
+  fun row(count: Int, room: Double, cell: Double, minCell: Double, inset: Double, minInset: Double): HoldMenuRow {
+    val span = max(0.0, room - 2.0 * minInset)
+    val fits = min(count, max(1, ((span + 1e-6) / minCell).toInt()))
+    val pitch = if (fits > 0) min(cell, max(minCell, span / fits.toDouble())) else cell
+    return HoldMenuRow(fits, pitch, min(inset, (room - fits.toDouble() * pitch) / 2.0))
+  }
+
   fun area(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
@@ -137,13 +144,6 @@ object HoldMenuLayout {
       return clampX(wanted, width)
     }
 
-    fun barX(copyX: Double, copyWidth: Double): Double =
-      when (options.barEdge) {
-        HoldMenuBarEdge.COPY -> edgeX(barWidth, copyX, copyWidth)
-        HoldMenuBarEdge.VIEWPORT_LEFT -> clampX(area.x, barWidth)
-        HoldMenuBarEdge.VIEWPORT_RIGHT -> clampX(area.maxX - barWidth, barWidth)
-      }
-
     fun shrunk(scale: Double, y: Double): HoldMenuRect {
       val width = copy.width * scale
       val height = copy.height * scale
@@ -181,7 +181,7 @@ object HoldMenuLayout {
 
       val placedBar = activeBar?.let {
         HoldMenuRect(
-          barX(placedCopy.x, placedCopy.width),
+          edgeX(barWidth, placedCopy.x, placedCopy.width),
           placedCopy.y - above,
           barWidth,
           barHeight,
@@ -245,7 +245,7 @@ object HoldMenuLayout {
           val copyY = max(min(copy.y, area.maxY - besideHeight), area.y + above)
           val placedCopy = HoldMenuRect(copyX, copyY, width, height)
           val placedBar = activeBar?.let {
-            HoldMenuRect(barX(copyX, width), copyY - above, barWidth, barHeight)
+            HoldMenuRect(edgeX(barWidth, copyX, width), copyY - above, barWidth, barHeight)
           }
           val placedActions = HoldMenuRect(
             if (alignRight) left else copyX + width + gap,

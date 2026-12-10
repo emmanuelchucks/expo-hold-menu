@@ -241,8 +241,8 @@ class HoldMenuSources(
           HoldMenuOffer.Reactions(
             items = items,
             accessibilityLabel = it.label,
-            emojiPicker = emojiPicker?.let { view -> HoldMenuOffer.PlusButton(view.label, view.rowTestID) },
-            moreReactions = moreReactions?.let { view -> HoldMenuOffer.PlusButton(view.label, view.rowTestID) },
+            emojiPicker = emojiPicker?.let { view -> HoldMenuOffer.EmojiButton(view.label, view.rowTestID) },
+            moreReactions = moreReactions?.let { view -> HoldMenuOffer.EmojiButton(view.label, view.rowTestID) },
           )
         }
       }

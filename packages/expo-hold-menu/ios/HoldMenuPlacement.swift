@@ -58,20 +58,10 @@ public struct HoldMenuInsets: Equatable, Sendable {
   }
 }
 
-/// Where the reaction bar sits across the screen: on the copy's own edge, as Messages on iOS places its
-/// tapbacks, or at one side of the viewport whichever side the copy is on, as Google Messages starts its
-/// reaction row at the leading margin for both sent and received messages.
-public enum HoldMenuBarEdge: Equatable, Sendable {
-  case copy
-  case viewportLeft
-  case viewportRight
-}
-
 public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public var gap: Double
   /// Space between the reaction bar and the copy below it.
   public var barGap: Double
-  public var barEdge: HoldMenuBarEdge
   public var margin: Double
   public var minScale: Double
   public var leastShown: Double
@@ -81,7 +71,6 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public init(
     gap: Double = 8.0,
     barGap: Double = 8.0,
-    barEdge: HoldMenuBarEdge = .copy,
     margin: Double = 8.0,
     minScale: Double = 0.55,
     leastShown: Double = 44.0,
@@ -89,7 +78,6 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
   ) {
     self.gap = gap
     self.barGap = barGap
-    self.barEdge = barEdge
     self.margin = margin
     self.minScale = minScale
     self.leastShown = leastShown
@@ -157,7 +145,31 @@ public struct HoldMenuPlacement: Equatable, Sendable {
   }
 }
 
+/// The reaction bar's cells across the room the screen gives it: how many fit, their pitch, and the end insets.
+public struct HoldMenuRow: Equatable, Sendable {
+  public var count: Int
+  public var pitch: Double
+  public var inset: Double
+}
+
 public enum HoldMenuLayout {
+  /// Fits `count` cells of `cell` across `room`, `inset` in from each end. Short of room, the ends close in to
+  /// `minInset`, then the cells narrow to `minCell` (the platform's least touch target), and only then are cells
+  /// left out.
+  public static func row(
+    count: Int,
+    room: Double,
+    cell: Double,
+    minCell: Double,
+    inset: Double,
+    minInset: Double
+  ) -> HoldMenuRow {
+    let span = max(0.0, room - 2.0 * minInset)
+    let fits = min(count, max(1, Int((span + 1e-6) / minCell)))
+    let pitch = fits > 0 ? min(cell, max(minCell, span / Double(fits))) : cell
+    return HoldMenuRow(count: fits, pitch: pitch, inset: min(inset, (room - Double(fits) * pitch) / 2.0))
+  }
+
   public static func area(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
@@ -219,14 +231,6 @@ public enum HoldMenuLayout {
       return clampX(wanted, width: width)
     }
 
-    func barX(copyX: Double, copyWidth: Double) -> Double {
-      switch options.barEdge {
-      case .copy: return edgeX(barWidth, copyX: copyX, copyWidth: copyWidth)
-      case .viewportLeft: return clampX(area.x, width: barWidth)
-      case .viewportRight: return clampX(area.maxX - barWidth, width: barWidth)
-      }
-    }
-
     func shrunk(_ scale: Double, y: Double) -> HoldMenuRect {
       let width = copy.width * scale
       let height = copy.height * scale
@@ -264,7 +268,7 @@ public enum HoldMenuLayout {
 
       let placedBar = activeBar.map { _ in
         HoldMenuRect(
-          x: barX(copyX: placedCopy.x, copyWidth: placedCopy.width),
+          x: edgeX(barWidth, copyX: placedCopy.x, copyWidth: placedCopy.width),
           y: placedCopy.y - above,
           width: barWidth,
           height: barHeight
@@ -327,7 +331,7 @@ public enum HoldMenuLayout {
           let placedCopy = HoldMenuRect(x: copyX, y: copyY, width: width, height: height)
           let placedBar = activeBar.map { _ in
             HoldMenuRect(
-              x: barX(copyX: copyX, copyWidth: width),
+              x: edgeX(barWidth, copyX: copyX, copyWidth: width),
               y: copyY - above,
               width: barWidth,
               height: barHeight
