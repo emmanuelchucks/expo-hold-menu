@@ -577,7 +577,6 @@ final class HoldMenuOverlay: UIView {
         panelMaterial.contentView.layer.cornerRadius = panelRadius
         panelMaterial.contentView.layer.cornerCurve = .continuous
         panelMaterial.contentView.clipsToBounds = true
-        shade(panel, radius: panelRadius)
       }
       return
     }
