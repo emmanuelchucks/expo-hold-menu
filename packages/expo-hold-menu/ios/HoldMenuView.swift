@@ -135,6 +135,10 @@ final class HoldMenuView: ExpoView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    // A press grow is sized for the old bounds (a "Read more" tapped mid-press), so it ends at once.
+    if content.bounds.size != bounds.size {
+      dropPress()
+    }
     content.bounds = bounds
     content.center = CGPoint(x: bounds.midX, y: bounds.midY)
     inner.frame = content.bounds
@@ -173,16 +177,14 @@ final class HoldMenuView: ExpoView {
     switch stage {
     case .resting:
       cancelActiveRecognizers()
-      content.layer.removeAllAnimations()
-      content.transform = .identity
-      pressStarted = nil
+      dropPress()
       content.isHidden = false
     case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
       cancelActiveRecognizers()
       keyboardCap?.cancel()
       hardTimeout.cancel()
-      clearKeyboardObserver()
-      resetToResting(emitClose: true)
+      resetToResting()
+      dropPress()
     case .open(_, let overlay, _):
       cancelActiveRecognizers()
       dropPendingPick = true
@@ -194,31 +196,43 @@ final class HoldMenuView: ExpoView {
   }
 
   private func teardownImmediately() {
-    clearKeyboardObserver()
     switch stage {
     case .resting:
+      cancelActiveRecognizers()
+      clearKeyboardObserver()
       releaseCoordinator()
-      return
     case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
       keyboardCap?.cancel()
       hardTimeout.cancel()
+      resetToResting()
     case .open(_, let overlay, _):
       overlay.removeNow()
+      resetToResting()
     }
-    resetToResting(emitClose: true)
+    dropPress()
   }
 
-  private func resetToResting(emitClose: Bool) {
+  /// Ends a hold whose menu never opened (or isn't open yet) and reports the close.
+  private func resetToResting() {
     clearKeyboardObserver()
-    content.layer.removeAllAnimations()
-    content.transform = .identity
-    pressStarted = nil
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
-    if emitClose {
-      onClose([:])
-    }
+    onClose([:])
+  }
+
+  /// A hold that ended before its menu opened: a grown trigger goes back as it does when the
+  /// finger lets go early.
+  private func abandonHold() {
+    resetToResting()
+    animatePress(false)
+  }
+
+  /// Back to size at once, for a trigger that left the window, shows another item or changed size.
+  private func dropPress() {
+    content.layer.removeAllAnimations()
+    content.transform = .identity
+    pressStarted = nil
   }
 
   private func releaseCoordinator() {
@@ -241,41 +255,19 @@ final class HoldMenuView: ExpoView {
     return clip.isNull || clip.isEmpty ? hostView.bounds : clip
   }
 
-  /// The longest visible side of the trigger and where its visible part's middle sits, for the press grow.
-  private func pressGeometry() -> (side: CGFloat, pivotDy: CGFloat)? {
-    guard bounds.width > 0, bounds.height > 0, let window else { return nil }
-    let hostView = resolveHostView(in: window)
-    let clipInSelf = convert(computeSourceClipRect(in: hostView), from: hostView)
-    let visible = bounds.intersection(clipInSelf)
-    let shown = visible.isNull || visible.isEmpty ? bounds : visible
-    return (max(1, max(shown.width, shown.height)), shown.midY - bounds.midY)
-  }
-
-  private func pressTransform(scale: CGFloat, pivotDy: CGFloat) -> CATransform3D {
-    CATransform3DMakeAffineTransform(
-      CGAffineTransform(translationX: 0, y: pivotDy)
-        .scaledBy(x: scale, y: scale)
-        .translatedBy(x: 0, y: -pivotDy)
-    )
-  }
-
-  /// Press feedback as UIKit's context menu gives it on this iOS version: the trigger grows by
-  /// `HoldMenuPressGrow`'s points on its longest visible side (so a tall bubble barely moves),
-  /// around its visible middle.
+  /// Press feedback as UIKit's context menu gives it on this iOS version: the trigger grows about
+  /// its middle by `HoldMenuPressGrow`'s points on its longest side, all of it even where a list
+  /// clips it, so a tall bubble barely moves and a small one grows a lot. Reduce Motion doesn't
+  /// change it, as it doesn't change UIKit's.
   /// A grow that starts while an earlier press is still springing back carries on from where it is.
   private func animatePress(_ down: Bool) {
-    guard case .resting = stage else { return }
+    guard case .resting = stage, bounds.width > 0, bounds.height > 0 else { return }
     let layer = content.layer
     let shown = layer.presentation()?.transform ?? layer.transform
     layer.removeAllAnimations()
     layer.transform = shown
-    guard let geometry = pressGeometry() else {
-      layer.transform = CATransform3DIdentity
-      pressStarted = nil
-      return
-    }
-    let side = geometry.side
-    let pivotDy = geometry.pivotDy
+    let side = max(bounds.width, bounds.height)
+    let grownBy = { (points: CGFloat) in CATransform3DMakeScale(1 + points / side, 1 + points / side, 1) }
     let grown = max(0, (shown.m11 - 1) * side)
     let now = CACurrentMediaTime()
     let curve = HoldMenuPressGrow.current
@@ -288,10 +280,10 @@ final class HoldMenuView: ExpoView {
       let grow = CAKeyframeAnimation(keyPath: "transform")
       grow.values = (0...steps).map { step in
         let t = from + (to - from) * Double(step) / Double(steps)
-        return NSValue(caTransform3D: pressTransform(scale: 1 + curve.points(at: t) / side, pivotDy: pivotDy))
+        return NSValue(caTransform3D: grownBy(curve.points(at: t)))
       }
       grow.duration = to - from
-      layer.transform = pressTransform(scale: 1 + curve.points(at: to) / side, pivotDy: pivotDy)
+      layer.transform = grownBy(curve.points(at: to))
       layer.add(grow, forKey: "press")
       pressStarted = now - from
       return
@@ -355,11 +347,13 @@ final class HoldMenuView: ExpoView {
   func closeProgrammatically(animated: Bool = true) -> Bool {
     switch stage {
     case .resting:
-      return false
+      guard hold.isHolding else { return false }
+      cancelActiveRecognizers()
+      return true
     case .waiting(_, _, _, _, let cap, let timeout):
       cap?.cancel()
       timeout.cancel()
-      resetToResting(emitClose: true)
+      abandonHold()
       return true
     case .open(_, let overlay, _):
       if animated {
@@ -399,7 +393,7 @@ final class HoldMenuView: ExpoView {
       guard let self, case .waiting(let activeToken, _, _, _, _, _) = self.stage, activeToken == token else {
         return
       }
-      self.resetToResting(emitClose: true)
+      self.abandonHold()
     }
 
     var keyboardReady = true
@@ -432,6 +426,10 @@ final class HoldMenuView: ExpoView {
       hardTimeout: hardTimeout
     )
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.presentTimeout, execute: hardTimeout)
+    if finger == nil, hold.isHolding {
+      // A finger already resting on the trigger doesn't drive this menu; its grow carries on into the lift.
+      cancelActiveRecognizers()
+    }
     // Emit onHoldStart on the next main-queue turn when a touch hold just cancelled competing
     // recognizers so React Native delivers touchCancel (clearing inner Pressable highlights)
     // before the JS present() commit snapshots the bubble.
@@ -487,14 +485,15 @@ final class HoldMenuView: ExpoView {
     clearKeyboardObserver()
 
     guard let window else {
-      resetToResting(emitClose: true)
+      resetToResting()
+      dropPress()
       return
     }
     let hostView = resolveHostView(in: window)
     let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
     let (offer, sources) = HoldMenuOffer.from(content: menuContent, rtl: rtl)
     if offer.isEmpty {
-      resetToResting(emitClose: true)
+      abandonHold()
       return
     }
 
@@ -526,7 +525,7 @@ final class HoldMenuView: ExpoView {
       scale: window.screen.scale,
       maxHeight: maxCaptureHeight
     ) else {
-      resetToResting(emitClose: true)
+      abandonHold()
       return
     }
 
@@ -675,49 +674,79 @@ final class HoldMenuView: ExpoView {
 }
 
 /// Long-press recognizer that starts the press feedback once the finger has rested as long as
-/// UIKit's context menu waits, so taps that end sooner and scrolls that start sooner show nothing,
-/// capturing all sibling recognizers attached to the active touches for clean cancellation.
+/// UIKit's context menu waits, and ends it the moment the hold can no longer open the menu (the
+/// finger moved or lifted, another gesture won, or the trigger was disabled). From `.began` the
+/// press belongs to the menu's lift. Also captures all sibling recognizers attached to the active
+/// touches for clean cancellation.
 private final class HoldRecognizer: UILongPressGestureRecognizer {
+  /// `true` when the grow starts, `false` when a started grow ends without the menu.
   var pressed: ((Bool) -> Void)?
   private(set) var activeTouchRecognizers: [UIGestureRecognizer] = []
-  private var press: DispatchWorkItem?
+  private var pending: DispatchWorkItem?
+  private var growing = false
+
+  /// A finger is on the trigger and the menu hasn't taken the hold over yet.
+  var isHolding: Bool { pending != nil || growing }
+
+  override var state: UIGestureRecognizer.State {
+    didSet {
+      switch state {
+      case .began:
+        pending?.cancel()
+        pending = nil
+        growing = false
+      case .failed, .cancelled:
+        endPress()
+      default:
+        break
+      }
+    }
+  }
+
+  override var isEnabled: Bool {
+    didSet {
+      if !isEnabled { endPress() }
+    }
+  }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     activeTouchRecognizers = touches.flatMap { $0.gestureRecognizers ?? [] }
     super.touchesBegan(touches, with: event)
-    guard state == .possible, press == nil else { return }
+    guard state == .possible, !isHolding else { return }
     let work = DispatchWorkItem { [weak self] in
-      guard let self, self.state == .possible || self.state == .began else { return }
+      guard let self, self.state == .possible else { return }
+      self.pending = nil
+      self.growing = true
       self.pressed?(true)
     }
-    press = work
-    // Timed from the touch itself, as UIKit's own press is, not from when it reached us.
-    let rested = ProcessInfo.processInfo.systemUptime - (touches.first?.timestamp ?? event.timestamp)
-    DispatchQueue.main.asyncAfter(
-      deadline: .now() + max(0, HoldMenuPressGrow.restBeforePress - rested),
-      execute: work
-    )
+    pending = work
+    // Timed from when the touch reaches the app, as UIKit's own press is.
+    DispatchQueue.main.asyncAfter(deadline: .now() + HoldMenuPressGrow.restBeforePress, execute: work)
   }
 
   override func reset() {
     super.reset()
-    let wasPressed = press != nil
-    press?.cancel()
-    press = nil
     activeTouchRecognizers = []
-    if wasPressed {
-      pressed?(false)
-    }
+    endPress()
+  }
+
+  private func endPress() {
+    pending?.cancel()
+    pending = nil
+    guard growing else { return }
+    growing = false
+    pressed?(false)
   }
 }
 
 /// UIKit's context-menu press feedback on iPhone, measured at real time with a plain
-/// `UIContextMenuInteraction` (`measure-press`): from 0.16 s after touch-down the view grows by a set
-/// number of points on its longest side, whatever its size. iOS 18 and 26 share one curve and
-/// spring back when the finger lets go before the menu opens; iOS 27 grows sooner and faster and
-/// snaps back at once.
+/// `UIContextMenuInteraction` (`measure-press`): from 0.16 s after the touch reaches the app the
+/// view grows by a set number of points on its longest side, whatever its size. iOS 18 and 26
+/// share one curve and spring back when the finger lets go before the menu opens; iOS 27 grows
+/// sooner and faster and snaps back at once.
 struct HoldMenuPressGrow {
-  /// UIKit's press begins 156–173 ms after touch-down on every version measured.
+  /// UIKit's press begins 152–189 ms after the touch reaches the app, median 159 ms (35 runs on
+  /// iOS 18.5, 18.7, 26.5 and 27.2); timed from the touch's own timestamp it varies twice as much.
   static let restBeforePress: TimeInterval = 0.16
   /// UIKit keeps growing until the menu lifts; past this the grow holds still.
   static let duration: TimeInterval = 0.6
