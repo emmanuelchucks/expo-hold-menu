@@ -73,10 +73,10 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 
 ## Rules & gotchas
 
-- `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what shrinks, lifts and is captured.
+- `HoldMenu.Trigger` is a layout wrapper: give the bubble its background, border and padding on the child, which is what the press scales, the menu lifts and the snapshot captures.
 - Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`/`EmojiPicker`/`MoreReactions` in `Reactions`, `ItemTitle`/`ItemIcon` in `Item`); a misplaced part throws. `ItemTitle` takes plain text.
 - `useHoldMenu()`, the `Trigger` render function and the `Root` ref all give `open` and `close`. On Web, anchor to a hover pill with `open({ anchorRef })`.
-- `disabled` on the Trigger turns off the user's ways to open (hold, secondary click, `Shift+F10`, the accessibility action, press-shrink) but not `open()`: add it for a menu that opens only from your own button.
+- `disabled` on the Trigger turns off the user's ways to open (hold, secondary click, `Shift+F10`, the accessibility action, press feedback) but not `open()`: add it for a menu that opens only from your own button.
 - Pass `recyclingKey={item.id}` on `HoldMenu.Root` in LegendList, FlashList or any recycling list (same name, `string | null` type and job as `expo-image`'s): a reused row closes its menu and drops a pick made for the old item.
 - The `+`: `HoldMenu.EmojiPicker` opens the system emoji picker; `HoldMenu.MoreReactions` opens your own. Both require `accessibilityLabel` because the `+` shows no text. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard or with a hardware keyboard; only one `+` shows.
 - Name the screen-reader open action with React Native's own `accessibilityActions={[{ name: "longpress", label }]}` on the Trigger; the Trigger opens the menu on it and still calls your `onAccessibilityAction`. Don't add a Localizable.strings key or a native action yourself.
