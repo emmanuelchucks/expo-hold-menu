@@ -125,6 +125,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -133,6 +134,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private enum class EmojiSheetState { NONE, UP, GOING }
 
@@ -1189,6 +1191,7 @@ class HoldMenuOverlay(
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val flingThresholdPx = FLING_THRESHOLD_DP * density
     val pickerFocus = remember { FocusRequester() }
+    val picker = remember { arrayOfNulls<EmojiPickerView>(1) }
 
     fun settleSheet(velocityPxPerSec: Float) {
       if (emojiSheet != EmojiSheetState.UP || closing) return
@@ -1221,8 +1224,10 @@ class HoldMenuOverlay(
             withFrameNanos {}
             sheetTop.animateTo(halfTop, openMotion)
           }
-          // Focus moves into the sheet, as into a sheet in a window of its own, and back to More emoji
-          // when it goes.
+          // Focus moves into the sheet, as into a sheet in a window of its own, and back to More emoji when it goes.
+          // The picker fills itself in after loading its emoji off the main thread, and has nothing to take focus
+          // until then.
+          picker[0]?.awaitFilled()
           runCatching { pickerFocus.requestFocus() }
         }
         EmojiSheetState.GOING -> {
@@ -1335,6 +1340,7 @@ class HoldMenuOverlay(
             }
             EmojiPickerView(ContextThemeWrapper(ctx, themeRes)).apply {
               setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
+              picker[0] = this
             }
           },
           modifier = Modifier
@@ -1344,6 +1350,22 @@ class HoldMenuOverlay(
             .focusRequester(pickerFocus),
         )
       }
+    }
+  }
+
+  /** Returns once the picker has laid out what it shows. */
+  private suspend fun EmojiPickerView.awaitFilled() {
+    if (childCount > 0 && isLaidOut && !isLayoutRequested) return
+    suspendCancellableCoroutine { done ->
+      val listener = object : View.OnLayoutChangeListener {
+        override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+          if (childCount == 0) return
+          removeOnLayoutChangeListener(this)
+          done.resume(Unit)
+        }
+      }
+      addOnLayoutChangeListener(listener)
+      done.invokeOnCancellation { removeOnLayoutChangeListener(listener) }
     }
   }
 
