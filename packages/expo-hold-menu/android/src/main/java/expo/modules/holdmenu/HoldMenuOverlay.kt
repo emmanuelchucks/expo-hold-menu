@@ -15,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
@@ -30,6 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -89,6 +90,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -96,6 +99,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
 import androidx.compose.ui.platform.testTag
@@ -103,6 +107,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -216,10 +222,6 @@ class HoldMenuOverlay(
     )
     scale == 0f
   }
-  // TalkBack moves to whatever takes input focus, so the open's focus request is what puts it on the
-  // first item. See startsFocus.
-  private val screenReader =
-    (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
   // Already open under reduced motion: the first frame draws the copy at full opacity in the
   // same pass that hides the source.
   private val progress = Animatable(if (reduceMotion) 1f else 0f)
@@ -589,7 +591,8 @@ class HoldMenuOverlay(
     val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val firstFocus = remember { FocusRequester() }
-    val cancelLabel = remember { context.getString(android.R.string.cancel) }
+    val moreFocus = remember { FocusRequester() }
+    val cancelLabel = stringResource(android.R.string.cancel)
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     LaunchedEffect(closing) {
@@ -626,7 +629,10 @@ class HoldMenuOverlay(
           Modifier
             .fillMaxSize()
             .let { mod -> offer.testID?.let { mod.testTag(it) } ?: mod }
-            .semantics { testTagsAsResourceId = true }
+            .semantics {
+              testTagsAsResourceId = true
+              isTraversalGroup = true
+            }
             .onSizeChanged { size ->
               val first = openedSize
               if (first == null) openedSize = size else if (first != size) close(null, fade = true)
@@ -637,21 +643,21 @@ class HoldMenuOverlay(
               .fillMaxSize()
               .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
               .background(resolvedColors.scrim)
-              // Material's own scrims are the screen reader's way out too: named, and read after the
-              // menu. Touching the dimmed area focuses it, so a double tap there closes rather than
-              // picking whatever was focused last.
+              // As Material's modal sheet scrim: a tap, and a named screen-reader stop read after the menu,
+              // but never a keyboard focus stop.
+              .pointerInput(Unit) { detectTapGestures { close(null) } }
               .semantics {
                 contentDescription = cancelLabel
                 traversalIndex = 1f
-              }
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-              ) { close(null) },
+                onClick {
+                  close(null)
+                  true
+                }
+              },
           )
-          Stack(firstFocus)
+          Stack(firstFocus, moreFocus)
           if (emojiSheet != EmojiSheetState.NONE) {
-            AnyEmojiSheet()
+            AnyEmojiSheet(moreFocus)
             if (safe.bottom > 0.0) {
               Box(
                 Modifier
@@ -672,7 +678,7 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun Stack(firstFocus: FocusRequester) {
+  private fun Stack(firstFocus: FocusRequester, moreFocus: FocusRequester) {
     val hasReactions = offer.hasReactions
     val hasActions = offer.hasActions
     val actionsVisibility by animateFloatAsState(
@@ -683,7 +689,7 @@ class HoldMenuOverlay(
     Layout(
       content = {
         Copy()
-        if (hasReactions) Bar(firstFocus) else Box(Modifier.size(0.dp))
+        if (hasReactions) Bar(firstFocus, moreFocus) else Box(Modifier.size(0.dp))
         if (hasActions) Actions(if (!hasReactions) firstFocus else null) else Box(Modifier.size(0.dp))
       },
       modifier = Modifier
@@ -963,7 +969,7 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun Bar(firstFocus: FocusRequester) {
+  private fun Bar(firstFocus: FocusRequester, moreFocus: FocusRequester) {
     val localDensity = LocalDensity.current
     val reactions = offer.reactions ?: return
     val (row, items) = barItems() ?: return
@@ -1023,7 +1029,12 @@ class HoldMenuOverlay(
                 .height(BAR_HEIGHT.toFloat().dp)
                 .let { mod -> itemTestTag?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
-                .let { if (index == 0) it.startsFocus(firstFocus) else it }
+                .takesFocus(
+                  listOfNotNull(
+                    firstFocus.takeIf { index == 0 },
+                    moreFocus.takeIf { item is OverlayItem.AnyEmoji },
+                  ),
+                )
                 .graphicsLayer {
                   val p = progress.value.coerceIn(0f, 1f)
                   val stagger = if (reduceMotion || closing) 0f else (index * 0.045f).coerceAtMost(0.32f)
@@ -1081,12 +1092,15 @@ class HoldMenuOverlay(
   }
 
   /**
-   * Where the open's focus request lands. A clickable takes focus only outside touch mode, so under a
-   * screen reader the first item gets its own focus target, which takes it in touch mode too without
-   * lighting the clickable's keyboard-focus highlight.
+   * Lets [requesters] move focus here, and TalkBack's with it. A clickable takes focus only from a keyboard
+   * or D-pad, so in touch mode the item gets a focus target of its own, which lights no highlight.
    */
-  private fun Modifier.startsFocus(requester: FocusRequester): Modifier =
-    focusRequester(requester).then(if (screenReader) Modifier.focusable() else Modifier)
+  @Composable
+  private fun Modifier.takesFocus(requesters: List<FocusRequester>): Modifier {
+    if (requesters.isEmpty()) return this
+    val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
+    return requesters.fold(this) { mod, requester -> mod.focusRequester(requester) }.focusable(enabled = touch)
+  }
 
   @Composable
   private fun AddReactionGlyph(tint: Color) {
@@ -1172,7 +1186,7 @@ class HoldMenuOverlay(
                 .fillMaxWidth()
                 .let { mod -> action.testID?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
-                .let { if (needsFocus) it.startsFocus(firstFocus) else it }
+                .takesFocus(listOfNotNull(firstFocus?.takeIf { needsFocus }))
                 .semantics {
                   if (action.disabled) disabled()
                 }
@@ -1187,7 +1201,7 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun AnyEmojiSheet() {
+  private fun AnyEmojiSheet(moreFocus: FocusRequester) {
     val localDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
     val expandedTop = (safe.top * density).toFloat()
@@ -1235,6 +1249,9 @@ class HoldMenuOverlay(
           } else {
             sheetTop.animateTo(sheetHiddenTop, closeMotion)
           }
+          // Back or a drag down: focus goes back to the button that opened the sheet, before the
+          // sheet's views, which may hold it, are gone.
+          if (!closing) runCatching { moreFocus.requestFocus() }
           emojiSheet = EmojiSheetState.NONE
         }
         EmojiSheetState.NONE -> Unit
@@ -1296,11 +1313,7 @@ class HoldMenuOverlay(
       modifier = Modifier
         .fillMaxWidth()
         .height(sheetHeightDp)
-        .graphicsLayer { translationY = sheetTop.value }
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-        ) {},
+        .graphicsLayer { translationY = sheetTop.value },
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
       color = resolvedColors.surface,
       tonalElevation = 1.dp,
