@@ -458,6 +458,9 @@ class HoldMenuOverlay(
     closing = true
   }
 
+  /** Whether the menu's own window is in touch mode (not after a keyboard or D-pad key). */
+  val isInTouchMode: Boolean get() = hostFrame.isInTouchMode
+
   /** Takes the overlay down at once for a trigger that's going, without reporting a close; it does nothing after that. */
   fun removeNow() = takeDown(returnFocus = false)
 

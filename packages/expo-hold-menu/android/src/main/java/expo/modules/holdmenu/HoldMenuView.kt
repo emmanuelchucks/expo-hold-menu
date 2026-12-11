@@ -507,8 +507,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         },
         fading = { setSourceHidden(false) },
-        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus, host.isModal, expectedToken) },
-        closed = { picked -> overlayClosed(picked) },
+        // Inside a <Modal> the menu has a window of its own, and focus goes back once it's gone (overlayClosed).
+        returnFocus = { if (!host.isModal) returnFocus(previousA11yFocus, previousInputFocus, !isInTouchMode) },
+        closed = { picked ->
+          overlayClosed(picked, host.isModal) { keyboard -> returnFocus(previousA11yFocus, previousInputFocus, keyboard) }
+        },
       )
       dropPendingPick = false
       stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null)
@@ -536,61 +539,73 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return false
   }
 
-  private fun overlayClosed(picked: HoldMenuPick?) {
-    val sources = (stage as? Stage.Open)?.sources
+  private fun overlayClosed(picked: HoldMenuPick?, isModal: Boolean, focusBack: (keyboard: Boolean) -> Unit) {
+    val open = stage as? Stage.Open
+    val sources = open?.sources
+    // Read in the menu's own window, where the keys were pressed: on Android 13 a `<Modal>`'s window isn't told the
+    // keyboard ended touch mode while the menu's window had focus.
+    val keyboard = open?.overlay?.isInTouchMode == false
     val deliver = !dropPendingPick
     dropPendingPick = false
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    if (deliver && picked != null) sources?.deliver(picked)
-    onClose(emptyMap())
-  }
-
-  /**
-   * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
-   * here. A keyboard's focus goes back to the trigger (or what in it had focus), not to the window's first view; a
-   * screen reader's goes back where it was when the menu opened.
-   */
-  private fun returnFocus(a11yTarget: View, inputTarget: View?, isModal: Boolean, token: Long) {
-    if (!isAttachedToWindow) return
-    if (!isInTouchMode && inputTarget?.takeIf { it.isAttachedToWindow }?.requestFocus() != true) requestFocus()
-    val target = a11yTarget.takeIf { it.isAttachedToWindow } ?: this
-    if (isModal && !target.hasWindowFocus()) {
-      returnAccessibilityFocusWithWindow(target, token)
+    var leaving = false
+    val steps = {
+      if (isModal && !leaving) focusBack(keyboard)
+      if (deliver && picked != null) sources?.deliver(picked)
+      onClose(emptyMap())
+    }
+    if (isModal && isAttachedToWindow && !hasWindowFocus()) {
+      settleWithWindow(steps) { leaving = true }
     } else {
-      target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+      steps()
     }
   }
 
   /**
-   * Inside a `<Modal>` the menu has a window of its own, and Samsung's TalkBack drops focus put back before the
-   * trigger's window has window focus again, so it waits for that. It gives up if the target goes first (a Delete),
-   * if a newer menu has opened, or if the app moved focus meanwhile (`onSelect` focusing a text field).
+   * Puts focus back before the pick runs, so `onSelect` can move it on from here: a keyboard's to the trigger (or what
+   * in it had focus), not the window's first view, and a screen reader's where it was when the menu opened.
    */
-  private fun returnAccessibilityFocusWithWindow(target: View, token: Long) {
-    val observer = target.viewTreeObserver
-    val inputFocus = target.rootView.findFocus()
+  private fun returnFocus(a11yTarget: View, inputTarget: View?, keyboard: Boolean) {
+    if (!isAttachedToWindow) return
+    // From touch: so a window that missed the keyboard's leaving touch mode (above) leaves it too, as the user has.
+    if (keyboard && inputTarget?.takeIf { it.isAttachedToWindow }?.requestFocusFromTouch() != true) {
+      requestFocusFromTouch()
+    }
+    (a11yTarget.takeIf { it.isAttachedToWindow } ?: this)
+      .performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+  }
+
+  /**
+   * Inside a `<Modal>` the menu has a window of its own. Until the trigger's window has window focus again, TalkBack
+   * drops focus put back there (Samsung's) or misses focus `onSelect` moves there (Google's, a Reply focusing a
+   * composer), so the close's last steps (focus back, the pick, the close event) wait for it. A newer menu runs them
+   * first; a trigger that leaves its window runs them at once, without the focus.
+   */
+  private fun settleWithWindow(steps: () -> Unit, leaving: () -> Unit) {
+    val observer = viewTreeObserver
     lateinit var onDetach: View.OnAttachStateChangeListener
     val onWindowFocus = object : ViewTreeObserver.OnWindowFocusChangeListener {
       override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) return
         if (observer.isAlive) observer.removeOnWindowFocusChangeListener(this)
-        target.removeOnAttachStateChangeListener(onDetach)
-        if (HoldMenuCoordinator.isLatest(token) && target.rootView.findFocus() === inputFocus) {
-          target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-        }
+        removeOnAttachStateChangeListener(onDetach)
+        HoldMenuCoordinator.settle(steps)
       }
     }
     onDetach = object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(v: View) = Unit
       override fun onViewDetachedFromWindow(v: View) {
         if (observer.isAlive) observer.removeOnWindowFocusChangeListener(onWindowFocus)
-        target.removeOnAttachStateChangeListener(this)
+        removeOnAttachStateChangeListener(this)
+        leaving()
+        HoldMenuCoordinator.settle(steps)
       }
     }
     observer.addOnWindowFocusChangeListener(onWindowFocus)
-    target.addOnAttachStateChangeListener(onDetach)
+    addOnAttachStateChangeListener(onDetach)
+    HoldMenuCoordinator.settleLater(steps)
   }
 
   // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping

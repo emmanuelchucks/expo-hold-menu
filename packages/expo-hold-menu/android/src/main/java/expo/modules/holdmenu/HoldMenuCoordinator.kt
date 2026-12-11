@@ -10,10 +10,11 @@ import java.lang.ref.WeakReference
 object HoldMenuCoordinator {
   private var activeOwner: WeakReference<HoldMenuView>? = null
   private var activeToken: Long = 0L
-  private var latestToken: Long = 0L
+  private var unsettled: (() -> Unit)? = null
   private var nextToken: Long = 1L
 
   fun acquire(owner: HoldMenuView): Long {
+    settleAny()
     val current = activeOwner?.get()
     if (current != null && current !== owner) current.closeProgrammatically(animated = false)
     val token = nextToken
@@ -21,7 +22,6 @@ object HoldMenuCoordinator {
     if (nextToken <= 0L) nextToken = 1L
     activeOwner = WeakReference(owner)
     activeToken = token
-    latestToken = token
     return token
   }
 
@@ -31,8 +31,24 @@ object HoldMenuCoordinator {
     activeToken = 0L
   }
 
-  /** No menu has started since this one: what it left behind (focus to put back) still applies. */
-  fun isLatest(token: Long): Boolean = latestToken == token
+  /**
+   * Keeps a closed menu's last steps (focus back, its pick, its close) until its trigger [settle]s them, so they're
+   * still reported before a newer menu starts, which settles them first.
+   */
+  fun settleLater(steps: () -> Unit) {
+    settleAny()
+    unsettled = steps
+  }
+
+  fun settle(steps: () -> Unit) {
+    if (unsettled === steps) settleAny()
+  }
+
+  private fun settleAny() {
+    val steps = unsettled ?: return
+    unsettled = null
+    steps()
+  }
 
   fun dismissActive(): Boolean {
     val owner = activeOwner?.get() ?: return false
