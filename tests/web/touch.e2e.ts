@@ -93,6 +93,9 @@ test("reacting with the keyboard up leaves it down: focus goes to the message, n
   await expect(page.getByTestId("menu-msg-2")).toBeVisible();
   // The hold takes focus out of the composer, as native puts the keyboard down before the lift.
   expect(await activeTestId(page)).not.toBe("chat-composer");
+  // A touch open isn't a keyboard open: nothing in the menu takes keyboard focus (an iPhone's long press once
+  // read as a keyboard open and focused Reply).
+  await expect(page.locator('[data-testid="action-reply"][data-focused]')).toHaveCount(0);
   await page.waitForTimeout(300);
   await tap(page, cdp, "reaction-🙏");
   await expect(page.getByTestId("menu-msg-2")).toBeHidden();

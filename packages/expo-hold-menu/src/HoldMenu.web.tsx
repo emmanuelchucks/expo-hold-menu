@@ -175,7 +175,12 @@ function intersect(a: DOMRect, b: DOMRect): DOMRect | null {
 // scrolled under the app's header.
 function shownRect(el: Element): DOMRect | null {
   let shown = intersect(el.getBoundingClientRect(), viewRect());
-  for (let at = el.parentElement; at !== null && shown !== null; at = at.parentElement) {
+  // The page's own `<html>` and `<body>` clip to the view, already taken, not to their scrolled boxes.
+  for (
+    let at = el.parentElement;
+    at !== null && at !== document.body && at !== document.documentElement && shown !== null;
+    at = at.parentElement
+  ) {
     const { overflowX, overflowY } = getComputedStyle(at);
     if (overflowX !== "visible" || overflowY !== "visible") shown = intersect(shown, at.getBoundingClientRect());
   }
@@ -784,6 +789,15 @@ function HoldMenuTrigger({
   // The pointer pressing the trigger, and the `contextmenu` event React Aria is handling, read by `openerOf`.
   const pressingRef = useRef<string | null>(null);
   const contextMenuEventRef = useRef<Event | null>(null);
+  // An iPhone's long press dispatches its own `pointercancel` just before React Aria opens, so a cancel (or a
+  // release) clears the press a microtask later, once that open has read it.
+  const releasePressing = (event: globalThis.PointerEvent) => {
+    if (event.type === "pointerup" && event.button === 2) return;
+    const pressed = pressingRef.current;
+    queueMicrotask(() => {
+      if (pressingRef.current === pressed) pressingRef.current = null;
+    });
+  };
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
   const openState = useSyncExternalStore(
@@ -895,6 +909,8 @@ function HoldMenuTrigger({
     },
     onPointerDown: (event: PointerEvent<Element>) => {
       pressingRef.current = event.pointerType;
+      // A release away from the trigger never reaches its own `onPointerUp`.
+      window.addEventListener("pointerup", releasePressing, { once: true });
       userOnPointerDown?.(event);
       contextMenuProps.onPointerDown?.(event as never);
       if (disabled || store === null || event.pointerType !== "touch") return;
@@ -925,7 +941,7 @@ function HoldMenuTrigger({
       clearShrinkTimer();
     },
     onPointerCancel: (event: PointerEvent<Element>) => {
-      pressingRef.current = null;
+      releasePressing(event.nativeEvent);
       userOnPointerCancel?.(event);
       contextMenuProps.onPointerCancel?.(event as never);
       clearShrinkTimer();
