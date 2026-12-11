@@ -398,6 +398,10 @@ class HoldMenuOverlay(
     if (visibleBack == null) fading()
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
+    // A close nobody can watch ends at once: the menu isn't shown yet, or its window isn't visible (Home, the screen
+    // off), where the window's frame clock, which runs the animation, has stopped. Its pick and its report never wait
+    // for the app to come back.
+    if (!handedOff || hostFrame.windowVisibility != View.VISIBLE) finish()
   }
 
   /** Takes the overlay down at once for a trigger that's going, without reporting a close; it does nothing after that. */
@@ -579,10 +583,6 @@ class HoldMenuOverlay(
         runCatching { firstFocus.requestFocus() }
       } else {
         clearPreDrawListener()
-        if (!handedOff) {
-          finish()
-          return@LaunchedEffect
-        }
         if (reduceMotion) {
           progress.snapTo(0f)
         } else {
