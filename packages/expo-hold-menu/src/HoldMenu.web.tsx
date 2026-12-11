@@ -489,6 +489,31 @@ function createWebRootStore(): WebRootStore {
 
 const WebRootContext = createContext<WebRootStore | null>(null);
 const REACTION_ROWS = "[data-hold-menu-reaction], [data-hold-menu-more]";
+
+/**
+ * An Escape press closes the menu on its keydown (React Aria). Its keyup is the end of the same press,
+ * so when the menu did close, it takes that too: a layer beneath that closes on keyup, as React Native
+ * Web's `<Modal>` does, would otherwise close with it. A new press starting first hands the keyup back.
+ */
+function endEscapePressHere(event: globalThis.KeyboardEvent, menuOpen: () => boolean): void {
+  if (event.key !== "Escape" || event.repeat) return;
+  // This press's keydown has already passed the window, so only later events reach these.
+  const takeKeyUp = (up: globalThis.KeyboardEvent) => {
+    if (up.key !== "Escape") return;
+    if (!menuOpen()) up.stopPropagation();
+    stop();
+  };
+  const onNextPress = (down: globalThis.KeyboardEvent) => {
+    if (!down.repeat) stop();
+  };
+  const stop = () => {
+    window.removeEventListener("keyup", takeKeyUp, true);
+    window.removeEventListener("keydown", onNextPress, true);
+  };
+  window.addEventListener("keyup", takeKeyUp, true);
+  window.addEventListener("keydown", onNextPress, true);
+}
+
 const TriggerIdContext = createContext<string | undefined>(undefined);
 
 export function useHoldMenu(): HoldMenuContextValue {
@@ -788,6 +813,9 @@ function HoldMenuContentOpen({
       if (source === "keyboard" && el.querySelector("[data-hold-menu-actions]") === null) {
         reaction?.focus();
       }
+      const onKeyDown = (event: globalThis.KeyboardEvent) => endEscapePressHere(event, store.getIsOpen);
+      el.addEventListener("keydown", onKeyDown, true);
+      return () => el.removeEventListener("keydown", onKeyDown, true);
     },
     [source, store],
   );

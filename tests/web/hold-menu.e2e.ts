@@ -123,6 +123,24 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.getByTestId("lab-log")).toContainText("Picked from button-only menu");
   });
 
+  test("Escape inside an RN <Modal> closes the hold menu, and the next Escape the modal", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("open-modal-btn").click();
+    const trigger = page.getByTestId("modal-hold-trigger");
+    await trigger.click({ button: "right" });
+    await expect(page.locator("[data-hold-menu-content]")).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+    // The modal slides out over ~300 ms when it closes, so look after that.
+    await page.waitForTimeout(600);
+    await expect(trigger).toBeVisible();
+
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeHidden();
+  });
+
   test("the menu follows the app's own light/dark toggle, not only the OS", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
