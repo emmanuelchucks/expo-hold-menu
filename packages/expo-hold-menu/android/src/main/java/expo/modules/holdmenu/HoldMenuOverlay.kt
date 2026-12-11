@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
@@ -27,6 +28,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -105,6 +107,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -213,6 +216,10 @@ class HoldMenuOverlay(
     )
     scale == 0f
   }
+  // TalkBack moves to whatever takes input focus, so the open's focus request is what puts it on the
+  // first item. See startsFocus.
+  private val screenReader =
+    (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager)?.isTouchExplorationEnabled == true
   // Already open under reduced motion: the first frame draws the copy at full opacity in the
   // same pass that hides the source.
   private val progress = Animatable(if (reduceMotion) 1f else 0f)
@@ -582,6 +589,7 @@ class HoldMenuOverlay(
     val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val firstFocus = remember { FocusRequester() }
+    val cancelLabel = remember { context.getString(android.R.string.cancel) }
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     LaunchedEffect(closing) {
@@ -629,7 +637,13 @@ class HoldMenuOverlay(
               .fillMaxSize()
               .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
               .background(resolvedColors.scrim)
-              .clearAndSetSemantics {}
+              // Material's own scrims are the screen reader's way out too: named, and read after the
+              // menu. Touching the dimmed area focuses it, so a double tap there closes rather than
+              // picking whatever was focused last.
+              .semantics {
+                contentDescription = cancelLabel
+                traversalIndex = 1f
+              }
               .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1009,7 +1023,7 @@ class HoldMenuOverlay(
                 .height(BAR_HEIGHT.toFloat().dp)
                 .let { mod -> itemTestTag?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
-                .let { if (index == 0) it.focusRequester(firstFocus) else it }
+                .let { if (index == 0) it.startsFocus(firstFocus) else it }
                 .graphicsLayer {
                   val p = progress.value.coerceIn(0f, 1f)
                   val stagger = if (reduceMotion || closing) 0f else (index * 0.045f).coerceAtMost(0.32f)
@@ -1065,6 +1079,14 @@ class HoldMenuOverlay(
       }
     }
   }
+
+  /**
+   * Where the open's focus request lands. A clickable takes focus only outside touch mode, so under a
+   * screen reader the first item gets its own focus target, which takes it in touch mode too without
+   * lighting the clickable's keyboard-focus highlight.
+   */
+  private fun Modifier.startsFocus(requester: FocusRequester): Modifier =
+    focusRequester(requester).then(if (screenReader) Modifier.focusable() else Modifier)
 
   @Composable
   private fun AddReactionGlyph(tint: Color) {
@@ -1150,7 +1172,7 @@ class HoldMenuOverlay(
                 .fillMaxWidth()
                 .let { mod -> action.testID?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
-                .let { if (needsFocus) it.focusRequester(firstFocus) else it }
+                .let { if (needsFocus) it.startsFocus(firstFocus) else it }
                 .semantics {
                   if (action.disabled) disabled()
                 }
