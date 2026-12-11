@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode } from "react";
 import { useMemo, useRef, useState } from "react";
 import {
   Modal,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
@@ -18,7 +19,8 @@ import { QUICK_EMOJIS } from "./data";
 
 /**
  * Edge-case verification lab:
- * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC)
+ * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC), with a Reply that focuses the
+ *   modal's composer and a Delete that removes the trigger
  * - Trigger with user `style.transform` (Android inner GroupView container)
  * - Programmatic ref `open()` + global `dismissHoldMenu()`
  * - Empty Content silent cancellation
@@ -47,6 +49,8 @@ function MenuButton(): ReactNode {
 export function LabScreen(): ReactNode {
   const dark = useDark();
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalCardShown, setModalCardShown] = useState(true);
+  const modalComposerRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [log, setLog] = useState("Ready");
   const programmaticRef = useRef<HoldMenuHandle>(null);
   const replaceRefs = { A: useRef<HoldMenuHandle>(null), B: useRef<HoldMenuHandle>(null) };
@@ -79,7 +83,10 @@ export function LabScreen(): ReactNode {
       <View style={[styles.card, { backgroundColor: cardBg }]}>
         <Text style={[styles.heading, { color: textColor }]}>1. React Native &lt;Modal&gt;</Text>
         <Pressable
-          onPress={() => setModalOpen(true)}
+          onPress={() => {
+            setModalCardShown(true);
+            setModalOpen(true);
+          }}
           style={styles.button}
           testID="open-modal-btn"
         >
@@ -380,37 +387,63 @@ export function LabScreen(): ReactNode {
               ? "Hold the card below, then press Back — the hold menu closes first, not the modal."
               : "Hold the card below, then tap outside or press Escape — the hold menu closes first, not the modal."}
           </Text>
-          <HoldMenu.Root onOpenChange={(open) => setLog(`Modal menu open=${open}`)}>
-            <HoldMenu.Trigger accessible testID="modal-hold-trigger">
-              <View style={[styles.pill, { backgroundColor: "#007AFF" }]}>
-                <Text style={styles.tiltedText}>Hold inside Modal</Text>
-              </View>
-            </HoldMenu.Trigger>
-            <HoldMenu.Content>
-              <HoldMenu.Reactions>
-                <HoldMenu.Reaction emoji="👍" onSelect={() => setLog("Modal 👍")} />
-                <HoldMenu.EmojiPicker
-                  accessibilityLabel="More emoji"
-                  onSelect={(e) => setLog(`Modal picked ${e}`)}
-                />
-                <HoldMenu.MoreReactions
-                  accessibilityLabel="More emoji"
-                  onSelect={() => setLog("Modal more emoji fallback")}
-                />
-              </HoldMenu.Reactions>
-              <HoldMenu.Actions>
-                <HoldMenu.Item onSelect={() => setLog("Modal action picked")}>
-                  <HoldMenu.ItemTitle>Modal action</HoldMenu.ItemTitle>
-                  <HoldMenu.ItemIcon
-                    md="auto_awesome"
-                    sf="sparkles"
-                  >
-                    ✦
-                  </HoldMenu.ItemIcon>
-                </HoldMenu.Item>
-              </HoldMenu.Actions>
-            </HoldMenu.Content>
-          </HoldMenu.Root>
+          {modalCardShown ? (
+            <HoldMenu.Root onOpenChange={(open) => setLog(`Modal menu open=${open}`)}>
+              <HoldMenu.Trigger accessible testID="modal-hold-trigger">
+                <View style={[styles.pill, { backgroundColor: "#007AFF" }]}>
+                  <Text style={styles.tiltedText}>Hold inside Modal</Text>
+                </View>
+              </HoldMenu.Trigger>
+              <HoldMenu.Content>
+                <HoldMenu.Reactions>
+                  <HoldMenu.Reaction emoji="👍" onSelect={() => setLog("Modal 👍")} />
+                  <HoldMenu.EmojiPicker
+                    accessibilityLabel="More emoji"
+                    onSelect={(e) => setLog(`Modal picked ${e}`)}
+                  />
+                  <HoldMenu.MoreReactions
+                    accessibilityLabel="More emoji"
+                    onSelect={() => setLog("Modal more emoji fallback")}
+                  />
+                </HoldMenu.Reactions>
+                <HoldMenu.Actions>
+                  <HoldMenu.Item onSelect={() => setLog("Modal action picked")}>
+                    <HoldMenu.ItemTitle>Modal action</HoldMenu.ItemTitle>
+                    <HoldMenu.ItemIcon
+                      md="auto_awesome"
+                      sf="sparkles"
+                    >
+                      ✦
+                    </HoldMenu.ItemIcon>
+                  </HoldMenu.Item>
+                  <HoldMenu.Item onSelect={() => modalComposerRef.current?.focus()} testID="action-modal-reply">
+                    <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+                    <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.backward" />
+                  </HoldMenu.Item>
+                  <HoldMenu.Item destructive onSelect={() => setModalCardShown(false)} testID="action-modal-delete">
+                    <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
+                    <HoldMenu.ItemIcon md="delete" sf="trash" />
+                  </HoldMenu.Item>
+                </HoldMenu.Actions>
+              </HoldMenu.Content>
+            </HoldMenu.Root>
+          ) : (
+            <Pressable
+              onPress={() => setModalCardShown(true)}
+              style={styles.button}
+              testID="modal-restore"
+            >
+              <Text style={styles.buttonText}>Deleted: put the card back</Text>
+            </Pressable>
+          )}
+          <TextInput
+            accessibilityLabel="Reply in modal"
+            placeholder="Reply…"
+            placeholderTextColor={subColor}
+            ref={modalComposerRef}
+            style={[styles.modalComposer, { color: textColor, borderColor: subColor }]}
+            testID="modal-composer"
+          />
           <Pressable
             onPress={() => setModalOpen(false)}
             style={[styles.button, { marginTop: 24 }]}
@@ -447,4 +480,5 @@ const styles = StyleSheet.create({
   tiltedText: { color: "#FFFFFF", fontSize: 15, fontWeight: "600" },
   pill: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12 },
   modalBody: { flex: 1, padding: 24, paddingTop: 72 },
+  modalComposer: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, marginTop: 24 },
 });
