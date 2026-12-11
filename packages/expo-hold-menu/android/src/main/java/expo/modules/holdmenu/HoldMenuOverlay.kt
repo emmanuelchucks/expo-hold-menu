@@ -1149,7 +1149,8 @@ class HoldMenuOverlay(
     val localDensity = LocalDensity.current
     val currentFontScale = localDensity.fontScale.coerceAtMost(MAX_FONT_SCALE)
     val titleSize = (TITLE_SIZE_SP * currentFontScale / localDensity.fontScale).sp
-    var assignedFocus = false
+    // From the offer, not counted while composing: the rows recompose on their own (focus, the slide's highlight).
+    val focusIndex = if (firstFocus == null) null else offer.groups.flatMap { it.items }.firstOrNull { !it.disabled }?.index
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
 
     Surface(
@@ -1183,9 +1184,8 @@ class HoldMenuOverlay(
               action.destructive -> resolvedColors.destructive
               else -> resolvedColors.text
             }
-            val needsFocus = firstFocus != null && !assignedFocus && !action.disabled
+            val needsFocus = action.index == focusIndex
             var keyFocused by remember { mutableStateOf(false) }
-            if (needsFocus) assignedFocus = true
             val icon = action.icon
 
             DropdownMenuItem(
