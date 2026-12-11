@@ -27,6 +27,7 @@ import { QUICK_EMOJIS } from "./data";
  * - A newer open replacing a menu that's open, or closing with a pick
  * - `disabled` turning on mid-press
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
+ * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
  */
 function MenuButton(): ReactNode {
   const { open } = useHoldMenu();
@@ -340,6 +341,33 @@ export function LabScreen(): ReactNode {
         </View>
       )}
 
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>9. Actions only, the first unavailable</Text>
+        <HoldMenu.Root>
+          <HoldMenu.Trigger accessible testID="actions-only-trigger">
+            <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+              <Text style={{ color: textColor }}>Hold me: Forward is unavailable</Text>
+            </View>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item disabled onSelect={() => setLog("BUG: picked an unavailable action")} testID="action-forward">
+                <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward">
+                  ➜
+                </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+              <HoldMenu.Item onSelect={() => setLog("Picked Save")} testID="action-save">
+                <HoldMenu.ItemTitle>Save</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon md="bookmark" sf="bookmark">
+                  ★
+                </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </View>
+
       <Modal
         animationType="slide"
         onRequestClose={() => setModalOpen(false)}
@@ -353,7 +381,7 @@ export function LabScreen(): ReactNode {
               : "Hold the card below, then tap outside or press Escape — the hold menu closes first, not the modal."}
           </Text>
           <HoldMenu.Root onOpenChange={(open) => setLog(`Modal menu open=${open}`)}>
-            <HoldMenu.Trigger testID="modal-hold-trigger">
+            <HoldMenu.Trigger accessible testID="modal-hold-trigger">
               <View style={[styles.pill, { backgroundColor: "#007AFF" }]}>
                 <Text style={styles.tiltedText}>Hold inside Modal</Text>
               </View>
