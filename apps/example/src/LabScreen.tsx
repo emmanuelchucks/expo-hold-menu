@@ -1,5 +1,5 @@
 import type { ComponentRef, ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -105,15 +105,24 @@ function ReplacePair({ dark, delay, prefix = "" }: { dark: boolean; delay: numbe
  * Calls `dismissHoldMenu()` 2 s after the app next goes to the background, as a server message might. React Native
  * stops its timers there, so this waits on native round trips instead.
  */
+let pendingDismiss: { remove(): void } | null = null;
+
+function cancelDismissInBackground(): void {
+  pendingDismiss?.remove();
+  pendingDismiss = null;
+}
+
 function dismissInBackground(note: (entry: string) => void): void {
+  cancelDismissInBackground();
   const sub = AppState.addEventListener("change", async (state) => {
     if (state !== "background") return;
-    sub.remove();
+    cancelDismissInBackground();
     const until = Date.now() + 2000;
     while (Date.now() < until) await AccessibilityInfo.isReduceMotionEnabled();
     note("dismissed");
     void dismissHoldMenu();
   });
+  pendingDismiss = sub;
 }
 
 export function LabScreen(): ReactNode {
@@ -122,6 +131,7 @@ export function LabScreen(): ReactNode {
   const [modalCardShown, setModalCardShown] = useState(true);
   const modalComposerRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [log, setLog] = useState("Ready");
+  useEffect(() => cancelDismissInBackground, []);
   const programmaticRef = useRef<HoldMenuHandle>(null);
   // What a menu told the app, in order, each with the clock's time in ms.
   const [trail, setTrail] = useState<string[]>([]);
