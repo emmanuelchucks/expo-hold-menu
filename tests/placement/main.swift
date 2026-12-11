@@ -22,7 +22,7 @@ func runPlacement(_ parts: [Substring]) -> String {
   let actions: HoldMenuSize? = (nums[12] >= 0 && nums[13] >= 0) ? HoldMenuSize(width: nums[12], height: nums[13]) : nil
   let alignRight = nums[14] != 0
   let pixelScale = nums[15]
-  let options = HoldMenuLayoutOptions(barGap: nums[16], pixelScale: pixelScale)
+  let options = HoldMenuLayoutOptions(barGap: nums[16], pixelScale: pixelScale, lift: nums[17], maxLift: nums[18])
 
   let p = HoldMenuLayout.place(
     window: window, safe: safe, copy: copy, bar: bar, actions: actions,

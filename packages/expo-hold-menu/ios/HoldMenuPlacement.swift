@@ -67,6 +67,10 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
   public var leastShown: Double
   /// Pixel density scale for output snapping (0 disables snapping).
   public var pixelScale: Double
+  /// Points the lifted copy grows by on its longest side, about its middle, before it's placed; at most `maxLift`
+  /// times its size and never wider than the area.
+  public var lift: Double
+  public var maxLift: Double
 
   public init(
     gap: Double = 8.0,
@@ -74,7 +78,9 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
     margin: Double = 8.0,
     minScale: Double = 0.55,
     leastShown: Double = 44.0,
-    pixelScale: Double = 0.0
+    pixelScale: Double = 0.0,
+    lift: Double = 0.0,
+    maxLift: Double = 1.0
   ) {
     self.gap = gap
     self.barGap = barGap
@@ -82,6 +88,8 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
     self.minScale = minScale
     self.leastShown = leastShown
     self.pixelScale = pixelScale
+    self.lift = lift
+    self.maxLift = maxLift
   }
 
   public static let `default` = HoldMenuLayoutOptions()
@@ -183,17 +191,18 @@ public enum HoldMenuLayout {
     )
   }
 
+  /// Places the lifted copy and the menu around it. `scale` is the copy's size against the trigger's: the lift's
+  /// grow times any shrink the screen needs.
   public static func place(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
-    copy: HoldMenuRect,
+    copy trigger: HoldMenuRect,
     bar barSize: HoldMenuSize?,
     actions actionsSize: HoldMenuSize?,
     alignRight: Bool,
     options: HoldMenuLayoutOptions = .default
   ) -> HoldMenuPlacement {
     let gap = options.gap
-    let minScale = options.minScale
     let leastShown = options.leastShown
     let area = area(window: window, safe: safe, margin: options.margin)
     let clip = HoldMenuRect(
@@ -202,6 +211,11 @@ public enum HoldMenuLayout {
       width: max(0.0, window.width),
       height: max(0.0, window.height - area.y)
     )
+
+    let lift = liftScale(trigger, area: area, options: options)
+    let copy = lift > 1.0 ? lifted(trigger, by: lift, area: area) : trigger
+    // Against the lifted copy, so a trigger is never shown smaller than `options.minScale` of itself.
+    let minScale = options.minScale / lift
 
     let activeBar = barSize.flatMap { ($0.width > 0 && $0.height > 0) ? $0 : nil }
     let activeActions = actionsSize.flatMap { ($0.width > 0 && $0.height > 0) ? $0 : nil }
@@ -221,10 +235,7 @@ public enum HoldMenuLayout {
       widthCapScale = 1.0
     }
 
-    func clampX(_ x: Double, width: Double) -> Double {
-      if width >= area.width { return area.x }
-      return min(max(x, area.x), area.maxX - width)
-    }
+    func clampX(_ x: Double, width: Double) -> Double { clamp(x, width: width, area: area) }
 
     func edgeX(_ width: Double, copyX: Double, copyWidth: Double) -> Double {
       let wanted = alignRight ? (copyX + copyWidth - width) : copyX
@@ -239,6 +250,8 @@ public enum HoldMenuLayout {
     }
 
     func finalize(_ placement: HoldMenuPlacement) -> HoldMenuPlacement {
+      var placement = placement
+      placement.scale *= lift
       guard options.pixelScale > 0 else { return placement }
       let ps = options.pixelScale
       return HoldMenuPlacement(
@@ -380,6 +393,30 @@ public enum HoldMenuLayout {
     let cutActionsHeight = activeActions != nil ? min(actionsHeight, remainingForActions) : 0.0
 
     return stacked(.cut, scale: effectiveScale, shown: shown, placedActionsHeight: cutActionsHeight)
+  }
+
+  private static func liftScale(_ copy: HoldMenuRect, area: HoldMenuRect, options: HoldMenuLayoutOptions) -> Double {
+    let longest = max(copy.width, copy.height)
+    guard options.lift > 0, longest > 0, copy.width > 0 else { return 1.0 }
+    return max(1.0, min(options.maxLift, min(1.0 + options.lift / longest, area.width / copy.width)))
+  }
+
+  /// `x` for something `width` wide, moved into the area; as wide as the area or wider, it starts at its left edge.
+  private static func clamp(_ x: Double, width: Double, area: HoldMenuRect) -> Double {
+    if width >= area.width { return area.x }
+    return min(max(x, area.x), area.maxX - width)
+  }
+
+  /// `copy` grown about its middle, moved sideways into the area where the grow takes it past an edge.
+  private static func lifted(_ copy: HoldMenuRect, by scale: Double, area: HoldMenuRect) -> HoldMenuRect {
+    let width = min(copy.width * scale, area.width)
+    let height = copy.height * scale
+    return HoldMenuRect(
+      x: clamp(copy.x + (copy.width - width) / 2.0, width: width, area: area),
+      y: copy.y + (copy.height - height) / 2.0,
+      width: width,
+      height: height
+    )
   }
 }
 

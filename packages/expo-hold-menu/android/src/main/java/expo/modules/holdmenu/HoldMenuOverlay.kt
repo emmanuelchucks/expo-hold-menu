@@ -713,7 +713,7 @@ class HoldMenuOverlay(
       val shown = placement ?: HoldMenuLayout.place(
         window = windowSize,
         safe = safe,
-        copy = copyRect,
+        trigger = copyRect,
         bar = if (hasReactions) {
           HoldMenuSize(barPlaceable.width / density.toDouble(), barPlaceable.height / density.toDouble())
         } else {

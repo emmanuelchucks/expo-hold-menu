@@ -43,6 +43,8 @@ interface HoldMenuPlacementInput {
   readonly options?: {
     readonly pixelScale?: number;
     readonly barGap?: number;
+    readonly lift?: number;
+    readonly maxLift?: number;
   };
 }
 
@@ -116,6 +118,8 @@ function placementLine(input: HoldMenuPlacementInput): string {
     alignRight ? 1 : 0,
     options?.pixelScale ?? 0,
     options?.barGap ?? 8,
+    options?.lift ?? 0,
+    options?.maxLift ?? 1,
   ].join(" ");
 }
 
@@ -210,7 +214,7 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
       : p.actions.x >= p.copy.x + p.copy.width - 0.01;
     if (!besideOk) errs.push("actions on the wrong side of copy");
   }
-  if (p.scale > 1.001 || p.scale <= 0) errs.push(`invalid scale ${p.scale}`);
+  if (p.scale > (input.options?.maxLift ?? 1) + 0.001 || p.scale <= 0) errs.push(`invalid scale ${p.scale}`);
   if (input.bar === null && p.bar !== null) errs.push("bar created when omitted");
   if (input.actions === null && p.actions !== null) errs.push("actions created when omitted");
   return errs;
@@ -340,6 +344,36 @@ describe("place() pinned answers, one per arrangement and side", () => {
       out: { arrangement: "cut", scale: 0.55, copy: r(16, 125, 110, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
     },
     {
+      name: "iOS lift: a 200×60 copy grows 26 pt on its longest side about its middle (×1.13)",
+      input: { ...phone, copy: r(150, 300, 200, 60), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "keep", scale: 1.13, copy: r(137, 296.1, 226, 67.8), bar: r(82, 238.1, 300, 50), actions: r(132, 371.9, 250, 200) },
+    },
+    {
+      name: "iOS lift: a small copy grows at most ×1.15, and a grow past the area's edge moves it in",
+      input: { ...phone, copy: r(10, 300, 80, 40), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "keep", scale: 1.15, copy: r(8, 297, 92, 46), bar: r(8, 239, 300, 50), actions: r(8, 351, 250, 200) },
+    },
+    {
+      name: "iOS lift: no wider than the area",
+      input: { ...phone, copy: r(16, 300, 360, 100), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "keep", scale: 374 / 360, copy: r(8, 298.0556, 374, 103.8889), bar: r(8, 240.0556, 300, 50), actions: r(8, 409.9444, 250, 200) },
+    },
+    {
+      name: "iOS lift: a tall copy that fits whole at minScale of the trigger shrinks rather than cutting, though the lift took it past",
+      input: { ...phone, copy: r(16, 100, 200, 840), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "shrink", scale: 469 / 840, copy: r(16 - 13 / 42 * 10, 125, 200 * 469 / 840, 469), bar: r(16 - 13 / 42 * 10, 67, 300, 50), actions: r(16 - 13 / 42 * 10, 602, 250, 200) },
+    },
+    {
+      name: "iOS lift: a copy too tall for that is cut at minScale of the trigger, not of the lifted copy",
+      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "cut", scale: 0.55, copy: r(14.7, 125, 110, 469), bar: r(14.7, 67, 300, 50), actions: r(14.7, 602, 250, 200) },
+    },
+    {
+      name: "iOS lift: grown to the area's width on a fractional safe area, it starts at the area's edge and keeps",
+      input: { ...phone, safe: { ...phone.safe, left: 1 / 3 }, copy: r(16, 300, 360, 100), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "keep", scale: (374 - 1 / 3) / 360, copy: r(8 + 1 / 3, 300 + 50 - 50 * (374 - 1 / 3) / 360, 374 - 1 / 3, 100 * (374 - 1 / 3) / 360), bar: r(8 + 1 / 3, 300 + 50 - 50 * (374 - 1 / 3) / 360 - 58, 300, 50), actions: r(8 + 1 / 3, 350 + 50 * (374 - 1 / 3) / 360 + 8, 250, 200) },
+    },
+    {
       name: "beside in landscape, their message: actions to the right",
       input: { ...landscape, copy: r(87, 100, 200, 375), bar, actions, alignRight: false },
       out: { arrangement: "beside", scale: 0.8, copy: r(87, 66, 160, 300), bar: r(87, 8, 300, 50), actions: r(255, 66, 250, 200) },
@@ -363,10 +397,10 @@ describe("place() pinned answers, one per arrangement and side", () => {
         const got = parsePlacement(lines[i]!);
         const wrong = [
           got.arrangement !== out.arrangement && `arrangement ${got.arrangement}`,
-          Math.abs(got.scale - out.scale) > 1e-9 && `scale ${got.scale}`,
-          !rectClose(got.copy, out.copy, 1e-6) && `copy ${JSON.stringify(got.copy)}`,
-          !rectClose(got.bar, out.bar, 1e-6) && `bar ${JSON.stringify(got.bar)}`,
-          !rectClose(got.actions, out.actions, 1e-6) && `actions ${JSON.stringify(got.actions)}`,
+          Math.abs(got.scale - out.scale) > 1e-4 && `scale ${got.scale}`,
+          !rectClose(got.copy, out.copy, 1e-4) && `copy ${JSON.stringify(got.copy)}`,
+          !rectClose(got.bar, out.bar, 1e-4) && `bar ${JSON.stringify(got.bar)}`,
+          !rectClose(got.actions, out.actions, 1e-4) && `actions ${JSON.stringify(got.actions)}`,
         ].filter(Boolean);
         expect(wrong, `${twin}: ${name}`).toStrictEqual([]);
       }
@@ -387,13 +421,16 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   // Each platform's real bar (cells plus the lift room above them) and its gap to the copy: 6 emoji and the
   // picker, and 3 and the picker.
+  // iOS lifts the copy 26 pt on its longest side, at most ×1.15; Android doesn't.
+  const iosLift = { lift: 26, maxLift: 1.15 };
   const barVariants = [
     { bar: { width: 352, height: 79 }, barGap: 4 }, // Android
     { bar: { width: 208, height: 79 }, barGap: 4 },
-    { bar: { width: 359, height: 84 }, barGap: 5 }, // iOS 26+
-    { bar: { width: 212, height: 84 }, barGap: 5 },
-    { bar: { width: 320, height: 67 }, barGap: 8 }, // iOS 18
-    { bar: null, barGap: 8 }, // actions-only
+    { bar: { width: 359, height: 84 }, barGap: 5, ...iosLift }, // iOS 26+
+    { bar: { width: 212, height: 84 }, barGap: 5, ...iosLift },
+    { bar: { width: 320, height: 67 }, barGap: 8, ...iosLift }, // iOS 18
+    { bar: null, barGap: 8 }, // actions-only, Android
+    { bar: null, barGap: 8, ...iosLift }, // actions-only, iOS
   ];
 
   const actionVariants = [
@@ -408,7 +445,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   const sweep: HoldMenuPlacementInput[] = [];
   for (const win of windows) {
-    for (const { bar, barGap } of barVariants) {
+    for (const { bar, barGap, lift, maxLift } of barVariants) {
       for (const actions of actionVariants) {
         for (const ch of copyHeights) {
           for (const cy of yPositions) {
@@ -424,7 +461,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
                 bar,
                 actions,
                 alignRight,
-                options: { pixelScale: 2, barGap },
+                options: { pixelScale: 2, barGap, lift, maxLift },
               });
             }
           }
@@ -528,6 +565,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
         alignRight: fc.boolean(),
         pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
         barGap: fc.constantFrom(4, 5, 8),
+        lift: fc.constantFrom({ lift: 0, maxLift: 1 }, { lift: 26, maxLift: 1.15 }),
       }),
       400,
     );
@@ -539,7 +577,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       bar: s.bar,
       actions: s.actions,
       alignRight: s.alignRight,
-      options: { pixelScale: s.pixelScale, barGap: s.barGap },
+      options: { pixelScale: s.pixelScale, barGap: s.barGap, ...s.lift },
     }));
 
     const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));

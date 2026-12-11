@@ -65,11 +65,24 @@ final class HoldMenuView: ExpoView {
   private let inner = UIView()
   private let hold = HoldRecognizer()
   private let secondaryClick = SecondaryClickRecognizer()
-  private var stage: Stage = .resting
+  private var stage: Stage = .resting {
+    didSet {
+      if case .waiting = stage { return }
+      shield?.removeFromSuperview()
+      shield = nil
+    }
+  }
+  /// Covers the screen while a hold waits for its menu (its content mounting, the keyboard going down). UIKit's menu
+  /// takes the screen the moment its lift begins, and a touch then dismisses it; here a touch ends the hold before
+  /// the menu shows, rather than reaching the app and leaving a menu to open after it.
+  private var shield: UIControl?
   private var coordinatorToken: UInt64?
   private var keyboardHideObserver: NSObjectProtocol?
   /// When the running press grow would have started from zero, so a release knows its speed.
   private var pressStarted: CFTimeInterval?
+  /// The press shadow's layers, outermost first: each casts from the bubble's pixels inside it. Neither is part of
+  /// the capture, which snapshots `inner`'s children with the shadows cleared.
+  private var shadowCasters: [CALayer] { [content.layer, inner.layer] }
 
   private enum Stage {
     case resting
@@ -93,6 +106,7 @@ final class HoldMenuView: ExpoView {
     _ = HoldMenuKeyboardTracker.shared
     addSubview(content)
     content.addSubview(inner)
+    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) { shadow.cast(on: layer) }
 
     hold.addTarget(self, action: #selector(held(_:)))
     hold.minimumPressDuration = 0.4
@@ -232,7 +246,15 @@ final class HoldMenuView: ExpoView {
   private func dropPress() {
     content.layer.removeAllAnimations()
     content.transform = .identity
+    clearPressShadow()
     pressStarted = nil
+  }
+
+  private func clearPressShadow() {
+    for layer in shadowCasters {
+      layer.removeAnimation(forKey: "pressShadow")
+      layer.shadowOpacity = 0
+    }
   }
 
   private func releaseCoordinator() {
@@ -257,20 +279,26 @@ final class HoldMenuView: ExpoView {
 
   /// Press feedback as UIKit's context menu gives it on this iOS version: the trigger grows about
   /// its middle by `HoldMenuPressGrow`'s points on its longest side, all of it even where a list
-  /// clips it, so a tall bubble barely moves and a small one grows a lot. Reduce Motion doesn't
-  /// change it, as it doesn't change UIKit's.
+  /// clips it, so a tall bubble barely moves and a small one grows a lot, and its shadow fades in
+  /// with the grow. Reduce Motion doesn't change it, as it doesn't change UIKit's.
   /// A grow that starts while an earlier press is still springing back carries on from where it is.
   private func animatePress(_ down: Bool) {
     guard case .resting = stage, bounds.width > 0, bounds.height > 0 else { return }
+    let curve = HoldMenuPressGrow.current
+    let shades = zip(shadowCasters, HoldMenuShadow.current).map { layer, shadow in
+      let shown = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
+      layer.removeAnimation(forKey: "pressShadow")
+      layer.shadowOpacity = shown
+      return (layer: layer, shadow: shadow, shown: shown)
+    }
     let layer = content.layer
     let shown = layer.presentation()?.transform ?? layer.transform
-    layer.removeAllAnimations()
+    layer.removeAnimation(forKey: "press")
     layer.transform = shown
     let side = max(bounds.width, bounds.height)
     let grownBy = { (points: CGFloat) in CATransform3DMakeScale(1 + points / side, 1 + points / side, 1) }
     let grown = max(0, (shown.m11 - 1) * side)
     let now = CACurrentMediaTime()
-    let curve = HoldMenuPressGrow.current
 
     if down {
       let from = curve.elapsed(forPoints: grown)
@@ -285,6 +313,15 @@ final class HoldMenuView: ExpoView {
       grow.duration = to - from
       layer.transform = grownBy(curve.points(at: to))
       layer.add(grow, forKey: "press")
+      for shade in shades {
+        let fade = CAKeyframeAnimation(keyPath: "shadowOpacity")
+        fade.values = (0...steps).map { step in
+          shade.shadow.opacity(grown: curve.points(at: from + (to - from) * Double(step) / Double(steps)))
+        }
+        fade.duration = grow.duration
+        shade.layer.shadowOpacity = shade.shadow.opacity(grown: curve.points(at: to))
+        shade.layer.add(fade, forKey: "pressShadow")
+      }
       pressStarted = now - from
       return
     }
@@ -294,16 +331,37 @@ final class HoldMenuView: ExpoView {
     let rate = pressStarted.map { curve.rate(at: now - $0) } ?? 0
     pressStarted = nil
     layer.transform = CATransform3DIdentity
-    guard grown > 0.01, let spring = curve.release else { return }
-    let back = CASpringAnimation(keyPath: "transform")
-    back.mass = 1
-    back.stiffness = spring.omega * spring.omega
-    back.damping = 2 * spring.zeta * spring.omega
-    back.initialVelocity = -rate / grown
-    back.fromValue = NSValue(caTransform3D: shown)
-    back.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-    back.duration = back.settlingDuration
-    layer.add(back, forKey: "press")
+    for shade in shades { shade.layer.shadowOpacity = 0 }
+    guard grown > 0.01 else { return }
+    guard let spring = curve.release else {
+      // iOS 27 snaps the view back; only its shadow fades, over ~150 ms.
+      for shade in shades {
+        let fade = CABasicAnimation(keyPath: "shadowOpacity")
+        fade.fromValue = shade.shown
+        fade.toValue = 0
+        fade.duration = 0.15
+        shade.layer.add(fade, forKey: "pressShadow")
+      }
+      return
+    }
+    func springBack(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
+      let back = CASpringAnimation(keyPath: keyPath)
+      back.mass = 1
+      back.stiffness = spring.omega * spring.omega
+      back.damping = 2 * spring.zeta * spring.omega
+      back.initialVelocity = -rate / grown
+      back.fromValue = from
+      back.toValue = to
+      back.duration = back.settlingDuration
+      return back
+    }
+    layer.add(
+      springBack("transform", from: NSValue(caTransform3D: shown), to: NSValue(caTransform3D: CATransform3DIdentity)),
+      forKey: "press"
+    )
+    for shade in shades {
+      shade.layer.add(springBack("shadowOpacity", from: shade.shown, to: Float(0)), forKey: "pressShadow")
+    }
   }
 
   @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
@@ -426,6 +484,12 @@ final class HoldMenuView: ExpoView {
       hardTimeout: hardTimeout
     )
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.presentTimeout, execute: hardTimeout)
+    let shield = UIControl(frame: hostView.bounds)
+    shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    shield.isAccessibilityElement = false
+    shield.addAction(UIAction { [weak self] _ in _ = self?.closeProgrammatically() }, for: .touchDown)
+    hostView.addSubview(shield)
+    self.shield = shield
     if finger == nil, hold.isHolding {
       // A finger already resting on the trigger doesn't drive this menu; its grow carries on into the lift.
       cancelActiveRecognizers()
@@ -503,9 +567,11 @@ final class HoldMenuView: ExpoView {
 
     let previousFocus = UIAccessibility.focusedElement(using: nil)
 
-    let shownTransform = content.layer.presentation()?.affineTransform() ?? .identity
+    let shownTransform = content.layer.presentation()?.affineTransform() ?? content.transform
+    let shownShadow = content.layer.presentation()?.shadowOpacity ?? content.layer.shadowOpacity
     content.layer.removeAllAnimations()
     content.transform = shownTransform
+    clearPressShadow()
     pressStarted = nil
 
     let frame = convert(bounds, to: hostView)
@@ -537,6 +603,7 @@ final class HoldMenuView: ExpoView {
       from: frame,
       sourceClip: sourceClip,
       shownTransform: shownTransform,
+      shownShadow: shownShadow,
       sourceTransform: sourceTransform,
       offer: offer,
       finger: fingerInHost,
@@ -736,57 +803,6 @@ private final class HoldRecognizer: UILongPressGestureRecognizer {
     guard growing else { return }
     growing = false
     pressed?(false)
-  }
-}
-
-/// UIKit's context-menu press feedback on iPhone, measured at real time with a plain
-/// `UIContextMenuInteraction` (`measure-press`): from 0.16 s after the touch reaches the app the
-/// view grows by a set number of points on its longest side, whatever its size. iOS 18 and 26
-/// share one curve and spring back when the finger lets go before the menu opens; iOS 27 grows
-/// sooner and faster and snaps back at once.
-struct HoldMenuPressGrow {
-  /// UIKit's press begins 152–189 ms after the touch reaches the app, median 159 ms (35 runs on
-  /// iOS 18.5, 18.7, 26.5 and 27.2); timed from the touch's own timestamp it varies twice as much.
-  static let restBeforePress: TimeInterval = 0.16
-  /// UIKit keeps growing until the menu lifts; past this the grow holds still.
-  static let duration: TimeInterval = 0.6
-
-  /// points = a · (1 − e^(−((t − delay) / tau)^k)), t in seconds since the press began.
-  private let a: CGFloat
-  private let delay: TimeInterval
-  private let tau: TimeInterval
-  private let k: Double
-  /// The spring back after an early release (ω rad/s, ζ), or nil for UIKit's instant snap back.
-  let release: (omega: CGFloat, zeta: CGFloat)?
-
-  static let current: HoldMenuPressGrow = {
-    if #available(iOS 27, *) {
-      // iOS 27.2 simulator on a Mac: 166 frames from 5 views of 80×40 to 240×600 pt, rms 0.18 pt.
-      return HoldMenuPressGrow(a: 20.21, delay: 0.0021, tau: 0.4898, k: 1.104, release: nil)
-    }
-    // iOS 18.5, 26.5 (simulators) and 18.7 (iPhone XR): 340 frames from 11 runs, rms 0.21 pt;
-    // the spring back fits ω 13.5, ζ 0.54 on all three.
-    return HoldMenuPressGrow(a: 13.31, delay: 0.0613, tau: 0.3206, k: 1.828, release: (13.5, 0.54))
-  }()
-
-  /// Points added to the longest side `t` seconds after the press began.
-  func points(at t: TimeInterval) -> CGFloat {
-    let x = max(0, min(t, Self.duration) - delay) / tau
-    return a * CGFloat(1 - exp(-pow(x, k)))
-  }
-
-  /// How fast `points` grows at `t`, in points per second.
-  func rate(at t: TimeInterval) -> CGFloat {
-    guard t > delay, t < Self.duration else { return 0 }
-    let x = (t - delay) / tau
-    return a * CGFloat(exp(-pow(x, k)) * k * pow(x, k - 1) / tau)
-  }
-
-  /// The time at which the grow reaches `grown` points (0 for none), so a new press continues from there.
-  func elapsed(forPoints grown: CGFloat) -> TimeInterval {
-    guard grown > 0 else { return 0 }
-    let f = min(Double(grown / a), 0.999_999)
-    return min(Self.duration, delay + tau * pow(-log(1 - f), 1 / k))
   }
 }
 

@@ -28,7 +28,7 @@ private fun runPlacement(parts: List<String>): String {
   val actions = if (nums[12] >= 0.0 && nums[13] >= 0.0) HoldMenuSize(nums[12], nums[13]) else null
   val alignRight = nums[14] != 0.0
   val pixelScale = nums[15]
-  val options = HoldMenuLayoutOptions(pixelScale = pixelScale, barGap = nums[16])
+  val options = HoldMenuLayoutOptions(pixelScale = pixelScale, barGap = nums[16], lift = nums[17], maxLift = nums[18])
 
   val p = HoldMenuLayout.place(window, safe, copy, bar, actions, alignRight, options)
   return listOf(
