@@ -1064,13 +1064,11 @@ class HoldMenuOverlay(
                   translationY = entryDrop
                 }
                 .drawBehind {
-                  val fill = when {
-                    isSelected -> resolvedColors.reactionSelected
-                    (isFocused && !lifts) || (keyFocused && keyboard) -> resolvedColors.highlight
-                    else -> Color.Transparent
-                  }
                   // The whole height takes touches; the circle stays a cell wide, in the middle.
-                  drawCircle(fill, radius = min(CELL, row.pitch).toFloat().dp.toPx() / 2f)
+                  val radius = min(CELL, row.pitch).toFloat().dp.toPx() / 2f
+                  if (isSelected) drawCircle(resolvedColors.reactionSelected, radius)
+                  // Over the cell, as Material's state layers, so a chosen emoji shows it too.
+                  if ((isFocused && !lifts) || (keyFocused && keyboard)) drawCircle(resolvedColors.highlight, radius)
                 }
                 .semantics {
                   val desc = when (item) {
