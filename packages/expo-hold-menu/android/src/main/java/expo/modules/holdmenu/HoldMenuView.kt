@@ -22,11 +22,10 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import com.facebook.react.uimanager.ReactOverflowView
@@ -290,14 +289,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return WindowInsetsCompat.toWindowInsetsCompat(insets, this).isVisible(WindowInsetsCompat.Type.ime())
   }
 
-  private fun hideIme(hostWindow: Window?) {
-    if (hostWindow != null) {
-      WindowInsetsControllerCompat(hostWindow, this).hide(WindowInsetsCompat.Type.ime())
-    }
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    imm?.hideSoftInputFromWindow(windowToken, 0)
-  }
-
   private fun handleRecycle() {
     when (val now = stage) {
       is Stage.Resting -> setSourceHidden(false)
@@ -386,8 +377,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     var keyboardCap: Runnable? = null
     if (isImeVisible()) {
       keyboardReady = false
-      val host = resolveHost()
-      hideIme(host?.window)
+      // The view's own window (the activity's or a `<Modal>`'s), through its insets controller where it has one.
+      SoftwareKeyboardControllerCompat(this).hide()
       val cap = Runnable { markKeyboardReady(token) }
       keyboardCap = cap
       postDelayed(cap, KEYBOARD_DISMISS_CAP_MS)
