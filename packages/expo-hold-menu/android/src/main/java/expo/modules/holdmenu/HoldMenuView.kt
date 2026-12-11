@@ -546,9 +546,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   /**
    * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
    * here. A screen reader's focus goes back where it was when the menu opened, else to the trigger. A keyboard's goes
-   * back to what in the trigger had it, else to what the screen reader was on there (never a different control from
-   * the screen reader's), else, for a menu opened from the keyboard, to what had it then (a button that opened it),
-   * else to the trigger; only if none of those can take it does the window give it to its first view.
+   * back to what in the trigger had it, else to what the screen reader was on (never a different control from the
+   * screen reader's), else, for a menu opened from the keyboard, to what had it then (a button that opened it), else
+   * to the trigger; only if none of those can take it does the window give it to its first view.
    */
   private fun returnFocus(a11yBefore: View?, inputBefore: View?, openedByKeyboard: Boolean) {
     if (!isAttachedToWindow) return
@@ -556,7 +556,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     if (!isInTouchMode) {
       listOfNotNull(
         inputBefore?.takeIf { isSelfOrDescendant(it) },
-        a11yBefore?.takeIf { isSelfOrDescendant(it) },
+        a11yBefore,
         inputBefore?.takeIf { openedByKeyboard },
         this,
       ).firstOrNull { it.isAttachedToWindow && it.requestFocus() }

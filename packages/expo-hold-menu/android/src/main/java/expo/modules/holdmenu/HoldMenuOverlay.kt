@@ -254,6 +254,14 @@ class HoldMenuOverlay(
       return super.dispatchKeyEvent(event)
     }
 
+    // Focus that leaves the menu's views with nowhere to go (a touch after keyboard use, on a view that takes none in
+    // touch mode, such as the emoji sheet's cells) comes back here, so Back and Escape still reach the menu first
+    // rather than a `<Modal>`'s own key listener.
+    override fun clearChildFocus(child: View?) {
+      super.clearChildFocus(child)
+      post { if (!removed && isAttachedToWindow && rootView.findFocus() == null) requestFocus() }
+    }
+
     // A close under way when its window stops being visible ends here; one asked for after that ends in [close].
     override fun onWindowVisibilityChanged(visibility: Int) {
       super.onWindowVisibilityChanged(visibility)
@@ -1106,14 +1114,14 @@ class HoldMenuOverlay(
   }
 
   /**
-   * Lets [requesters] move focus here, and TalkBack's with it, in touch mode too, where a clickable otherwise takes
-   * none: the item's own clickable stays its one focus target in every input mode. Keyboard focus is drawn only in
-   * keyboard mode, as Android draws its own, so focus put here by a touch open isn't seen until a key comes.
+   * Keeps every enabled item a focus target in touch mode too, where a clickable otherwise takes none, so a touch
+   * after keyboard use doesn't take focus out of the menu (and Back and Escape with it), and lets [requesters] move
+   * focus here, and TalkBack's with it: the item's own clickable stays its one focus target in every input mode.
+   * Keyboard focus is drawn only in keyboard mode, as Android draws its own, so focus put here by a touch open isn't
+   * seen until a key comes.
    */
-  private fun Modifier.takesFocus(requesters: List<FocusRequester>): Modifier {
-    if (requesters.isEmpty()) return this
-    return requesters.fold(this) { mod, requester -> mod.focusRequester(requester) }.focusProperties { canFocus = true }
-  }
+  private fun Modifier.takesFocus(requesters: List<FocusRequester>): Modifier =
+    requesters.fold(this) { mod, requester -> mod.focusRequester(requester) }.focusProperties { canFocus = true }
 
   @Composable
   private fun AddReactionGlyph(tint: Color) {
