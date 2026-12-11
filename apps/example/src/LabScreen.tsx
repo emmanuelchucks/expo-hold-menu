@@ -1,6 +1,8 @@
 import type { ComponentRef, ReactNode } from "react";
 import { useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -32,6 +34,7 @@ import { QUICK_EMOJIS } from "./data";
  * - `disabled` turning on mid-press
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
  * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
+ * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
  */
 function MenuButton(): ReactNode {
   const { open } = useHoldMenu();
@@ -96,6 +99,21 @@ function ReplacePair({ dark, delay, prefix = "" }: { dark: boolean; delay: numbe
       </View>
     </>
   );
+}
+
+/**
+ * Calls `dismissHoldMenu()` 2 s after the app next goes to the background, as a server message might. React Native
+ * stops its timers there, so this waits on native round trips instead.
+ */
+function dismissInBackground(note: (entry: string) => void): void {
+  const sub = AppState.addEventListener("change", async (state) => {
+    if (state !== "background") return;
+    sub.remove();
+    const until = Date.now() + 2000;
+    while (Date.now() < until) await AccessibilityInfo.isReduceMotionEnabled();
+    note("dismissed");
+    void dismissHoldMenu();
+  });
 }
 
 export function LabScreen(): ReactNode {
@@ -190,8 +208,18 @@ export function LabScreen(): ReactNode {
           >
             <Text style={styles.buttonText}>dismissHoldMenu()</Text>
           </Pressable>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              dismissInBackground(note);
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="dismiss-in-background-btn"
+          >
+            <Text style={styles.buttonText}>dismissHoldMenu() 2 s into the background</Text>
+          </Pressable>
         </View>
-        <HoldMenu.Root ref={programmaticRef}>
+        <HoldMenu.Root onOpenChange={(open) => note(open ? "ref open" : "ref closed")} ref={programmaticRef}>
           <HoldMenu.Trigger>
             {({ isOpen }) => (
               <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#EEF2FF" }]}>
