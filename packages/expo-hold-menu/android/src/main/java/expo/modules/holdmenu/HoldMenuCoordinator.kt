@@ -10,6 +10,7 @@ import java.lang.ref.WeakReference
 object HoldMenuCoordinator {
   private var activeOwner: WeakReference<HoldMenuView>? = null
   private var activeToken: Long = 0L
+  private var latestToken: Long = 0L
   private var nextToken: Long = 1L
 
   fun acquire(owner: HoldMenuView): Long {
@@ -20,6 +21,7 @@ object HoldMenuCoordinator {
     if (nextToken <= 0L) nextToken = 1L
     activeOwner = WeakReference(owner)
     activeToken = token
+    latestToken = token
     return token
   }
 
@@ -28,6 +30,9 @@ object HoldMenuCoordinator {
     activeOwner = null
     activeToken = 0L
   }
+
+  /** No menu has started since this one: what it left behind (focus to put back) still applies. */
+  fun isLatest(token: Long): Boolean = latestToken == token
 
   fun dismissActive(): Boolean {
     val owner = activeOwner?.get() ?: return false

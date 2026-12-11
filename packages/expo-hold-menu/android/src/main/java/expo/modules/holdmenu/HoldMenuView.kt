@@ -456,6 +456,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     }
 
     val previousA11yFocus = findAccessibilityFocusedView(host.container) ?: this
+    val previousInputFocus = rootView.findFocus()?.takeIf { isSelfOrDescendant(it) }
 
     val frame = computeWindowFrame()
     val sourceTransform = computeWindowTransform()
@@ -486,7 +487,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         context = context,
         themeContext = themeContext,
         hostContainer = host.container,
-        contentRoot = host.contentRoot,
         isModalHost = host.isModal,
         fallbackLifecycleOwner = host.activity as? LifecycleOwner,
         fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
@@ -507,7 +507,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         },
         fading = { setSourceHidden(false) },
-        closed = { picked -> overlayClosed(picked, previousA11yFocus) },
+        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus, host.isModal, expectedToken) },
+        closed = { picked -> overlayClosed(picked) },
       )
       dropPendingPick = false
       stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null)
@@ -526,49 +527,76 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return null
   }
 
-  private fun overlayClosed(picked: HoldMenuPick?, previousA11yFocus: View?) {
+  private fun isSelfOrDescendant(view: View): Boolean {
+    var cursor: View? = view
+    while (cursor != null) {
+      if (cursor === this) return true
+      cursor = cursor.parent as? View
+    }
+    return false
+  }
+
+  private fun overlayClosed(picked: HoldMenuPick?) {
     val sources = (stage as? Stage.Open)?.sources
     val deliver = !dropPendingPick
     dropPendingPick = false
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    val restoreTarget = if (previousA11yFocus != null && previousA11yFocus.isAttachedToWindow) {
-      previousA11yFocus
-    } else {
-      this
-    }
-    restoreAccessibilityFocus(restoreTarget)
     if (deliver && picked != null) sources?.deliver(picked)
     onClose(emptyMap())
   }
 
   /**
-   * Inside a `<Modal>` the menu has a window of its own, and Samsung's TalkBack drops focus put back
-   * before the trigger's window has window focus again, so it waits for that.
+   * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
+   * here. A keyboard's focus goes back to the trigger (or what in it had focus), not to the window's first view; a
+   * screen reader's goes back where it was when the menu opened.
    */
-  private fun restoreAccessibilityFocus(target: View) {
-    if (!target.isAttachedToWindow) return
-    if (target.hasWindowFocus()) {
+  private fun returnFocus(a11yTarget: View, inputTarget: View?, isModal: Boolean, token: Long) {
+    if (!isAttachedToWindow) return
+    if (!isInTouchMode && inputTarget?.takeIf { it.isAttachedToWindow }?.requestFocus() != true) requestFocus()
+    val target = a11yTarget.takeIf { it.isAttachedToWindow } ?: this
+    if (isModal && !target.hasWindowFocus()) {
+      returnAccessibilityFocusWithWindow(target, token)
+    } else {
       target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-      return
     }
-    target.viewTreeObserver.addOnWindowFocusChangeListener(object : ViewTreeObserver.OnWindowFocusChangeListener {
+  }
+
+  /**
+   * Inside a `<Modal>` the menu has a window of its own, and Samsung's TalkBack drops focus put back before the
+   * trigger's window has window focus again, so it waits for that. It gives up if the target goes first (a Delete),
+   * if a newer menu has opened, or if the app moved focus meanwhile (`onSelect` focusing a text field).
+   */
+  private fun returnAccessibilityFocusWithWindow(target: View, token: Long) {
+    val observer = target.viewTreeObserver
+    val inputFocus = target.rootView.findFocus()
+    lateinit var onDetach: View.OnAttachStateChangeListener
+    val onWindowFocus = object : ViewTreeObserver.OnWindowFocusChangeListener {
       override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) return
-        target.viewTreeObserver.removeOnWindowFocusChangeListener(this)
-        if (target.isAttachedToWindow) {
+        if (observer.isAlive) observer.removeOnWindowFocusChangeListener(this)
+        target.removeOnAttachStateChangeListener(onDetach)
+        if (HoldMenuCoordinator.isLatest(token) && target.rootView.findFocus() === inputFocus) {
           target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
         }
       }
-    })
+    }
+    onDetach = object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) = Unit
+      override fun onViewDetachedFromWindow(v: View) {
+        if (observer.isAlive) observer.removeOnWindowFocusChangeListener(onWindowFocus)
+        target.removeOnAttachStateChangeListener(this)
+      }
+    }
+    observer.addOnWindowFocusChangeListener(onWindowFocus)
+    target.addOnAttachStateChangeListener(onDetach)
   }
 
   // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping
 
   private class HostWindow(
     val container: ViewGroup,
-    val contentRoot: View,
     val window: Window?,
     val activity: Activity?,
     val isModal: Boolean,
@@ -577,13 +605,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun resolveHost(): HostWindow? {
     val decor = rootView as? ViewGroup ?: return null
     val contentGroup = decor.findViewById<ViewGroup>(android.R.id.content) ?: decor
-    val contentRoot = contentGroup.getChildAt(0) ?: contentGroup
     val activity = appContext.currentActivity ?: findActivity(context)
     val isActivityWindow = decor === activity?.window?.decorView
     val window = if (isActivityWindow) activity?.window else null
     return HostWindow(
       container = contentGroup,
-      contentRoot = contentRoot,
       window = window,
       activity = activity,
       isModal = !isActivityWindow,

@@ -140,6 +140,22 @@ import kotlinx.coroutines.launch
 
 private enum class EmojiSheetState { NONE, UP, GOING }
 
+/** A view of the window behind the menu, as it was before the menu hid it, so a close puts it back exactly. */
+private class Background(private val view: View) {
+  private val accessibility = view.importantForAccessibility
+  private val focusability = (view as? ViewGroup)?.descendantFocusability
+
+  fun hide() {
+    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    (view as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+  }
+
+  fun restore() {
+    view.importantForAccessibility = accessibility
+    if (focusability != null) (view as ViewGroup).descendantFocusability = focusability
+  }
+}
+
 private sealed interface OverlayItem {
   val id: String
 
@@ -167,7 +183,6 @@ class HoldMenuOverlay(
   private val context: Context,
   private val themeContext: Context,
   private val hostContainer: ViewGroup,
-  private val contentRoot: View,
   private val isModalHost: Boolean,
   private val fallbackLifecycleOwner: LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
@@ -183,6 +198,7 @@ class HoldMenuOverlay(
   private val restingClip: () -> Rect?,
   private val ready: () -> Unit,
   private val fading: () -> Unit,
+  private val returnFocus: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
   private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext)
@@ -250,9 +266,7 @@ class HoldMenuOverlay(
   private val items = mutableMapOf<String, Pair<OverlayItem, LayoutCoordinates>>()
   private var placement by mutableStateOf<HoldMenuPlacement?>(null)
   private var openedSize: IntSize? = null
-  private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-  private val focusBlockedRoot = (contentRoot as? ViewGroup)?.takeIf { it !== hostContainer }
-  private var previousRootFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+  private var background = emptyList<Background>()
   private var removed = false
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
   private var detachListener: View.OnAttachStateChangeListener? = null
@@ -268,7 +282,7 @@ class HoldMenuOverlay(
     (if (isModalHost) hostContainer.rootView.height else hostContainer.height) / density.toDouble(),
   )
   private val safe = run {
-    val insets = contentRoot.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, contentRoot) }
+    val insets = hostContainer.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, hostContainer) }
       ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     HoldMenuInsets(
       (insets?.top ?: 0) / density.toDouble(),
@@ -287,6 +301,9 @@ class HoldMenuOverlay(
 
   fun attach() {
     hostFrame.alpha = 0f
+    // Everything the window shows besides the menu: hidden from screen readers, and out of reach of a keyboard or
+    // D-pad, so Tab wraps within the menu as it does in a dialog's window.
+    background = (0 until hostContainer.childCount).map { Background(hostContainer.getChildAt(it)) }
     composeView.setContent { OverlayContent() }
 
     if (isModalHost) {
@@ -392,31 +409,17 @@ class HoldMenuOverlay(
     }
     preDrawListener = listener
     hostFrame.viewTreeObserver.addOnPreDrawListener(listener)
+    // Taken away by anything but its own close (a `<Modal>`'s window torn down), it still ends as a close does.
     val onDetach = object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(v: View) = Unit
-      override fun onViewDetachedFromWindow(v: View) {
-        clearPreDrawListener()
-        backCallback?.remove()
-        backCallback = null
-      }
+      override fun onViewDetachedFromWindow(v: View) = finish()
     }
     detachListener = onDetach
     hostFrame.addOnAttachStateChangeListener(onDetach)
-    previousRootAccessibility = contentRoot.importantForAccessibility
-    contentRoot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-    // A keyboard or D-pad can't reach the screen behind either, so Tab wraps within the menu as it does in
-    // a dialog's window.
-    focusBlockedRoot?.let {
-      previousRootFocusability = it.descendantFocusability
-      it.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-    }
+    background.forEach { it.hide() }
   }
 
   private fun clearPreDrawListener() {
-    detachListener?.let {
-      hostFrame.removeOnAttachStateChangeListener(it)
-      detachListener = null
-    }
     val listener = preDrawListener ?: return
     preDrawListener = null
     if (hostFrame.viewTreeObserver.isAlive) {
@@ -455,15 +458,20 @@ class HoldMenuOverlay(
     closing = true
   }
 
-  /** Takes the overlay down at once without reporting a close; it does nothing after that. */
-  fun removeNow() {
+  /** Takes the overlay down at once for a trigger that's going, without reporting a close; it does nothing after that. */
+  fun removeNow() = takeDown(returnFocus = false)
+
+  private fun takeDown(returnFocus: Boolean) {
     if (removed) return
     removed = true
     clearPreDrawListener()
+    detachListener?.let { hostFrame.removeOnAttachStateChangeListener(it) }
+    detachListener = null
     backCallback?.remove()
     backCallback = null
-    contentRoot.importantForAccessibility = previousRootAccessibility
-    focusBlockedRoot?.descendantFocusability = previousRootFocusability
+    background.forEach { it.restore() }
+    // Before the frame goes: hiding a frame that holds keyboard focus would hand it to the window's first view.
+    if (returnFocus) returnFocus()
     hostFrame.visibility = View.GONE
     val dialog = modalDialog
     modalDialog = null
@@ -487,7 +495,7 @@ class HoldMenuOverlay(
    */
   fun finish() {
     if (removed) return
-    removeNow()
+    takeDown(returnFocus = true)
     closed(picked)
   }
 
@@ -852,7 +860,9 @@ class HoldMenuOverlay(
           visibility: Float,
           followsSheetLift: Boolean,
         ) {
-          if (rect == null || placeable.width == 0 || placeable.height == 0) return
+          // Hidden (the actions behind the emoji sheet), it isn't placed, so nothing can reach it: no touch, no
+          // keyboard or D-pad stop, no screen reader.
+          if (rect == null || placeable.width == 0 || placeable.height == 0 || visibility <= 0f) return
           val x = px(rect.x)
           val y = px(rect.y)
           val side = if (offer.alignRight) 1f else -1f
