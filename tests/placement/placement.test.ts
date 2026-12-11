@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { row as webRow } from "../../packages/expo-hold-menu/src/HoldMenuLayout";
 
 // Placement and the slide state machine are written twice, in Swift and Kotlin; these tests run both
 // on the same inputs, require them to agree, and check the result's invariants and pinned answers.
@@ -253,7 +254,13 @@ describe("deterministic snap() in Swift and Kotlin", () => {
   });
 });
 
-describe("reaction row fit in Swift and Kotlin", () => {
+// The Web's row, printed as the native runners print theirs (`fmt`: four decimals).
+function webRowLine([count = 0, room = 0, cell = 0, minCell = 0, inset = 0, minInset = 0]: number[]): string {
+  const fit = webRow(count, room, cell, minCell, inset, minInset);
+  return `${fit.count} ${fit.pitch.toFixed(4)} ${fit.inset.toFixed(4)}`;
+}
+
+describe("reaction row fit in Swift, Kotlin and on Web", () => {
   // [count, room, cell, minCell, inset, minInset] -> "count pitch inset"
   const cases: Array<[string, number[], string]> = [
     ["Android 360 dp phone (Galaxy A02), 6 emoji + picker: ends close in, all 7 stay", [7, 344, 48, 48, 8, 4], "7 48.0000 4.0000"],
@@ -264,13 +271,17 @@ describe("reaction row fit in Swift and Kotlin", () => {
     ["iOS 26+ zoomed to 320 pt: cells narrow, then one is left out", [7, 304, 49, 44, 8, 7.5], "6 48.1667 7.5000"],
     ["iOS 18 at 320 pt", [7, 304, 44, 44, 6, 4], "6 44.0000 6.0000"],
     ["no cells", [0, 344, 48, 48, 8, 4], "0 48.0000 8.0000"],
+    // Web: 38 px cells and a 4 px gap counted as 42 px pitches, 8 px padding (6 in pitch terms), WCAG's 24 px least target.
+    ["Web at 320 px (296 px of room less the border): cells narrow a little, all 7 stay", [7, 294, 42, 28, 6, 4], "7 40.8571 4.0000"],
+    ["Web at 200% zoom on a 390 px phone (195 px): two emoji left out", [7, 169, 42, 28, 6, 4], "5 32.2000 4.0000"],
   ];
 
   it("pins the platforms' phones", () => {
     const { swift, kotlin } = runNativeTwins(cases.map(([, n]) => ["R", ...n].join(" ")));
-    cases.forEach(([name, , expected], i) => {
+    cases.forEach(([name, input, expected], i) => {
       expect(swift[i], name).toBe(expected);
       expect(kotlin[i], name).toBe(expected);
+      expect(webRowLine(input), name).toBe(expected);
     });
   });
 
@@ -279,13 +290,14 @@ describe("reaction row fit in Swift and Kotlin", () => {
       fc.record({
         count: fc.integer({ min: 0, max: 14 }),
         room: fc.double({ min: 40, max: 1200, noNaN: true }),
-        look: fc.constantFrom([48, 48, 8, 4], [49, 44, 8, 7.5], [44, 44, 6, 4]),
+        look: fc.constantFrom([48, 48, 8, 4], [49, 44, 8, 7.5], [44, 44, 6, 4], [42, 28, 6, 4]),
       }),
       400,
     );
     const lines = samples.map(({ count, room, look }) => ["R", count, room, ...look].join(" "));
     const { swift, kotlin } = runNativeTwins(lines);
     expect(swift).toEqual(kotlin);
+    expect(samples.map(({ count, room, look }) => webRowLine([count, room, ...look]))).toEqual(swift);
     samples.forEach(({ count, room, look: [cell = 0, minCell = 0, , minInset = 0] }, i) => {
       const [fits = 0, pitch = 0, inset = 0] = (swift[i] ?? "").split(" ").map(Number);
       expect(fits).toBeLessThanOrEqual(count);

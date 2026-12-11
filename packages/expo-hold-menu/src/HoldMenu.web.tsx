@@ -11,7 +11,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Overlay, useContextMenu } from "react-aria";
+// The same entry points React Aria Components imports, so a bundler that resolves the package root and its
+// subpaths to different builds (Metro does) still gives both one React Aria: one locale context, one modality.
+import { I18nProvider, isRTL, useLocale } from "react-aria/I18nProvider";
+import { Overlay } from "react-aria/Overlay";
+import { useContextMenu } from "react-aria/useContextMenu";
 import {
   Menu,
   MenuItem,
@@ -38,11 +42,21 @@ import type {
   HoldMenuRootProps,
   HoldMenuTriggerProps,
 } from "./types.js";
+import { row } from "./HoldMenuLayout.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
 const REST_BEFORE_SHRINK_MS = 150;
 const TOUCH_SLOP_PX = 10;
+// The room a side of the trigger needs for the menu to go there whole; short of it on both sides, the menu
+// overlaps the trigger instead.
 const MIN_POPOVER_ROOM_PX = 240;
+// How much of a trigger with no room around it stays in view above the menu: native's `leastShown`.
+const LEAST_SHOWN_PX = 44;
+const ANCHOR_MARGIN_PX = 16;
+// The popover's distance from the viewport's edges (React Aria's `containerPadding`).
+const CONTAINER_PADDING_PX = 12;
+// The Web's least touch target: WCAG 2.2's 24 × 24 CSS px (2.5.8, Target Size (Minimum)).
+const LEAST_TARGET_PX = 24;
 const WEB_STYLE_TAG_ID = "expo-hold-menu-styles";
 
 type OpenSource = "pointer" | "keyboard" | "programmatic";
@@ -52,6 +66,7 @@ type AnchorSpec =
   | { kind: "point"; x: number; y: number };
 
 type Scheme = "light" | "dark";
+type Direction = "ltr" | "rtl";
 
 interface WebOpenState {
   isOpen: boolean;
@@ -59,6 +74,7 @@ interface WebOpenState {
   anchor: AnchorSpec | null;
   source: OpenSource;
   scheme: Scheme;
+  reading: Reading;
 }
 
 const CLOSED_STATE: WebOpenState = {
@@ -67,6 +83,7 @@ const CLOSED_STATE: WebOpenState = {
   anchor: null,
   source: "programmatic",
   scheme: "light",
+  reading: { direction: "ltr", lang: null },
 };
 const returnClosedState = () => CLOSED_STATE;
 
@@ -87,6 +104,49 @@ function resolveScheme(el: Element | null): Scheme {
   const marked = at.closest(SCHEME_MARK);
   if (marked !== null) return marked.matches(DARK_MARK) ? "dark" : "light";
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+interface Reading {
+  direction: Direction;
+  lang: string | null;
+}
+
+// How the app renders the trigger, read once per open: its computed `direction`, which follows `dir` wherever the
+// page sets it (React Native Web writes it from `I18nManager`), not the browser's language, which React Aria would
+// use; and the language the page declares for it (`lang`).
+function resolveReading(el: Element | null): Reading {
+  if (typeof window === "undefined") return { direction: "ltr", lang: null };
+  const at = el ?? document.documentElement;
+  const lang = at.closest("[lang]")?.getAttribute("lang") || null;
+  return { direction: getComputedStyle(at).direction === "rtl" ? "rtl" : "ltr", lang };
+}
+
+// React Aria takes the menu's direction from its locale, so the menu gets a locale that reads the trigger's way:
+// React Aria's own (the app's `I18nProvider`, else the browser's) when it does, else the page's language for the
+// trigger (an Arabic page in an English browser), else the app's language in a script that reads that way (which
+// WebKit, going by CLDR, doesn't treat as such), else a language that does.
+function localeReading(locale: string, reading: Reading): string {
+  const rtl = reading.direction === "rtl";
+  const candidates = [locale, reading.lang, `${new Intl.Locale(locale).language}-${rtl ? "Arab" : "Latn"}`];
+  return candidates.find((c) => c !== null && readsRtl(c) === rtl) ?? (rtl ? "ar" : "en");
+}
+
+// Whether a language tag reads right to left; a page's `lang` can be anything, so a malformed one reads neither way.
+function readsRtl(tag: string): boolean | null {
+  try {
+    return isRTL(tag);
+  } catch {
+    return null;
+  }
+}
+
+// The room React Aria fits the popover into: the visual viewport, as its `calculatePosition` measures it.
+function viewportSize(): { width: number; height: number } {
+  const root = document.documentElement;
+  return {
+    width: window.visualViewport?.width ?? root.clientWidth,
+    height: window.visualViewport?.height ?? root.clientHeight,
+  };
 }
 
 interface WebRootStore {
@@ -150,6 +210,10 @@ const DEFAULT_STYLES = `@layer base {
   align-items: flex-start;
   gap: 8px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+/* React Aria shows the popover once it's placed (on touch, after it has seen whether a keyboard opens), and marks
+   that moment, so the pop plays where it can be seen. */
+:where([data-hold-menu-content][data-entering]) {
   animation: expoHoldMenuPop 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 :where([data-hold-menu-content][data-align="end"]) {
@@ -194,8 +258,8 @@ const DEFAULT_STYLES = `@layer base {
   background-color: rgba(0, 122, 255, 0.16);
 }
 :where([data-hold-menu-more]) {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 9999px;
   border: none;
   padding: 0;
@@ -216,8 +280,10 @@ const DEFAULT_STYLES = `@layer base {
   outline: none;
 }
 :where([data-hold-menu-actions]) {
-  min-width: 220px;
-  max-width: 300px;
+  /* Within the viewport less React Aria's container padding (12px a side), down to 200% zoom on a phone. */
+  box-sizing: border-box;
+  min-width: min(220px, calc(100vw - 24px));
+  max-width: min(300px, calc(100vw - 24px));
   padding: 4px 0;
   border-radius: 14px;
   background-color: rgba(255, 255, 255, 0.96);
@@ -334,23 +400,34 @@ function DefaultStyles(): ReactNode {
 function resolveAnchorForElement(el: Element | null, align: "start" | "end"): AnchorSpec | null {
   if (el === null || typeof window === "undefined") return null;
   const rect = el.getBoundingClientRect();
-  if ((rect.width > 0 || rect.height > 0) && window.innerHeight > 0) {
-    const vh = window.innerHeight;
-    const vw = window.innerWidth;
+  const { width: vw, height: vh } = viewportSize();
+  if ((rect.width > 0 || rect.height > 0) && vh > 0) {
     const spaceBelow = vh - rect.bottom;
     const spaceAbove = rect.top;
     if (spaceBelow < MIN_POPOVER_ROOM_PX && spaceAbove < MIN_POPOVER_ROOM_PX) {
-      const isRtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
-      const alignRight = align === "end" ? !isRtl : isRtl;
+      // No room on either side: as native's cut, the trigger's start stays in view and the menu covers the rest
+      // of it, taking the screen below, where its actions scroll rather than squash.
+      const alignRight = (align === "end") !== (resolveReading(el).direction === "rtl");
       const rawX = alignRight ? rect.right : rect.left;
-      const x = Math.min(Math.max(rawX, 16), Math.max(16, vw - 16));
-      const visTop = Math.max(rect.top, 16);
-      const visBottom = Math.min(rect.bottom, vh - 16);
-      const y = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
+      const x = Math.min(Math.max(rawX, ANCHOR_MARGIN_PX), Math.max(ANCHOR_MARGIN_PX, vw - ANCHOR_MARGIN_PX));
+      const y = Math.min(Math.max(rect.top, ANCHOR_MARGIN_PX) + LEAST_SHOWN_PX, vh - ANCHOR_MARGIN_PX);
       return { kind: "point", x, y };
     }
   }
   return { kind: "element", ref: { current: el } };
+}
+
+/**
+ * A hold puts the on-screen keyboard down and it stays down after the pick, as native does before the lift. On
+ * Web the keyboard follows focus, and a touch hold leaves it in the text field, where React Aria would hand it
+ * back on close. So focus moves to the message first (or, if it can't take focus, just leaves where it was), and
+ * that is where it returns, as a screen reader expects. Keyboard and mouse opens keep their full focus restore.
+ */
+function takeFocusForTouchOpen(trigger: Element | null): void {
+  if (!(trigger instanceof HTMLElement)) return;
+  trigger.focus({ preventScroll: true });
+  const active = document.activeElement;
+  if (active !== trigger && active instanceof HTMLElement && active !== document.body) active.blur();
 }
 
 function computePressedScale(el: Element | null): number {
@@ -417,7 +494,14 @@ function createWebRootStore(): WebRootStore {
         announcedOpen = false;
       }
       activeWebStore = store;
-      state = { isOpen: true, seq: nextSeq++, anchor, source, scheme: resolveScheme(triggerElement) };
+      state = {
+        isOpen: true,
+        seq: nextSeq++,
+        anchor,
+        source,
+        scheme: resolveScheme(triggerElement),
+        reading: resolveReading(triggerElement),
+      };
       // Closed after this one owns the slot: if its onOpenChange(false) opens yet another menu,
       // that one closes this one, and the newest still wins.
       if (previous !== null && previous !== store) previous.closeSync();
@@ -489,6 +573,56 @@ function createWebRootStore(): WebRootStore {
 
 const WebRootContext = createContext<WebRootStore | null>(null);
 const REACTION_ROWS = "[data-hold-menu-reaction], [data-hold-menu-more]";
+
+/**
+ * Lays the bar's cells across the room the viewport gives it, by native's rule (`HoldMenuLayout.row`): short of
+ * room, the ends close in to the bar's vertical padding, then the cells narrow to the least touch target, then
+ * trailing unselected emoji drop; the emoji button stays. It measures the bar as styled, so an app's own sizes
+ * are the ones fitted, and runs as the bar mounts, before React Aria places the popover, and on resize.
+ */
+function fitReactionRow(bar: HTMLElement | null): (() => void) | undefined {
+  if (bar === null) return undefined;
+  const cells = [...bar.children].filter(
+    (el): el is HTMLElement => el instanceof HTMLElement && el.matches(REACTION_ROWS),
+  );
+  if (cells.length === 0) return undefined;
+  const style = getComputedStyle(bar);
+  const gap = parseFloat(style.columnGap) || 0;
+  const padding = parseFloat(style.paddingInlineStart) || 0;
+  const leastPadding = Math.min(padding, parseFloat(style.paddingTop) || 0);
+  const borders = (parseFloat(style.borderInlineStartWidth) || 0) + (parseFloat(style.borderInlineEndWidth) || 0);
+  const cell = Math.max(...cells.map((el) => el.offsetWidth));
+  const dropped = new Set<HTMLElement>();
+  let fitted = false;
+
+  const fit = () => {
+    const room = viewportSize().width - 2 * CONTAINER_PADDING_PX - borders;
+    // Counted in pitches, a cell and one gap, so the gap stays as the cells narrow.
+    const fits = row(cells.length, room, cell + gap, LEAST_TARGET_PX + gap, padding - gap / 2, leastPadding - gap / 2);
+    const whole = fits.count === cells.length && fits.pitch >= cell + gap && fits.inset >= padding - gap / 2;
+    if (whole && !fitted) return;
+    fitted = true;
+    // Trailing unselected emoji first, then (every one selected) the last emoji; never the emoji button.
+    const emoji = cells.filter((el) => el.matches("[data-hold-menu-reaction]")).reverse();
+    const order = [...emoji.filter((el) => !el.matches("[data-selected]")), ...emoji.filter((el) => el.matches("[data-selected]"))];
+    const nextDropped = new Set(order.slice(0, Math.max(0, cells.length - fits.count)));
+    for (const el of cells) {
+      if (nextDropped.has(el)) {
+        el.style.display = "none";
+      } else {
+        if (dropped.has(el)) el.style.removeProperty("display");
+        el.style.width = `${fits.pitch - gap}px`;
+      }
+    }
+    dropped.clear();
+    for (const el of nextDropped) dropped.add(el);
+    bar.style.paddingInline = `${fits.inset + gap / 2}px`;
+  };
+
+  fit();
+  window.addEventListener("resize", fit);
+  return () => window.removeEventListener("resize", fit);
+}
 
 /**
  * An Escape press closes the menu on its keydown (React Aria). Its keyup is the end of the same press,
@@ -630,6 +764,7 @@ function HoldMenuTrigger({
                 kind: "element",
                 ref: triggerElRef,
               };
+              takeFocusForTouchOpen(triggerElRef.current);
               store.openAt(anchor, "pointer");
               return;
             }
@@ -789,6 +924,7 @@ function HoldMenuContentOpen({
 }): ReactNode {
   const triggerId = useContext(TriggerIdContext);
   const pointAnchorRef = useRef<HTMLDivElement | null>(null);
+  const { locale } = useLocale();
 
   const placement = align === "end" ? "bottom end" : "bottom start";
   const anchor = openState.anchor;
@@ -840,29 +976,31 @@ function HoldMenuContentOpen({
           />
         </Overlay>
       )}
-      <Popover
-        {...(className !== undefined ? { className } : {})}
-        {...(style !== undefined ? { style } : {})}
-        {...(triggerId !== undefined ? { "aria-labelledby": triggerId } : {})}
-        containerPadding={12}
-        data-align={align}
-        data-hold-menu-content=""
-        data-hold-menu-scheme={openState.scheme}
-        data-testid={testID}
-        isOpen
-        offset={8}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) {
-            store.closeSync();
-          }
-        }}
-        placement={placement}
-        ref={attachPopover}
-        shouldFlip
-        triggerRef={triggerRef}
-      >
-        <ScopeContext value="content">{children}</ScopeContext>
-      </Popover>
+      <I18nProvider locale={localeReading(locale, openState.reading)}>
+        <Popover
+          {...(className !== undefined ? { className } : {})}
+          {...(style !== undefined ? { style } : {})}
+          {...(triggerId !== undefined ? { "aria-labelledby": triggerId } : {})}
+          containerPadding={CONTAINER_PADDING_PX}
+          data-align={align}
+          data-hold-menu-content=""
+          data-hold-menu-scheme={openState.scheme}
+          data-testid={testID}
+          isOpen
+          offset={8}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              store.closeSync();
+            }
+          }}
+          placement={placement}
+          ref={attachPopover}
+          shouldFlip
+          triggerRef={triggerRef}
+        >
+          <ScopeContext value="content">{children}</ScopeContext>
+        </Popover>
+      </I18nProvider>
     </>
   );
 }
@@ -919,6 +1057,7 @@ function HoldMenuReactions({
   const labelledBy = accessibilityLabel === undefined ? triggerId : undefined;
   return (
     <Toolbar
+      ref={fitReactionRow}
       {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
       {...(labelledBy !== undefined ? { "aria-labelledby": labelledBy } : {})}
       {...(className !== undefined ? { className } : {})}
