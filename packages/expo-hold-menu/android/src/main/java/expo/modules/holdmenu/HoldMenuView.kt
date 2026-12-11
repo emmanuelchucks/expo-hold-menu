@@ -487,7 +487,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         context = context,
         themeContext = themeContext,
         hostContainer = host.container,
-        isModalHost = host.isModal,
         fallbackLifecycleOwner = host.activity as? LifecycleOwner,
         fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
         from = frame,
@@ -507,11 +506,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         },
         fading = { setSourceHidden(false) },
-        // Inside a <Modal> the menu has a window of its own, and focus goes back once it's gone (overlayClosed).
-        returnFocus = { if (!host.isModal) returnFocus(previousA11yFocus, previousInputFocus, !isInTouchMode) },
-        closed = { picked ->
-          overlayClosed(picked, host.isModal) { keyboard -> returnFocus(previousA11yFocus, previousInputFocus, keyboard) }
-        },
+        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus) },
+        closed = { picked -> overlayClosed(picked) },
       )
       dropPendingPick = false
       stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null)
@@ -539,82 +535,44 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return false
   }
 
-  private fun overlayClosed(picked: HoldMenuPick?, isModal: Boolean, focusBack: (keyboard: Boolean) -> Unit) {
-    val open = stage as? Stage.Open
-    val sources = open?.sources
-    // Read in the menu's own window, where the keys were pressed: on Android 13 a `<Modal>`'s window isn't told the
-    // keyboard ended touch mode while the menu's window had focus.
-    val keyboard = open?.overlay?.isInTouchMode == false
+  /**
+   * The end of every close, in one step: the menu is in the trigger's own window, so nothing here waits on another
+   * window. The pick runs after the focus is back (the overlay calls [returnFocus] first) and before the close is
+   * reported.
+   */
+  private fun overlayClosed(picked: HoldMenuPick?) {
+    val sources = (stage as? Stage.Open)?.sources
     val deliver = !dropPendingPick
     dropPendingPick = false
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    var leaving = false
-    val steps = {
-      if (isModal && !leaving) focusBack(keyboard)
-      if (deliver && picked != null) sources?.deliver(picked)
-      onClose(emptyMap())
-    }
-    if (isModal && isAttachedToWindow && !hasWindowFocus()) {
-      settleWithWindow(steps) { leaving = true }
-    } else {
-      steps()
-    }
+    if (deliver && picked != null) sources?.deliver(picked)
+    onClose(emptyMap())
   }
 
   /**
-   * Puts focus back before the pick runs, so `onSelect` can move it on from here: a keyboard's to the trigger (or what
-   * in it had focus), not the window's first view, and a screen reader's where it was when the menu opened.
+   * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
+   * here. A screen reader's focus goes back where it was when the menu opened. A keyboard's goes back to what in the
+   * trigger had it, else to what the screen reader was on there, else to the trigger: never to the window's first
+   * view, and never to a different control from the screen reader's.
    */
-  private fun returnFocus(a11yTarget: View, inputTarget: View?, keyboard: Boolean) {
+  private fun returnFocus(a11yTarget: View, inputTarget: View?) {
     if (!isAttachedToWindow) return
-    // From touch: so a window that missed the keyboard's leaving touch mode (above) leaves it too, as the user has.
-    if (keyboard && inputTarget?.takeIf { it.isAttachedToWindow }?.requestFocusFromTouch() != true) {
-      requestFocusFromTouch()
+    val a11y = a11yTarget.takeIf { it.isAttachedToWindow } ?: this
+    if (!isInTouchMode) {
+      val input = inputTarget?.takeIf { it.isAttachedToWindow } ?: a11y.takeIf { isSelfOrDescendant(it) }
+      if (input?.requestFocus() != true) requestFocus()
     }
-    (a11yTarget.takeIf { it.isAttachedToWindow } ?: this)
-      .performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    a11y.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
   }
 
-  /**
-   * Inside a `<Modal>` the menu has a window of its own. Until the trigger's window has window focus again, TalkBack
-   * drops focus put back there (Samsung's) or misses focus `onSelect` moves there (Google's, a Reply focusing a
-   * composer), so the close's last steps (focus back, the pick, the close event) wait for it. A newer menu runs them
-   * first; a trigger that leaves its window runs them at once, without the focus.
-   */
-  private fun settleWithWindow(steps: () -> Unit, leaving: () -> Unit) {
-    val observer = viewTreeObserver
-    lateinit var onDetach: View.OnAttachStateChangeListener
-    val onWindowFocus = object : ViewTreeObserver.OnWindowFocusChangeListener {
-      override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) return
-        if (observer.isAlive) observer.removeOnWindowFocusChangeListener(this)
-        removeOnAttachStateChangeListener(onDetach)
-        HoldMenuCoordinator.settle(steps)
-      }
-    }
-    onDetach = object : View.OnAttachStateChangeListener {
-      override fun onViewAttachedToWindow(v: View) = Unit
-      override fun onViewDetachedFromWindow(v: View) {
-        if (observer.isAlive) observer.removeOnWindowFocusChangeListener(onWindowFocus)
-        removeOnAttachStateChangeListener(this)
-        leaving()
-        HoldMenuCoordinator.settle(steps)
-      }
-    }
-    observer.addOnWindowFocusChangeListener(onWindowFocus)
-    addOnAttachStateChangeListener(onDetach)
-    HoldMenuCoordinator.settleLater(steps)
-  }
-
-  // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping
+  // MARK: - Host Window Resolution & Matrix Coordinate Mapping
 
   private class HostWindow(
     val container: ViewGroup,
     val window: Window?,
     val activity: Activity?,
-    val isModal: Boolean,
   )
 
   private fun resolveHost(): HostWindow? {
@@ -627,7 +585,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       container = contentGroup,
       window = window,
       activity = activity,
-      isModal = !isActivityWindow,
     )
   }
 

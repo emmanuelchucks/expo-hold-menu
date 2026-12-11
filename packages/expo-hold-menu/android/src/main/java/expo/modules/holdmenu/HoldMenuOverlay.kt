@@ -1,7 +1,6 @@
 package expo.modules.holdmenu
 
 import android.content.Context
-import android.content.DialogInterface
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
@@ -14,13 +13,10 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
-import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -174,16 +170,18 @@ private sealed interface OverlayItem {
 
 /**
  * Native Jetpack Compose + Material 3 overlay for expo-hold-menu on Android.
- * Hosted on the triggering view's own rootView (works inside RN <Modal> Dialog windows as well as
- * the main Activity window), with native OnBackPressedCallback (including inside <Modal> and
- * sheet-first dismissal), Material 3 scrim & Material You dynamic color, single-spring animation,
- * tactile emoji bounce, and deferred detach to avoid ScreenStack.drawAndRelease crashes.
+ * A frame in the trigger's own window, above everything else that window shows, whether that's the
+ * activity's or a dialog's (a React Native `<Modal>`). The menu never has a window of its own: it
+ * would have to copy the trigger's window (secure, immersive, bars, cutout), and when it went, the
+ * system would hand window focus back some time later, so focus put back and a pick that focuses a
+ * text field would have to wait for that or miss. In one window, a close ends in one step.
+ * Back and Escape (sheet first), Material 3 scrim & Material You dynamic color, single-spring
+ * animation, tactile emoji bounce, and deferred detach to avoid ScreenStack.drawAndRelease crashes.
  */
 class HoldMenuOverlay(
   private val context: Context,
   private val themeContext: Context,
   private val hostContainer: ViewGroup,
-  private val isModalHost: Boolean,
   private val fallbackLifecycleOwner: LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
   private val from: Rect,
@@ -203,7 +201,6 @@ class HoldMenuOverlay(
 ) {
   private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext)
   private val composeView = ComposeView(context)
-  private var modalDialog: ComponentDialog? = null
   private val hostFrame = object : FrameLayout(context) {
     init {
       isFocusable = true
@@ -218,7 +215,9 @@ class HoldMenuOverlay(
       if (views.size - before > 1) views.remove(this)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    // Back and Escape, taken where a view gets a key first: a dialog's own key listener (React Native's `<Modal>`
+    // closes itself from one) runs before its views' `dispatchKeyEvent`, but after this.
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
       if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
         if (event.action == KeyEvent.ACTION_DOWN) {
           return true
@@ -228,7 +227,14 @@ class HoldMenuOverlay(
           return true
         }
       }
-      return super.dispatchKeyEvent(event)
+      return super.dispatchKeyEventPreIme(event)
+    }
+
+    // The close's animation runs on the window's frame clock, which stops with the window (Home, the screen going
+    // off). A close nobody can watch ends here, so its pick and its report never wait for the app to come back.
+    override fun onWindowVisibilityChanged(visibility: Int) {
+      super.onWindowVisibilityChanged(visibility)
+      if (visibility != View.VISIBLE && closing) finish()
     }
   }.also { frame ->
     frame.addView(
@@ -272,14 +278,10 @@ class HoldMenuOverlay(
   private var detachListener: View.OnAttachStateChangeListener? = null
   private var backCallback: OnBackPressedCallback? = null
 
-  private val origin = if (isModalHost) {
-    intArrayOf(0, 0)
-  } else {
-    IntArray(2).also { hostContainer.getLocationInWindow(it) }
-  }
+  private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
   private val windowSize = HoldMenuSize(
-    (if (isModalHost) hostContainer.rootView.width else hostContainer.width) / density.toDouble(),
-    (if (isModalHost) hostContainer.rootView.height else hostContainer.height) / density.toDouble(),
+    hostContainer.width / density.toDouble(),
+    hostContainer.height / density.toDouble(),
   )
   private val safe = run {
     val insets = hostContainer.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, hostContainer) }
@@ -306,93 +308,33 @@ class HoldMenuOverlay(
     background = (0 until hostContainer.childCount).map { Background(hostContainer.getChildAt(it)) }
     composeView.setContent { OverlayContent() }
 
-    if (isModalHost) {
-      val dialog = ComponentDialog(themeContext, android.R.style.Theme_Translucent_NoTitleBar)
-      dialog.setCancelable(false)
-      dialog.window?.let { win ->
-        win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        win.setDimAmount(0f)
-        win.setWindowAnimations(0)
-        win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        @Suppress("DEPRECATION")
-        win.clearFlags(
-          WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
-        )
-        @Suppress("DEPRECATION")
-        win.statusBarColor = android.graphics.Color.TRANSPARENT
-        @Suppress("DEPRECATION")
-        win.navigationBarColor = android.graphics.Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= 28) {
-          win.attributes = win.attributes.apply {
-            layoutInDisplayCutoutMode =
-              if (Build.VERSION.SDK_INT >= 30) {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-              } else {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-              }
-          }
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-          win.isStatusBarContrastEnforced = false
-          win.isNavigationBarContrastEnforced = false
-        }
-        WindowCompat.setDecorFitsSystemWindows(win, false)
-        val insetsController = WindowCompat.getInsetsController(win, win.decorView)
-        insetsController.isAppearanceLightStatusBars = !resolvedColors.isDark
-        insetsController.isAppearanceLightNavigationBars = !resolvedColors.isDark
-      }
+    // Compose needs these owners above it; where the window's tree has none (a plain dialog), our own
+    // frame carries the activity's, so the app's views are never changed.
+    if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
+      hostFrame.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
+    }
+    if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
+      hostFrame.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
+    }
+
+    // The window's own dispatcher (the activity's, or a `<Modal>`'s dialog's), where the newest callback wins:
+    // Back as a gesture, which sends no key.
+    val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
+      ?: (fallbackLifecycleOwner as? OnBackPressedDispatcherOwner)
+    if (backOwner != null) {
       val cb = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
           back()
         }
       }
       backCallback = cb
-      dialog.onBackPressedDispatcher.addCallback(dialog, cb)
-      dialog.setOnKeyListener { _: DialogInterface, keyCode: Int, event: KeyEvent ->
-        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
-          if (event.action == KeyEvent.ACTION_DOWN) return@setOnKeyListener true
-          if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-            back()
-            return@setOnKeyListener true
-          }
-        }
-        false
-      }
-      dialog.setContentView(
-        hostFrame,
-        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-      )
-      modalDialog = dialog
-      dialog.show()
-    } else {
-      // Compose needs these owners above it; where the app's tree has none, our own frame carries
-      // the activity's, so the app's views are never changed.
-      if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
-        hostFrame.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
-      }
-      if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
-        hostFrame.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
-      }
-
-      val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
-        ?: (fallbackLifecycleOwner as? OnBackPressedDispatcherOwner)
-      if (backOwner != null) {
-        val cb = object : OnBackPressedCallback(true) {
-          override fun handleOnBackPressed() {
-            back()
-          }
-        }
-        backCallback = cb
-        backOwner.onBackPressedDispatcher.addCallback(cb)
-      }
-
-      hostContainer.addView(
-        hostFrame,
-        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-      )
+      backOwner.onBackPressedDispatcher.addCallback(cb)
     }
+
+    hostContainer.addView(
+      hostFrame,
+      ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+    )
     hostFrame.requestFocus()
 
     val listener = object : ViewTreeObserver.OnPreDrawListener {
@@ -409,7 +351,7 @@ class HoldMenuOverlay(
     }
     preDrawListener = listener
     hostFrame.viewTreeObserver.addOnPreDrawListener(listener)
-    // Taken away by anything but its own close (a `<Modal>`'s window torn down), it still ends as a close does.
+    // Taken away by anything but its own close (its window torn down), it still ends as a close does.
     val onDetach = object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(v: View) = Unit
       override fun onViewDetachedFromWindow(v: View) = finish()
@@ -458,9 +400,6 @@ class HoldMenuOverlay(
     closing = true
   }
 
-  /** Whether the menu's own window is in touch mode (not after a keyboard or D-pad key). */
-  val isInTouchMode: Boolean get() = hostFrame.isInTouchMode
-
   /** Takes the overlay down at once for a trigger that's going, without reporting a close; it does nothing after that. */
   fun removeNow() = takeDown(returnFocus = false)
 
@@ -476,15 +415,7 @@ class HoldMenuOverlay(
     // Before the frame goes: hiding a frame that holds keyboard focus would hand it to the window's first view.
     if (returnFocus) returnFocus()
     hostFrame.visibility = View.GONE
-    val dialog = modalDialog
-    modalDialog = null
-    if (dialog != null) {
-      hostFrame.post {
-        if (dialog.isShowing) dialog.dismiss()
-      }
-    } else {
-      hostContainer.post { hostContainer.removeView(hostFrame) }
-    }
+    hostContainer.post { hostContainer.removeView(hostFrame) }
     // Hardware bitmaps hold GPU memory the GC barely sees; free them once the frame, now GONE,
     // can't draw them again.
     Handler(Looper.getMainLooper()).post {
