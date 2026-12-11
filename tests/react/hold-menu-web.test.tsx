@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Activity, createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +8,22 @@ import {
   useHoldMenu,
 } from "../../packages/expo-hold-menu/src/HoldMenu.web";
 import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
+
+// React 19's StrictMode mounts, unmounts and remounts every effect and ref callback, as an app in development does.
+configure({ reactStrictMode: true });
+
+// A mouse's right-click: the press, then the `contextmenu` it fires.
+function rightClick(el: HTMLElement, at: { clientX: number; clientY: number }): void {
+  fireEvent.pointerDown(el, { pointerType: "mouse", button: 2, ...at });
+  fireEvent.contextMenu(el, { button: 2, ...at });
+}
+
+// jsdom lays nothing out, so there's nothing for the menu to watch resize.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 let osDark = false;
 window.matchMedia = ((query: string) => ({
@@ -62,7 +78,9 @@ describe("HoldMenu (web)", () => {
     const styleEl = document.querySelector('style[data-href="expo-hold-menu-styles"]');
     expect(styleEl?.textContent).toContain("@layer base");
     expect(styleEl?.textContent).toContain(":where([data-hold-menu-actions])");
-    expect(styleEl?.textContent).not.toContain("--hold-menu-");
+    // The only custom properties are the library's own, which it sets on the popover as it fits the menu to the room.
+    const customProperties = new Set(styleEl?.textContent?.match(/--[\w-]+/g));
+    expect([...customProperties].sort()).toEqual(["--_hold-menu-cell", "--_hold-menu-inset", "--_hold-menu-room"]);
     // Dark colours hang off the scheme each open resolves; no `light-dark()`, which older Safari drops.
     expect(styleEl?.textContent).toContain('[data-hold-menu-scheme="dark"]');
     expect(styleEl?.textContent).not.toContain("light-dark(");
@@ -70,10 +88,10 @@ describe("HoldMenu (web)", () => {
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
     await act(async () => {
-      fireEvent.contextMenu(trigger, { clientX: 120, clientY: 160, button: 2 });
+      rightClick(trigger, { clientX: 120, clientY: 160 });
     });
 
-    expect(mountSpy).toHaveBeenCalledTimes(1);
+    expect(mountSpy).toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenLastCalledWith(true);
     expect(screen.getByTestId("web-menu").className).toContain("custom-popover");
     expect(screen.getByTestId("copy-item").className).toContain("custom-item");
@@ -184,7 +202,7 @@ describe("HoldMenu (web)", () => {
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
     expect(trigger.hasAttribute("tabindex")).toBe(false);
     await act(async () => {
-      fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+      rightClick(trigger, { clientX: 80, clientY: 90 });
       fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
       fireEvent.keyDown(trigger, { key: "ContextMenu" });
     });
@@ -195,6 +213,58 @@ describe("HoldMenu (web)", () => {
     });
     expect(screen.getByTestId("disabled-menu")).toBeTruthy();
     expect(onOpenChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("a touch hold takes focus out of a text field, and leaves a button focused, when the trigger can't take focus", async () => {
+    function Row() {
+      return (
+        <>
+          <input data-testid="composer" />
+          <button data-testid="send" type="button">
+            Send
+          </button>
+          <HoldMenu.Root>
+            <HoldMenu.Trigger accessible>
+              <span>Bubble</span>
+            </HoldMenu.Trigger>
+            <HoldMenu.Content testID="touch-menu">
+              <HoldMenu.Actions>
+                <HoldMenu.Item onSelect={() => {}}>
+                  <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              </HoldMenu.Actions>
+            </HoldMenu.Content>
+          </HoldMenu.Root>
+        </>
+      );
+    }
+    const { container } = render(<Row />);
+    const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    const hold = async () => {
+      await act(async () => {
+        fireEvent.pointerDown(trigger, { pointerType: "touch", clientX: 10, clientY: 10 });
+        fireEvent.contextMenu(trigger, { clientX: 10, clientY: 10 });
+      });
+      expect(screen.getByTestId("touch-menu")).toBeTruthy();
+    };
+
+    // React Aria takes focus into the menu and, as it closes, hands it back to where it was.
+    const holdAndClose = async (from: HTMLElement) => {
+      from.focus();
+      await hold();
+      await act(async () => {
+        await dismissHoldMenu();
+      });
+      await waitFor(() => expect(screen.queryByTestId("touch-menu")).toBeNull());
+    };
+
+    await holdAndClose(screen.getByTestId("send"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("send")));
+
+    // A text field lets go of focus first, so the keyboard goes down and stays down.
+    await holdAndClose(screen.getByTestId("composer"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).not.toBe(screen.getByTestId("composer"));
   });
 
   it("ends the active menu before a newer one opens: its pick lands, its close is reported, then the new one opens", async () => {
@@ -351,7 +421,7 @@ describe("HoldMenu (web)", () => {
 
     const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
     await act(async () => {
-      fireEvent.contextMenu(trigger, { clientX: 80, clientY: 90, button: 2 });
+      rightClick(trigger, { clientX: 80, clientY: 90 });
     });
     expect(screen.getByTestId("act-menu")).toBeTruthy();
 

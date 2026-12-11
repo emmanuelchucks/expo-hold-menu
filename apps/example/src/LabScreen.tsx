@@ -13,6 +13,7 @@ import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
 import type { HoldMenuHandle } from "expo-hold-menu";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useDark } from "./appearance";
+import { QUICK_EMOJIS } from "./data";
 
 
 /**
@@ -25,6 +26,7 @@ import { useDark } from "./appearance";
  * - A menu opened only from its own button (`disabled` trigger + `open()`)
  * - A newer open replacing a menu that's open, or closing with a pick
  * - `disabled` turning on mid-press
+ * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
  */
 function MenuButton(): ReactNode {
   const { open } = useHoldMenu();
@@ -50,6 +52,8 @@ export function LabScreen(): ReactNode {
   const [replaceLog, setReplaceLog] = useState<string[]>([]);
   const noteReplace = (entry: string) => setReplaceLog((prev) => [...prev, entry]);
   const [turnedOff, setTurnedOff] = useState(false);
+  const [liveReacted, setLiveReacted] = useState(false);
+  const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const rnghTap = useMemo(
     () =>
@@ -263,9 +267,52 @@ export function LabScreen(): ReactNode {
         </View>
       </View>
 
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>8. A friend reacts 🙏 while it's open</Text>
+        <HoldMenu.Root
+          onOpenChange={(open) => {
+            if (liveTimer.current !== null) clearTimeout(liveTimer.current);
+            liveTimer.current = open ? setTimeout(() => setLiveReacted(true), 1000) : null;
+            if (!open) setLiveReacted(false);
+          }}
+        >
+          <HoldMenu.Trigger tabIndex={0} testID="live-trigger">
+            <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+              <Text style={{ color: textColor }}>Hold me: 🙏 turns on 1 s after I open</Text>
+            </View>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID="live-menu">
+            {/* Class names the Web tests give a look to, as an app's stylesheet or Tailwind would. */}
+            <HoldMenu.Reactions className="lab-bar">
+              {QUICK_EMOJIS.map((emoji) => (
+                <HoldMenu.Reaction
+                  className="lab-cell"
+                  emoji={emoji}
+                  key={emoji}
+                  onSelect={() => setLog(`Live card reacted ${emoji}`)}
+                  selected={liveReacted && emoji === "🙏"}
+                  testID={`live-${emoji}`}
+                />
+              ))}
+              <HoldMenu.MoreReactions
+                accessibilityLabel="More emoji"
+                className="lab-cell"
+                onSelect={() => setLog("Live card: more emoji")}
+                testID="live-more"
+              />
+            </HoldMenu.Reactions>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => setLog("Live card replied")}>
+                <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </View>
+
       {Platform.OS !== "web" && (
         <View style={[styles.card, { backgroundColor: cardBg }]}>
-          <Text style={[styles.heading, { color: textColor }]}>8. Inner RNGH Tap</Text>
+          <Text style={[styles.heading, { color: textColor }]}>9. Inner RNGH Tap</Text>
           <HoldMenu.Root onOpenChange={(open) => setLog(`RNGH card open=${open}`)}>
             <HoldMenu.Trigger testID="rngh-card-trigger">
               <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>

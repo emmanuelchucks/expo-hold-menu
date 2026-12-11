@@ -59,8 +59,8 @@
     "prepack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.cpSync('../../'+f,f,{recursive:true})\" && pnpm build"
   },
   "dependencies": {
-    "react-aria": "^3.53.0",
-    "react-aria-components": "^1.22.0",
+    "react-aria": "^3.53.1",
+    "react-aria-components": "^1.22.1",
     "sf-symbols-typescript": "^2.1.0"
   },
   "peerDependencies": {
