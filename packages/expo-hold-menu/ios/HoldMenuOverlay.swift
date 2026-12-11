@@ -75,7 +75,7 @@ final class HoldMenuOverlay: UIView {
 
   private let follows = PassThroughView()
   private let rides = PassThroughView()
-  private let lifted = PassThroughView()
+  private let lifted = ShownView()
   private let stays = PassThroughView()
   private let fingerStart: CGPoint?
   private var stretchOrigin: CGPoint?
@@ -1432,7 +1432,7 @@ final class HoldMenuOverlay: UIView {
       }
 
       spring(Self.touchDuration, damping: lifts ? 0.72 : 0.92) {
-        entry.view.transform = slotTransform
+        // Only the drawn emoji moves apart; the tap targets stay put so the bar has no gaps between them.
         entry.glyphHolder.transform = slotTransform
         entry.glyph.transform = glyphTransform
         entry.room.transform = lifts ? .identity : Self.roomShut
@@ -1621,7 +1621,8 @@ private final class PassThroughView: UIView {
   }
 }
 
-/// Holds a surface (the bar or the panel) that UIKit springs into place, and hit-tests it where it's drawn. UIKit
+/// Holds what UIKit springs into place (the bar, the panel, or everything lifted as the emoji keyboard moves it),
+/// and hit-tests it where it's drawn. UIKit
 /// hit-tests the end frame and alpha an animation committed at its start, so mid-open a tap would land on the row
 /// or emoji that will be there rather than the one shown. A touch is mapped through the holder's presentation
 /// layer instead, so it lands on what's under it on screen. The holder itself draws nothing: on 26+ the bar's glass
