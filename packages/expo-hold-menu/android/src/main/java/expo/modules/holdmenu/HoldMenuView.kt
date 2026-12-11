@@ -538,11 +538,30 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     } else {
       this
     }
-    if (restoreTarget.isAttachedToWindow) {
-      restoreTarget.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-    }
+    restoreAccessibilityFocus(restoreTarget)
     if (deliver && picked != null) sources?.deliver(picked)
     onClose(emptyMap())
+  }
+
+  /**
+   * Inside a `<Modal>` the menu has a window of its own, and Samsung's TalkBack drops focus put back
+   * before the trigger's window has window focus again, so it waits for that.
+   */
+  private fun restoreAccessibilityFocus(target: View) {
+    if (!target.isAttachedToWindow) return
+    if (target.hasWindowFocus()) {
+      target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+      return
+    }
+    target.viewTreeObserver.addOnWindowFocusChangeListener(object : ViewTreeObserver.OnWindowFocusChangeListener {
+      override fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) return
+        target.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+        if (target.isAttachedToWindow) {
+          target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+      }
+    })
   }
 
   // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping

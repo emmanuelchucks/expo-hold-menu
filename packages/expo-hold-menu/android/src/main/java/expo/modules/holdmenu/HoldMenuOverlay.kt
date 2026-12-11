@@ -194,6 +194,14 @@ class HoldMenuOverlay(
       isFocusableInTouchMode = true
     }
 
+    // Takes focus itself when the menu attaches, for Back and Escape, so the open's request on the first
+    // item is a change TalkBack follows; but a keyboard or D-pad never stops on it beside the menu's items.
+    override fun addFocusables(views: ArrayList<View>, direction: Int, focusableMode: Int) {
+      val before = views.size
+      super.addFocusables(views, direction, focusableMode)
+      if (views.size - before > 1) views.remove(this)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
       if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -243,6 +251,8 @@ class HoldMenuOverlay(
   private var placement by mutableStateOf<HoldMenuPlacement?>(null)
   private var openedSize: IntSize? = null
   private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+  private val focusBlockedRoot = (contentRoot as? ViewGroup)?.takeIf { it !== hostContainer }
+  private var previousRootFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
   private var removed = false
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
   private var detachListener: View.OnAttachStateChangeListener? = null
@@ -394,6 +404,12 @@ class HoldMenuOverlay(
     hostFrame.addOnAttachStateChangeListener(onDetach)
     previousRootAccessibility = contentRoot.importantForAccessibility
     contentRoot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    // A keyboard or D-pad can't reach the screen behind either, so Tab wraps within the menu as it does in
+    // a dialog's window.
+    focusBlockedRoot?.let {
+      previousRootFocusability = it.descendantFocusability
+      it.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+    }
   }
 
   private fun clearPreDrawListener() {
@@ -447,6 +463,7 @@ class HoldMenuOverlay(
     backCallback?.remove()
     backCallback = null
     contentRoot.importantForAccessibility = previousRootAccessibility
+    focusBlockedRoot?.descendantFocusability = previousRootFocusability
     hostFrame.visibility = View.GONE
     val dialog = modalDialog
     modalDialog = null
@@ -595,6 +612,19 @@ class HoldMenuOverlay(
     val cancelLabel = stringResource(android.R.string.cancel)
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
+    LaunchedEffect(Unit) {
+      // Back or a drag down: once the sheet's views are gone, focus, and TalkBack's with it, goes back to
+      // More emoji.
+      var sheetWasUp = false
+      snapshotFlow { emojiSheet }.collect { sheet ->
+        if (sheet == EmojiSheetState.NONE && sheetWasUp && !closing) {
+          withFrameNanos {}
+          runCatching { moreFocus.requestFocus() }
+        }
+        sheetWasUp = sheet != EmojiSheetState.NONE
+      }
+    }
+
     LaunchedEffect(closing) {
       if (!closing) {
         // Opens on the hand-off itself, not on the recomposition it schedules a frame later.
@@ -657,7 +687,7 @@ class HoldMenuOverlay(
           )
           Stack(firstFocus, moreFocus)
           if (emojiSheet != EmojiSheetState.NONE) {
-            AnyEmojiSheet(moreFocus)
+            AnyEmojiSheet()
             if (safe.bottom > 0.0) {
               Box(
                 Modifier
@@ -1201,7 +1231,7 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun AnyEmojiSheet(moreFocus: FocusRequester) {
+  private fun AnyEmojiSheet() {
     val localDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
     val expandedTop = (safe.top * density).toFloat()
@@ -1210,6 +1240,7 @@ class HoldMenuOverlay(
     val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val flingThresholdPx = FLING_THRESHOLD_DP * density
+    val pickerFocus = remember { FocusRequester() }
 
     fun settleSheet(velocityPxPerSec: Float) {
       if (emojiSheet != EmojiSheetState.UP || closing) return
@@ -1242,6 +1273,9 @@ class HoldMenuOverlay(
             withFrameNanos {}
             sheetTop.animateTo(halfTop, openMotion)
           }
+          // Focus moves into the sheet, as into a sheet in a window of its own, and back to More emoji
+          // when it goes.
+          runCatching { pickerFocus.requestFocus() }
         }
         EmojiSheetState.GOING -> {
           if (reduceMotion) {
@@ -1249,9 +1283,6 @@ class HoldMenuOverlay(
           } else {
             sheetTop.animateTo(sheetHiddenTop, closeMotion)
           }
-          // Back or a drag down: focus goes back to the button that opened the sheet, before the
-          // sheet's views, which may hold it, are gone.
-          if (!closing) runCatching { moreFocus.requestFocus() }
           emojiSheet = EmojiSheetState.NONE
         }
         EmojiSheetState.NONE -> Unit
@@ -1361,7 +1392,8 @@ class HoldMenuOverlay(
           modifier = Modifier
             .fillMaxWidth()
             .weight(1f)
-            .nestedScroll(nestedInterop),
+            .nestedScroll(nestedInterop)
+            .focusRequester(pickerFocus),
         )
       }
     }
