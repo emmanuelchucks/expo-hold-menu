@@ -25,6 +25,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
     accessible
     accessibilityActions={[{ name: "longpress", label: t("showMenu") }]}
     disabled={isSending}
+    tabIndex={0}
   >
     <MessageBubble message={message} />
   </HoldMenu.Trigger>
@@ -81,7 +82,9 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - The emoji button (a grey smiley on iOS, `add_reaction` on Android, `+` on Web): `HoldMenu.EmojiPicker` opens the system emoji picker; `HoldMenu.MoreReactions` opens your own. Both require `accessibilityLabel` because the button shows only an icon. Render both to fall back to yours on Web and on an iPhone without the emoji keyboard or with a hardware keyboard; only one button shows.
 - Name the screen-reader open action with React Native's own `accessibilityActions={[{ name: "longpress", label }]}` on the Trigger; the Trigger opens the menu on it and still calls your `onAccessibilityAction`. Don't add a Localizable.strings key or a native action yourself.
 - A chat bubble's Trigger takes `accessible` (one stop for screen readers; VoiceOver offers actions only on an element). Put links inside the bubble ("Read more", a URL) in the same `accessibilityActions` and handle them in `onAccessibilityAction`, since VoiceOver can't reach them then. A card with its own controls (player, poll, buttons) leaves `accessible` off.
-- On Web, `Shift+F10` and the `ContextMenu` key open the menu only from a focusable Trigger: pass `tabIndex={0}`.
+- On Web, pass `tabIndex={0}` on the Trigger: `Shift+F10` and the `ContextMenu` key open the menu only from a focusable Trigger, and a touch hold moves focus there so the keyboard stays down after the pick.
+- On Web, the menu's direction is the trigger's computed CSS `direction`, which follows `dir` on `<html>` or an ancestor; React Native Web doesn't set `dir` from `I18nManager`, so set `dir="rtl"` yourself. An app's own React Aria `I18nProvider` reaches the menu when imported from `react-aria-components/I18nProvider` (not `react-aria`'s root, which Metro resolves to a separate build). Import React Aria Components by subpath on Metro, which bundles everything a root re-exports.
+- Don't size the Web reaction bar for narrow screens yourself: short of room it fits itself as native does (ends close in, cells narrow to WCAG's 24 px or your own smaller size, then trailing unselected emoji drop), from the sizes your `className`s give it, and again when the window resizes or a `selected` changes while open.
 - `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`) and children (Web). Don't load an icon font yourself.
 - Don't build what the library decides: the keyboard stays down after a reaction (focus your composer in Reply's `onSelect`), an off-screen reaction isn't scrolled to (scroll in `onSelect` if you want it seen), tapping outside the emoji sheet closes the whole menu, and Android Back closes only the sheet.
 - On Web, light/dark is read each time the menu opens: a declared `color-scheme` of `light` or `dark`, then a `dark`/`light` class or `data-theme` on an ancestor, then the OS. There's no `colorScheme` prop.

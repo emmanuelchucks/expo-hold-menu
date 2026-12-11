@@ -127,10 +127,12 @@ test("the menu pops in once it's drawn, not while React Aria still holds it hidd
   });
   await holdToOpen(page, cdp, "bubble-msg-2");
   await expect(page.getByTestId("menu-msg-2")).toBeVisible();
-  await page.waitForTimeout(400);
-  const reveals = await page.evaluate(() => (window as unknown as { __reveals: unknown[] }).__reveals);
-  test.skip(reveals.length === 0, "this engine shows the popover as it mounts");
-  const [reveal] = reveals as { hiddenMs: number; popAtReveal: number | null }[];
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __reveals: unknown[] }).__reveals.length))
+    .toBe(1);
+  const [reveal] = await page.evaluate(
+    () => (window as unknown as { __reveals: { hiddenMs: number; popAtReveal: number | null }[] }).__reveals,
+  );
   expect(reveal!.popAtReveal, `revealed ${Math.round(reveal!.hiddenMs)} ms after mounting`).not.toBeNull();
   expect(reveal!.popAtReveal!).toBeLessThan(40);
 });
@@ -158,4 +160,72 @@ test("a tap before the menu is drawn goes nowhere: no pick, nothing behind it, a
     .not.toBe("0");
   await tap(page, cdp, "reaction-😮");
   await expect(page.getByTestId("status-banner")).toContainText("Reacted 😮");
+});
+
+// The on-screen keyboard shrinks the visual viewport, and only that, as iPhone Safari does; `__keyboard(px)` raises
+// or lowers it. React Aria reads `window.visualViewport` once, as it loads, so this replaces it before the app does.
+async function fakeKeyboard(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const real = window.visualViewport!;
+    let keyboard = 0;
+    const fake = new EventTarget() as VisualViewport;
+    for (const name of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"] as const) {
+      Object.defineProperty(fake, name, { get: () => real[name] });
+    }
+    Object.defineProperty(fake, "height", { get: () => real.height - keyboard });
+    Object.defineProperty(window, "visualViewport", { get: () => fake });
+    (window as unknown as { __keyboard: (px: number) => void }).__keyboard = (px) => {
+      keyboard = px;
+      fake.dispatchEvent(new Event("resize"));
+    };
+  });
+}
+
+const raiseKeyboard = (page: Page, px: number) =>
+  page.evaluate((px) => (window as unknown as { __keyboard: (px: number) => void }).__keyboard(px), px);
+
+async function boxes(page: Page, testId: string) {
+  return page.evaluate((testId) => {
+    const bubble = document.querySelector(`[data-testid="${testId}"]`)!.getBoundingClientRect();
+    const menu = document.querySelector("[data-hold-menu-content]")!.getBoundingClientRect();
+    return { bubble: bubble.toJSON() as DOMRect, menu: menu.toJSON() as DOMRect };
+  }, testId);
+}
+
+test("a hold with the keyboard up anchors to the message, and the menu moves off it once the keyboard is down", async ({
+  page,
+  browserName,
+}) => {
+  await fakeKeyboard(page);
+  const cdp = await phone(page, browserName);
+  await tap(page, cdp, "chat-composer");
+  await raiseKeyboard(page, 336);
+  // 508 px left: a message 200 px down has less than 240 px above it and below it, so the menu covers it,
+  // its first 44 px still showing.
+  const bubble = page.getByTestId("bubble-msg-2");
+  await bubble.evaluate((el) => {
+    let list = el.parentElement;
+    while (list !== null && !/(auto|scroll)/.test(getComputedStyle(list).overflowY)) list = list.parentElement;
+    list!.scrollTop += el.getBoundingClientRect().top - 200;
+  });
+  await holdToOpen(page, cdp, "bubble-msg-2");
+  await expect(page.locator("[data-hold-menu-content][data-placement]")).toHaveCount(1);
+  const up = await boxes(page, "bubble-msg-2");
+  expect(up.bubble.bottom).toBeGreaterThan(508 - 240);
+  expect(up.menu.top).toBeGreaterThanOrEqual(up.bubble.top + 44);
+  expect(up.menu.top).toBeLessThan(up.bubble.bottom);
+
+  // The hold took focus from the composer, so the keyboard goes down; with the whole screen back there's room
+  // below the message, and the menu goes there, still beside the message rather than where it was.
+  await raiseKeyboard(page, 0);
+  await expect
+    .poll(async () => {
+      const down = await boxes(page, "bubble-msg-2");
+      return down.menu.top >= down.bubble.bottom || down.menu.bottom <= down.bubble.top;
+    })
+    .toBe(true);
+  const down = await boxes(page, "bubble-msg-2");
+  expect(Math.min(Math.abs(down.menu.top - down.bubble.bottom), Math.abs(down.bubble.top - down.menu.bottom))).toBeLessThan(
+    20,
+  );
 });

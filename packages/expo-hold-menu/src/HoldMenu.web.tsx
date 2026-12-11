@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
+import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, RefObject } from "react";
 import {
   createContext,
   Suspense,
@@ -11,19 +11,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-// The same entry points React Aria Components imports, so a bundler that resolves the package root and its
-// subpaths to different builds (Metro does) still gives both one React Aria: one locale context, one modality.
-import { I18nProvider, isRTL, useLocale } from "react-aria/I18nProvider";
-import { Overlay } from "react-aria/Overlay";
+// Subpaths only: Metro bundles every module a package root re-exports, and resolves a root to a different build
+// from its subpaths, which would split React Aria's locale context in two. React Aria Components' entry points
+// carry its own pin of React Aria; `useContextMenu` is the one hook it doesn't re-export.
+import { I18nProvider, isRTL, useLocale } from "react-aria-components/I18nProvider";
+import { Menu, MenuItem, MenuSection } from "react-aria-components/Menu";
+import { Popover } from "react-aria-components/Popover";
+import { Text } from "react-aria-components/Text";
+import { Toolbar } from "react-aria-components/Toolbar";
 import { useContextMenu } from "react-aria/useContextMenu";
-import {
-  Menu,
-  MenuItem,
-  MenuSection,
-  Popover,
-  Text,
-  Toolbar,
-} from "react-aria-components";
 import { StyleSheet, View as RNView } from "react-native";
 import type { ViewStyle } from "react-native";
 import type {
@@ -52,18 +48,26 @@ const TOUCH_SLOP_PX = 10;
 const MIN_POPOVER_ROOM_PX = 240;
 // How much of a trigger with no room around it stays in view above the menu: native's `leastShown`.
 const LEAST_SHOWN_PX = 44;
-const ANCHOR_MARGIN_PX = 16;
 // The popover's distance from the viewport's edges (React Aria's `containerPadding`).
 const CONTAINER_PADDING_PX = 12;
 // The Web's least touch target: WCAG 2.2's 24 × 24 CSS px (2.5.8, Target Size (Minimum)).
 const LEAST_TARGET_PX = 24;
 const WEB_STYLE_TAG_ID = "expo-hold-menu-styles";
+// Set by the library on the popover and read only by the default styles, as the room it measured; they aren't for
+// apps to set, and an app's own class on a part still wins over the defaults that read them.
+const ROOM = "--_hold-menu-room";
+const CELL = "--_hold-menu-cell";
+const INSET = "--_hold-menu-inset";
 
-type OpenSource = "pointer" | "keyboard" | "programmatic";
+// What opened the menu: a mouse opens it at the pointer; a touch or a pen on the message, anchored to it; a key or a
+// screen reader, anchored to it with focus in the menu.
+type OpenSource = "mouse" | "touch" | "keyboard" | "programmatic";
 
-type AnchorSpec =
-  | { kind: "element"; ref: RefObject<Element | null> }
-  | { kind: "point"; x: number; y: number };
+interface Anchor {
+  ref: RefObject<Element | null>;
+  // Where a mouse opened it, in client coordinates.
+  point: { x: number; y: number } | null;
+}
 
 type Scheme = "light" | "dark";
 type Direction = "ltr" | "rtl";
@@ -71,7 +75,7 @@ type Direction = "ltr" | "rtl";
 interface WebOpenState {
   isOpen: boolean;
   seq: number;
-  anchor: AnchorSpec | null;
+  anchor: Anchor | null;
   source: OpenSource;
   scheme: Scheme;
   reading: Reading;
@@ -111,9 +115,9 @@ interface Reading {
   lang: string | null;
 }
 
-// How the app renders the trigger, read once per open: its computed `direction`, which follows `dir` wherever the
-// page sets it (React Native Web writes it from `I18nManager`), not the browser's language, which React Aria would
-// use; and the language the page declares for it (`lang`).
+// How the app renders the trigger, read once per open: its computed `direction`, which follows `dir` on `<html>` or an
+// ancestor (React Native Web's `I18nManager` sets none), not the browser's language, which React Aria would use; and
+// the language the page declares for it (`lang`).
 function resolveReading(el: Element | null): Reading {
   if (typeof window === "undefined") return { direction: "ltr", lang: null };
   const at = el ?? document.documentElement;
@@ -127,8 +131,18 @@ function resolveReading(el: Element | null): Reading {
 // WebKit, going by CLDR, doesn't treat as such), else a language that does.
 function localeReading(locale: string, reading: Reading): string {
   const rtl = reading.direction === "rtl";
-  const candidates = [locale, reading.lang, `${new Intl.Locale(locale).language}-${rtl ? "Arab" : "Latn"}`];
-  return candidates.find((c) => c !== null && readsRtl(c) === rtl) ?? (rtl ? "ar" : "en");
+  if (readsRtl(locale) === rtl) return locale;
+  if (reading.lang !== null && readsRtl(reading.lang) === rtl) return reading.lang;
+  const inScript = inScriptOf(locale, rtl ? "Arab" : "Latn");
+  return inScript !== null && readsRtl(inScript) === rtl ? inScript : rtl ? "ar" : "en";
+}
+
+function inScriptOf(locale: string, script: string): string | null {
+  try {
+    return `${new Intl.Locale(locale).language}-${script}`;
+  } catch {
+    return null;
+  }
 }
 
 // Whether a language tag reads right to left; a page's `lang` can be anything, so a malformed one reads neither way.
@@ -140,13 +154,46 @@ function readsRtl(tag: string): boolean | null {
   }
 }
 
-// The room React Aria fits the popover into: the visual viewport, as its `calculatePosition` measures it.
-function viewportSize(): { width: number; height: number } {
+// What's on screen, in client coordinates: the visual viewport (less the on-screen keyboard, panned when pinch-zoomed),
+// which React Aria fits the popover into.
+function viewRect(): DOMRect {
+  const vv = window.visualViewport;
+  if (vv) return new DOMRect(vv.offsetLeft, vv.offsetTop, vv.width, vv.height);
   const root = document.documentElement;
-  return {
-    width: window.visualViewport?.width ?? root.clientWidth,
-    height: window.visualViewport?.height ?? root.clientHeight,
-  };
+  return new DOMRect(0, 0, root.clientWidth, root.clientHeight);
+}
+
+function intersect(a: DOMRect, b: DOMRect): DOMRect | null {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  const right = Math.min(a.right, b.right);
+  const bottom = Math.min(a.bottom, b.bottom);
+  return right > left && bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
+}
+
+// The part of `el` that can be seen: inside the view and every ancestor that clips it, such as a chat list
+// scrolled under the app's header.
+function shownRect(el: Element): DOMRect | null {
+  let shown = intersect(el.getBoundingClientRect(), viewRect());
+  for (let at = el.parentElement; at !== null && shown !== null; at = at.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(at);
+    if (overflowX !== "visible" || overflowY !== "visible") shown = intersect(shown, at.getBoundingClientRect());
+  }
+  return shown;
+}
+
+/**
+ * The rect React Aria places the menu against, worked out each time it places it (opening, and any resize of the
+ * window or the visual viewport, such as the keyboard going down): the part of the trigger that can be seen; or, with
+ * no room above or below it, as native's cut, only its first 44 px, so the menu covers the rest and its actions scroll
+ * rather than squash.
+ */
+function anchorRect(el: Element): DOMRect | undefined {
+  const shown = shownRect(el);
+  if (shown === null) return undefined;
+  const view = viewRect();
+  if (shown.top - view.top >= MIN_POPOVER_ROOM_PX || view.bottom - shown.bottom >= MIN_POPOVER_ROOM_PX) return shown;
+  return new DOMRect(shown.x, shown.y, shown.width, Math.min(LEAST_SHOWN_PX, shown.height));
 }
 
 interface WebRootStore {
@@ -155,11 +202,9 @@ interface WebRootStore {
   subscribe: (listener: () => void) => () => void;
   setTriggerElement: (el: Element | null) => void;
   getTriggerElement: () => Element | null;
-  setAlign: (align: "start" | "end") => void;
-  getAlign: () => "start" | "end";
   setOpenChangeHandler: (handler: (open: boolean) => void) => void;
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
-  openAt: (anchor: AnchorSpec, source: OpenSource) => boolean;
+  openAt: (anchor: Anchor, source: OpenSource) => boolean;
   confirmOpen: () => void;
   cancelEmptyOpen: () => void;
   markRow: (el: Element | null) => void;
@@ -224,7 +269,7 @@ const DEFAULT_STYLES = `@layer base {
   align-items: center;
   flex-shrink: 0;
   gap: 4px;
-  padding: 6px 8px;
+  padding: 6px var(${INSET}, 8px);
   border-radius: 9999px;
   background-color: rgba(255, 255, 255, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.10);
@@ -235,6 +280,9 @@ const DEFAULT_STYLES = `@layer base {
 :where([data-hold-menu-reaction]) {
   width: 38px;
   height: 38px;
+  /* Short of room, cells narrow as circles, whatever size the app gives them. */
+  max-inline-size: var(${CELL}, none);
+  max-block-size: var(${CELL}, none);
   border-radius: 9999px;
   border: none;
   padding: 0;
@@ -260,6 +308,8 @@ const DEFAULT_STYLES = `@layer base {
 :where([data-hold-menu-more]) {
   width: 38px;
   height: 38px;
+  max-inline-size: var(${CELL}, none);
+  max-block-size: var(${CELL}, none);
   border-radius: 9999px;
   border: none;
   padding: 0;
@@ -280,10 +330,10 @@ const DEFAULT_STYLES = `@layer base {
   outline: none;
 }
 :where([data-hold-menu-actions]) {
-  /* Within the viewport less React Aria's container padding (12px a side), down to 200% zoom on a phone. */
+  /* Within the room the screen gives the menu, down to 200% zoom on a phone; \`100vw\` would count a scrollbar. */
   box-sizing: border-box;
-  min-width: min(220px, calc(100vw - 24px));
-  max-width: min(300px, calc(100vw - 24px));
+  min-width: min(220px, var(${ROOM}, calc(100vw - 24px)));
+  max-width: min(300px, var(${ROOM}, calc(100vw - 24px)));
   padding: 4px 0;
   border-radius: 14px;
   background-color: rgba(255, 255, 255, 0.96);
@@ -386,6 +436,11 @@ const DEFAULT_STYLES = `@layer base {
 :where([data-hold-menu-actions]:not(:has([data-hold-menu-item]))) {
   display: none;
 }
+/* A reaction left out for room stays out over an app's own \`display\` on the cells: an important declaration in a
+   layer wins over every normal one. */
+:where([data-hold-menu-dropped]) {
+  display: none !important;
+}
 }
 `;
 
@@ -397,37 +452,35 @@ function DefaultStyles(): ReactNode {
   );
 }
 
-function resolveAnchorForElement(el: Element | null, align: "start" | "end"): AnchorSpec | null {
-  if (el === null || typeof window === "undefined") return null;
-  const rect = el.getBoundingClientRect();
-  const { width: vw, height: vh } = viewportSize();
-  if ((rect.width > 0 || rect.height > 0) && vh > 0) {
-    const spaceBelow = vh - rect.bottom;
-    const spaceAbove = rect.top;
-    if (spaceBelow < MIN_POPOVER_ROOM_PX && spaceAbove < MIN_POPOVER_ROOM_PX) {
-      // No room on either side: as native's cut, the trigger's start stays in view and the menu covers the rest
-      // of it, taking the screen below, where its actions scroll rather than squash.
-      const alignRight = (align === "end") !== (resolveReading(el).direction === "rtl");
-      const rawX = alignRight ? rect.right : rect.left;
-      const x = Math.min(Math.max(rawX, ANCHOR_MARGIN_PX), Math.max(ANCHOR_MARGIN_PX, vw - ANCHOR_MARGIN_PX));
-      const y = Math.min(Math.max(rect.top, ANCHOR_MARGIN_PX) + LEAST_SHOWN_PX, vh - ANCHOR_MARGIN_PX);
-      return { kind: "point", x, y };
-    }
-  }
-  return { kind: "element", ref: { current: el } };
-}
-
 /**
  * A hold puts the on-screen keyboard down and it stays down after the pick, as native does before the lift. On
  * Web the keyboard follows focus, and a touch hold leaves it in the text field, where React Aria would hand it
- * back on close. So focus moves to the message first (or, if it can't take focus, just leaves where it was), and
- * that is where it returns, as a screen reader expects. Keyboard and mouse opens keep their full focus restore.
+ * back on close. So focus moves to the message first, and that is where it returns, as a screen reader expects;
+ * a message that can't take focus (no `tabIndex`) leaves focus where it was, unless that's a text field, which
+ * lets go of it. Keyboard and mouse opens keep their full focus restore.
  */
 function takeFocusForTouchOpen(trigger: Element | null): void {
-  if (!(trigger instanceof HTMLElement)) return;
-  trigger.focus({ preventScroll: true });
+  if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
   const active = document.activeElement;
-  if (active !== trigger && active instanceof HTMLElement && active !== document.body) active.blur();
+  if (active !== trigger && active instanceof HTMLElement && takesText(active)) active.blur();
+}
+
+const NOT_TEXT_INPUTS = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
+
+// Whether focus here brings up the on-screen keyboard.
+function takesText(el: HTMLElement): boolean {
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !NOT_TEXT_INPUTS.has(el.type);
+}
+
+/**
+ * What fired a `contextmenu`. Pointer Events make it a PointerEvent, with no pointer type when a key or a screen
+ * reader (VoiceOver's Control-Option-Shift-M) fired it; engines that still fire a MouseEvent, and React Aria's own
+ * opens (an iPhone's long press, a Mac's Control-Enter), are told by whether a pointer is pressing the trigger.
+ */
+function openerOf(event: Event | null, pressing: string | null): "mouse" | "touch" | "pen" | "keyboard" {
+  const type = event !== null && "pointerType" in event ? (event as globalThis.PointerEvent).pointerType : pressing;
+  return type === "mouse" || type === "touch" || type === "pen" ? type : "keyboard";
 }
 
 function computePressedScale(el: Element | null): number {
@@ -459,7 +512,6 @@ function createWebRootStore(): WebRootStore {
   let nextSeq = 1;
   let announcedOpen = false;
   let triggerElement: Element | null = null;
-  let contentAlign: "start" | "end" = "start";
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
 
@@ -480,10 +532,6 @@ function createWebRootStore(): WebRootStore {
       triggerElement = el;
     },
     getTriggerElement: () => triggerElement,
-    setAlign: (nextAlign) => {
-      contentAlign = nextAlign;
-    },
-    getAlign: () => contentAlign,
     setOpenChangeHandler: (handler) => {
       onOpenChange = handler;
     },
@@ -510,14 +558,10 @@ function createWebRootStore(): WebRootStore {
     },
     open: async (options) => {
       if (options?.anchorRef?.current) {
-        return store.openAt({ kind: "element", ref: options.anchorRef }, "programmatic");
+        return store.openAt({ ref: options.anchorRef, point: null }, "programmatic");
       }
-      const fallback = resolveAnchorForElement(triggerElement, contentAlign);
-      if (fallback === null) {
-        if (triggerElement === null) return false;
-        return store.openAt({ kind: "element", ref: { current: triggerElement } }, "programmatic");
-      }
-      return store.openAt(fallback, "programmatic");
+      if (triggerElement === null) return false;
+      return store.openAt({ ref: { current: triggerElement }, point: null }, "programmatic");
     },
     confirmOpen: () => {
       if (state.isOpen && !announcedOpen) {
@@ -572,56 +616,74 @@ function createWebRootStore(): WebRootStore {
 }
 
 const WebRootContext = createContext<WebRootStore | null>(null);
+const NO_ELEMENT: RefObject<Element | null> = { current: null };
 const REACTION_ROWS = "[data-hold-menu-reaction], [data-hold-menu-more]";
+const SHOWN_ROWS = ":is([data-hold-menu-reaction], [data-hold-menu-more]):not([data-hold-menu-dropped])";
 
 /**
- * Lays the bar's cells across the room the viewport gives it, by native's rule (`HoldMenuLayout.row`): short of
- * room, the ends close in to the bar's vertical padding, then the cells narrow to the least touch target, then
- * trailing unselected emoji drop; the emoji button stays. It measures the bar as styled, so an app's own sizes
- * are the ones fitted, and runs as the bar mounts, before React Aria places the popover, and on resize.
+ * Lays the menu out across the room the screen gives it (the visual viewport less React Aria's container padding):
+ * the action list's width, and the reaction bar by native's rule (`HoldMenuLayout.row`): short of room, the ends
+ * close in to the bar's vertical padding, then the cells narrow to the least touch target (or the app's own size,
+ * if smaller), then trailing unselected emoji drop; the emoji button stays. It measures the bar as the app styles
+ * it, each time from the bar as it is with nothing fitted, and runs as the popover mounts (before React Aria places
+ * it), when the page's width changes (a rotation, page zoom, a resized window, or React Aria's scroll lock taking the
+ * scrollbar away as the menu opens), and when the bar's reactions or their `selected` change. A pinch zoom changes
+ * only the visual viewport, and React Aria holds the menu still through it, so the bar keeps its fit too; the
+ * on-screen keyboard changes only the visual viewport's height.
  */
-function fitReactionRow(bar: HTMLElement | null): (() => void) | undefined {
-  if (bar === null) return undefined;
-  const cells = [...bar.children].filter(
+function fitToRoom(popover: HTMLElement): () => void {
+  const fit = () => layOut(popover);
+  fit();
+  const observer = new MutationObserver(fit);
+  observer.observe(popover, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["data-selected", "data-hold-menu-reaction"],
+  });
+  const page = new ResizeObserver(() => fit());
+  page.observe(document.documentElement, { box: "border-box" });
+  return () => {
+    observer.disconnect();
+    page.disconnect();
+    unfit(popover);
+  };
+}
+
+function unfit(popover: HTMLElement): void {
+  for (const name of [ROOM, CELL, INSET]) popover.style.removeProperty(name);
+  for (const el of popover.querySelectorAll("[data-hold-menu-dropped]")) el.removeAttribute("data-hold-menu-dropped");
+}
+
+function layOut(popover: HTMLElement): void {
+  unfit(popover);
+  const room = viewRect().width - 2 * CONTAINER_PADDING_PX;
+  popover.style.setProperty(ROOM, `${room}px`);
+  const bar = popover.querySelector<HTMLElement>("[data-hold-menu-reactions]");
+  const cells = [...(bar?.children ?? [])].filter(
     (el): el is HTMLElement => el instanceof HTMLElement && el.matches(REACTION_ROWS),
   );
-  if (cells.length === 0) return undefined;
+  if (bar === null || cells.length === 0) return;
   const style = getComputedStyle(bar);
   const gap = parseFloat(style.columnGap) || 0;
   const padding = parseFloat(style.paddingInlineStart) || 0;
-  const leastPadding = Math.min(padding, parseFloat(style.paddingTop) || 0);
   const borders = (parseFloat(style.borderInlineStartWidth) || 0) + (parseFloat(style.borderInlineEndWidth) || 0);
+  // Layout widths, not drawn ones: a focused or hovered cell is scaled up.
   const cell = Math.max(...cells.map((el) => el.offsetWidth));
-  const dropped = new Set<HTMLElement>();
-  let fitted = false;
-
-  const fit = () => {
-    const room = viewportSize().width - 2 * CONTAINER_PADDING_PX - borders;
-    // Counted in pitches, a cell and one gap, so the gap stays as the cells narrow.
-    const fits = row(cells.length, room, cell + gap, LEAST_TARGET_PX + gap, padding - gap / 2, leastPadding - gap / 2);
-    const whole = fits.count === cells.length && fits.pitch >= cell + gap && fits.inset >= padding - gap / 2;
-    if (whole && !fitted) return;
-    fitted = true;
-    // Trailing unselected emoji first, then (every one selected) the last emoji; never the emoji button.
-    const emoji = cells.filter((el) => el.matches("[data-hold-menu-reaction]")).reverse();
-    const order = [...emoji.filter((el) => !el.matches("[data-selected]")), ...emoji.filter((el) => el.matches("[data-selected]"))];
-    const nextDropped = new Set(order.slice(0, Math.max(0, cells.length - fits.count)));
-    for (const el of cells) {
-      if (nextDropped.has(el)) {
-        el.style.display = "none";
-      } else {
-        if (dropped.has(el)) el.style.removeProperty("display");
-        el.style.width = `${fits.pitch - gap}px`;
-      }
-    }
-    dropped.clear();
-    for (const el of nextDropped) dropped.add(el);
-    bar.style.paddingInline = `${fits.inset + gap / 2}px`;
-  };
-
-  fit();
-  window.addEventListener("resize", fit);
-  return () => window.removeEventListener("resize", fit);
+  if (cell === 0) return;
+  // Counted in pitches, a cell and one gap, so the gap stays as the cells narrow.
+  const fitRow = (inset: number, minInset: number) =>
+    row(cells.length, room - borders, cell + gap, Math.min(cell, LEAST_TARGET_PX) + gap, inset, minInset);
+  let fits = fitRow(padding - gap / 2, Math.min(padding, parseFloat(style.paddingTop) || 0) - gap / 2);
+  if (fits.count === cells.length && fits.pitch >= cell + gap && fits.inset >= padding - gap / 2) return;
+  popover.style.setProperty(INSET, `${fits.inset + gap / 2}px`);
+  // An app's own padding on the bar wins over the default's, so its ends stay where the app put them.
+  const ends = parseFloat(getComputedStyle(bar).paddingInlineStart) || 0;
+  if (Math.abs(ends - (fits.inset + gap / 2)) > 0.5) fits = fitRow(ends - gap / 2, ends - gap / 2);
+  popover.style.setProperty(CELL, `${fits.pitch - gap}px`);
+  // Trailing unselected emoji first, then (every one selected) the last emoji; never the emoji button.
+  const emoji = cells.filter((el) => el.matches("[data-hold-menu-reaction]")).reverse();
+  const order = [...emoji.filter((el) => !el.matches("[data-selected]")), ...emoji.filter((el) => el.matches("[data-selected]"))];
+  for (const el of order.slice(0, Math.max(0, cells.length - fits.count))) el.setAttribute("data-hold-menu-dropped", "");
 }
 
 /**
@@ -719,7 +781,9 @@ function HoldMenuTrigger({
   const triggerElRef = useRef<Element | null>(null);
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const lastPointerTypeRef = useRef<string | null>(null);
+  // The pointer pressing the trigger, and the `contextmenu` event React Aria is handling, read by `openerOf`.
+  const pressingRef = useRef<string | null>(null);
+  const contextMenuEventRef = useRef<Event | null>(null);
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
   const openState = useSyncExternalStore(
@@ -744,31 +808,23 @@ function HoldMenuTrigger({
       : {
           onContextMenu: (event) => {
             clearShrinkTimer();
-            if (typeof window !== "undefined") {
-              window.getSelection?.()?.removeAllRanges?.();
-            }
-            const rect = event.target.getBoundingClientRect();
-            const clientX = rect.left + event.x;
-            const clientY = rect.top + event.y;
-            if (clientX === 0 && clientY === 0) {
-              if (store.getIsOpen()) return;
-              const anchor = resolveAnchorForElement(triggerElRef.current, store.getAlign()) ?? {
-                kind: "element",
-                ref: triggerElRef,
-              };
-              store.openAt(anchor, "keyboard");
+            window.getSelection()?.removeAllRanges();
+            const opener = openerOf(contextMenuEventRef.current, pressingRef.current);
+            pressingRef.current = null;
+            if (opener === "mouse") {
+              const rect = event.target.getBoundingClientRect();
+              store.openAt({ ref: triggerElRef, point: { x: rect.left + event.x, y: rect.top + event.y } }, "mouse");
               return;
             }
-            if (lastPointerTypeRef.current === "touch") {
-              const anchor = resolveAnchorForElement(triggerElRef.current, store.getAlign()) ?? {
-                kind: "element",
-                ref: triggerElRef,
-              };
-              takeFocusForTouchOpen(triggerElRef.current);
-              store.openAt(anchor, "pointer");
+            if (opener === "keyboard") {
+              // `Shift+F10` opened it on keydown already, below; the browser's `contextmenu` follows.
+              if (!store.getIsOpen()) store.openAt({ ref: triggerElRef, point: null }, "keyboard");
               return;
             }
-            store.openAt({ kind: "point", x: clientX, y: clientY }, "pointer");
+            // A pen on a touch screen is held like a finger. An Apple Pencil never gets here: iPadOS fires no
+            // `contextmenu`, and React Aria's long press takes only touch and mouse.
+            takeFocusForTouchOpen(triggerElRef.current);
+            store.openAt({ ref: triggerElRef, point: null }, "touch");
           },
         },
   );
@@ -790,9 +846,6 @@ function HoldMenuTrigger({
     );
 
   const userProps = rest as Record<string, unknown>;
-  const userOnPointerDownCapture = userProps.onPointerDownCapture as
-    | ((event: PointerEvent<Element>) => void)
-    | undefined;
   const userOnPointerDown = userProps.onPointerDown as
     | ((event: PointerEvent<Element>) => void)
     | undefined;
@@ -832,12 +885,16 @@ function HoldMenuTrigger({
   const viewDomProps = {
     ...rest,
     ...contextMenuProps,
-    onPointerDownCapture: (event: PointerEvent<Element>) => {
-      lastPointerTypeRef.current = event.pointerType;
-      userOnPointerDownCapture?.(event);
+    onContextMenu: (event: MouseEvent<Element>) => {
+      contextMenuEventRef.current = event.nativeEvent;
+      try {
+        contextMenuProps.onContextMenu?.(event as never);
+      } finally {
+        contextMenuEventRef.current = null;
+      }
     },
     onPointerDown: (event: PointerEvent<Element>) => {
-      lastPointerTypeRef.current = event.pointerType;
+      pressingRef.current = event.pointerType;
       userOnPointerDown?.(event);
       contextMenuProps.onPointerDown?.(event as never);
       if (disabled || store === null || event.pointerType !== "touch") return;
@@ -860,27 +917,27 @@ function HoldMenuTrigger({
       }
     },
     onPointerUp: (event: PointerEvent<Element>) => {
+      // A long press opens while the pointer is down, as does a Mac's right-click; Windows opens a right-click's
+      // menu on release, so that press counts until its `contextmenu`.
+      if (event.button !== 2) pressingRef.current = null;
       userOnPointerUp?.(event);
       contextMenuProps.onPointerUp?.(event as never);
       clearShrinkTimer();
     },
     onPointerCancel: (event: PointerEvent<Element>) => {
+      pressingRef.current = null;
       userOnPointerCancel?.(event);
       contextMenuProps.onPointerCancel?.(event as never);
       clearShrinkTimer();
     },
     onKeyDown: (event: KeyboardEvent<Element>) => {
-      lastPointerTypeRef.current = null;
+      pressingRef.current = null;
       userOnKeyDown?.(event);
       contextMenuProps.onKeyDown?.(event as never);
       if (disabled || store === null) return;
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
-        const anchor = resolveAnchorForElement(triggerElRef.current, store.getAlign()) ?? {
-          kind: "element",
-          ref: triggerElRef,
-        };
-        store.openAt(anchor, "keyboard");
+        store.openAt({ ref: triggerElRef, point: null }, "keyboard");
       }
     },
     dataSet: {
@@ -923,13 +980,16 @@ function HoldMenuContentOpen({
   children: ReactNode;
 }): ReactNode {
   const triggerId = useContext(TriggerIdContext);
-  const pointAnchorRef = useRef<HTMLDivElement | null>(null);
   const { locale } = useLocale();
 
   const placement = align === "end" ? "bottom end" : "bottom start";
-  const anchor = openState.anchor;
-  const triggerRef: RefObject<Element | null> =
-    anchor?.kind === "element" ? anchor.ref : pointAnchorRef;
+  const anchor = openState.anchor ?? { ref: NO_ELEMENT, point: null };
+  const point = anchor.point;
+  // React Aria calls it each time it places the menu; it's the same function for the whole open.
+  const getTargetRect = useCallback(
+    (target: Element) => (point !== null ? new DOMRect(point.x, point.y, 0, 0) : anchorRect(target)),
+    [point],
+  );
 
   // Each signal below is a ref on the element it describes, so it fires when that element is
   // really in the DOM (after anything suspending has resolved; the boundary is outside):
@@ -941,67 +1001,52 @@ function HoldMenuContentOpen({
   const attachPopover = useCallback(
     (el: HTMLDivElement | null) => {
       if (el === null) return;
-      const reaction = el.querySelector<HTMLElement>(REACTION_ROWS);
-      if (reaction === null && el.querySelector("[data-hold-menu-actions]") === null) {
+      if (el.querySelector(REACTION_ROWS) === null && el.querySelector("[data-hold-menu-actions]") === null) {
         store.cancelEmptyOpen();
         return;
       }
+      const unfitToRoom = fitToRoom(el);
       if (source === "keyboard" && el.querySelector("[data-hold-menu-actions]") === null) {
-        reaction?.focus();
+        el.querySelector<HTMLElement>(SHOWN_ROWS)?.focus();
       }
       const onKeyDown = (event: globalThis.KeyboardEvent) => endEscapePressHere(event, store.getIsOpen);
       el.addEventListener("keydown", onKeyDown, true);
-      return () => el.removeEventListener("keydown", onKeyDown, true);
+      return () => {
+        el.removeEventListener("keydown", onKeyDown, true);
+        unfitToRoom();
+      };
     },
     [source, store],
   );
 
   return (
-    <>
-      {anchor?.kind === "point" && (
-        <Overlay>
-          <div
-            aria-hidden="true"
-            data-hold-menu-anchor=""
-            ref={pointAnchorRef}
-            style={{
-              position: "fixed",
-              left: anchor.x,
-              top: anchor.y,
-              width: 1,
-              height: 1,
-              pointerEvents: "none",
-              opacity: 0,
-            }}
-          />
-        </Overlay>
-      )}
-      <I18nProvider locale={localeReading(locale, openState.reading)}>
-        <Popover
-          {...(className !== undefined ? { className } : {})}
-          {...(style !== undefined ? { style } : {})}
-          {...(triggerId !== undefined ? { "aria-labelledby": triggerId } : {})}
-          containerPadding={CONTAINER_PADDING_PX}
-          data-align={align}
-          data-hold-menu-content=""
-          data-hold-menu-scheme={openState.scheme}
-          data-testid={testID}
-          isOpen
-          offset={8}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) {
-              store.closeSync();
-            }
-          }}
-          placement={placement}
-          ref={attachPopover}
-          shouldFlip
-          triggerRef={triggerRef}
-        >
-          <ScopeContext value="content">{children}</ScopeContext>
-        </Popover>
-      </I18nProvider>
-    </>
+    <I18nProvider locale={localeReading(locale, openState.reading)}>
+      <Popover
+        {...(className !== undefined ? { className } : {})}
+        {...(style !== undefined ? { style } : {})}
+        {...(triggerId !== undefined ? { "aria-labelledby": triggerId } : {})}
+        {...(openState.reading.lang !== null ? { lang: openState.reading.lang } : {})}
+        containerPadding={CONTAINER_PADDING_PX}
+        data-align={align}
+        data-hold-menu-content=""
+        data-hold-menu-scheme={openState.scheme}
+        data-testid={testID}
+        getTargetRect={getTargetRect}
+        isOpen
+        offset={8}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            store.closeSync();
+          }
+        }}
+        placement={placement}
+        ref={attachPopover}
+        shouldFlip
+        triggerRef={anchor.ref}
+      >
+        <ScopeContext value="content">{children}</ScopeContext>
+      </Popover>
+    </I18nProvider>
   );
 }
 
@@ -1018,10 +1063,6 @@ function HoldMenuContent({
     store ? store.getState : returnClosedState,
     returnClosedState,
   );
-
-  useLayoutEffect(() => {
-    store?.setAlign(align);
-  }, [align, store]);
 
   if (store === null || !openState.isOpen) {
     return null;
@@ -1057,7 +1098,6 @@ function HoldMenuReactions({
   const labelledBy = accessibilityLabel === undefined ? triggerId : undefined;
   return (
     <Toolbar
-      ref={fitReactionRow}
       {...(accessibilityLabel !== undefined ? { "aria-label": accessibilityLabel } : {})}
       {...(labelledBy !== undefined ? { "aria-labelledby": labelledBy } : {})}
       {...(className !== undefined ? { className } : {})}

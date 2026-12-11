@@ -12,8 +12,13 @@ async function openFromKeyboard(page: Page, id: string): Promise<void> {
   await bubble.focus();
   await page.keyboard.press("Shift+F10");
   await expect(page.getByTestId(`menu-${id}`)).toBeVisible();
-  // React Aria places the popover after it mounts.
-  await page.waitForTimeout(250);
+  await placed(page);
+}
+
+// React Aria marks the popover with its placement once it has placed it, and with `data-entering` while it pops in
+// (scaled, so its parts measure smaller until it ends).
+async function placed(page: Page): Promise<void> {
+  await expect(page.locator("[data-hold-menu-content][data-placement]:not([data-entering])")).toHaveCount(1);
 }
 
 async function closeMenu(page: Page): Promise<void> {
@@ -26,7 +31,9 @@ interface Geometry {
   bar: { left: number; right: number };
   popover: { left: number; right: number; top: number; bottom: number };
   actions: { height: number; scrolls: boolean };
-  cells: { label: string; left: number; width: number }[];
+  cells: { label: string; left: number; width: number; height: number }[];
+  // Inline styles on the library's parts (the popover's own position, from React Aria, aside).
+  inline: string[];
 }
 
 async function geometry(page: Page): Promise<Geometry> {
@@ -43,7 +50,15 @@ async function geometry(page: Page): Promise<Geometry> {
       actions: { height: rect(actions).height, scrolls: actions.scrollHeight > actions.clientHeight },
       cells: [...pop.querySelectorAll<HTMLElement>("[data-hold-menu-reaction], [data-hold-menu-more]")]
         .filter((el) => el.offsetParent !== null)
-        .map((el) => ({ label: el.dataset.holdMenuReaction ?? "+", left: rect(el).left, width: rect(el).width })),
+        .map((el) => ({
+          label: el.dataset.holdMenuReaction ?? "+",
+          left: rect(el).left,
+          width: rect(el).width,
+          height: rect(el).height,
+        })),
+      inline: [...pop.querySelectorAll<HTMLElement>("[data-hold-menu-reactions], [data-hold-menu-reactions] > *")]
+        .flatMap((el) => [...el.style].filter((name) => !name.startsWith("--_hold-menu-")))
+        .filter((name, i, all) => all.indexOf(name) === i),
     };
   });
 }
@@ -77,9 +92,76 @@ test.describe("narrow screens and 200% zoom", () => {
     expect(g.cells.map((c) => c.label)).toEqual(["👍", "❤️", "😂", "🙏", "+"]);
     expect(g.bar.left).toBeGreaterThanOrEqual(CONTAINER_PADDING - 0.5);
     expect(g.bar.right).toBeLessThanOrEqual(g.viewport.width - CONTAINER_PADDING + 0.5);
-    for (const cell of g.cells) expect(cell.width).toBeGreaterThanOrEqual(LEAST_TARGET);
+    for (const cell of g.cells) {
+      expect(cell.width).toBeGreaterThanOrEqual(LEAST_TARGET);
+      // Narrowed cells stay circles, as native draws them.
+      expect(Math.abs(cell.height - cell.width)).toBeLessThan(0.5);
+    }
     expect(g.popover.left).toBeGreaterThanOrEqual(CONTAINER_PADDING - 0.5);
     expect(g.popover.right).toBeLessThanOrEqual(g.viewport.width - CONTAINER_PADDING + 0.5);
+    expect(g.inline).toEqual([]);
+
+    // Back to the phone's full width with the menu still open: every emoji and its full size come back.
+    await page.setViewportSize({ width: 390, height: 844 });
+    // WebKit can report the new width only on a later resize event, so this waits for the last one.
+    await expect
+      .poll(async () => (await geometry(page)).cells.map((c) => `${c.label} ${Math.round(c.width)}`))
+      .toEqual(["👍 38", "❤️ 38", "😂 38", "😮 38", "😢 38", "🙏 38", "+ 38"]);
+    expect((await geometry(page)).inline).toEqual([]);
+  });
+
+  test("a reaction that turns on while the menu is open is shown, and the next unselected one makes room", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 195, height: 422 });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    const trigger = page.getByTestId("live-trigger");
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.focus();
+    await page.keyboard.press("Shift+F10");
+    await placed(page);
+    const before = await geometry(page);
+    expect(before.cells.map((c) => c.label)).toEqual(["👍", "❤️", "😂", "😮", "+"]);
+
+    // The Lab card selects 🙏 1 s after the menu opens, as a friend's reaction arriving would.
+    await expect(page.getByTestId("live-🙏")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("live-🙏")).toBeVisible();
+    const after = await geometry(page);
+    expect(after.cells.map((c) => c.label)).toEqual(["👍", "❤️", "😂", "🙏", "+"]);
+    expect(after.bar.right).toBeLessThanOrEqual(after.viewport.width - CONTAINER_PADDING + 0.5);
+  });
+
+  test("the app's class names style the bar's parts, and fitting the row never overrides them", async ({ page }) => {
+    await page.setViewportSize({ width: 200, height: 640 });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    // A compact bar, as an app's stylesheet or Tailwind would give it: 20 px cells (under WCAG's 24 px, the
+    // app's call), 2 px apart, 4 px in from the ends.
+    await page.addStyleTag({
+      content: ".lab-bar { gap: 2px; padding: 4px; } .lab-cell { width: 20px; height: 20px; font-size: 14px; }",
+    });
+    await page.getByTestId("tab-lab").click();
+    const trigger = page.getByTestId("live-trigger");
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.focus();
+    await page.keyboard.press("Shift+F10");
+    await placed(page);
+    // 7 × 22 px fits the 174 px the bar has here, so nothing narrows or drops, though 7 × 26 px wouldn't.
+    const g = await geometry(page);
+    expect(g.cells.map((c) => c.label)).toEqual(["👍", "❤️", "😂", "😮", "😢", "🙏", "+"]);
+    for (const cell of g.cells) expect([cell.width, cell.height]).toEqual([20, 20]);
+    expect(g.inline).toEqual([]);
+    const padding = await page
+      .locator("[data-hold-menu-reactions]")
+      .evaluate((el) => getComputedStyle(el).paddingInlineStart);
+    expect(padding).toBe("4px");
+    // Narrower still, the row fits as it would by default: cells narrow to their least, then emoji drop.
+    await page.setViewportSize({ width: 150, height: 640 });
+    await expect(page.locator("[data-hold-menu-content] [data-hold-menu-reaction]:visible")).not.toHaveCount(6);
+    const narrow = await geometry(page);
+    expect(narrow.bar.right).toBeLessThanOrEqual(narrow.viewport.width - CONTAINER_PADDING + 0.5);
+    expect(narrow.cells.at(-1)?.label).toBe("+");
+    expect(narrow.inline).toEqual([]);
   });
 
   test("a message with no room above or below keeps its start in view and the actions a usable, scrolling list", async ({
@@ -98,6 +180,43 @@ test.describe("narrow screens and 200% zoom", () => {
       expect(g.popover.bottom).toBeLessThanOrEqual(g.viewport.height - CONTAINER_PADDING + 0.5);
       await closeMenu(page);
     }
+  });
+
+  test("a tall message scrolled under the top of its list keeps 44 px showing below the list's edge", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-8");
+    // The list renders rows as they scroll into view, from the end.
+    await expect
+      .poll(async () => {
+        await page.evaluate(() => {
+          let list = document.querySelector('[data-testid^="bubble-"]')!.parentElement;
+          while (list !== null && !/(auto|scroll)/.test(getComputedStyle(list).overflowY)) list = list.parentElement;
+          list!.scrollTop = list!.scrollHeight;
+        });
+        return bubble.count();
+      })
+      .toBe(1);
+    await bubble.getByText("Read more").click();
+    await expect(bubble.getByText("Show less")).toBeVisible();
+    // Scroll the list so the message starts 120 px above the list's top edge, under the app's header.
+    const listTop = await bubble.evaluate((el) => {
+      let list = el.parentElement;
+      while (list !== null && !/(auto|scroll)/.test(getComputedStyle(list).overflowY)) list = list.parentElement;
+      if (list === null) throw new Error("no scrolling list");
+      const top = list.getBoundingClientRect().top;
+      list.scrollTop += el.getBoundingClientRect().top - top + 120;
+      el.focus({ preventScroll: true });
+      return top;
+    });
+    const bubbleBox = await bubble.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+    expect(bubbleBox.top).toBeLessThan(listTop - 100);
+    expect(bubbleBox.bottom).toBeGreaterThan(640);
+    await page.keyboard.press("Shift+F10");
+    await placed(page);
+    const g = await geometry(page);
+    expect(g.popover.top).toBeGreaterThanOrEqual(listTop + 44);
+    expect(g.popover.top).toBeLessThan(listTop + 44 + 20);
   });
 });
 

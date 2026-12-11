@@ -70,6 +70,62 @@ test.describe("expo-hold-menu Web", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("a menu a screen reader or key opens focuses its first item, even after a mouse click on the message", async ({
+    page,
+  }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-2");
+    // A plain click first, so a pointer was the last thing to touch the message.
+    await bubble.click();
+    // VoiceOver's Control-Option-Shift-M and a keyboard's menu key fire `contextmenu` with no pointer pressed,
+    // at the element's centre: a MouseEvent in some engines, a PointerEvent with no pointer type in others.
+    for (const init of [
+      { kind: "MouseEvent" },
+      { kind: "PointerEvent", pointerType: "" },
+    ] as const) {
+      await bubble.evaluate((el, init) => {
+        const r = el.getBoundingClientRect();
+        const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true };
+        el.dispatchEvent(
+          init.kind === "MouseEvent"
+            ? new MouseEvent("contextmenu", at)
+            : new PointerEvent("contextmenu", { ...at, pointerType: init.pointerType }),
+        );
+      }, init);
+      await expect(page.getByTestId("action-reply"), init.kind).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("menu-msg-2")).toBeHidden();
+    }
+
+    // A right-click still opens at the pointer, with nothing focused in the list.
+    await bubble.click({ button: "right" });
+    await expect(page.getByTestId("menu-msg-2")).toBeVisible();
+    await expect(page.getByTestId("action-reply")).not.toBeFocused();
+  });
+
+  test.describe("on a Mac", () => {
+    test.beforeEach(async ({ context }) => {
+      // React Aria reads the platform from `userAgentData` where the browser has it (Chromium), else `platform`.
+      await context.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" });
+        Object.defineProperty(Navigator.prototype, "userAgentData", { get: () => undefined });
+      });
+    });
+
+    test("Control-Enter opens the menu with its first item focused", async ({ page }) => {
+      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      // Reached with Tab, as a keyboard user does: React Aria moves focus into the menu at once only once it has
+      // seen the keyboard in use (Control-Enter itself doesn't count), and after any animation for a screen reader.
+      const bubble = page.getByTestId("bubble-msg-2");
+      await bubble.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(bubble).toBeFocused();
+      await page.keyboard.press("Control+Enter");
+      await expect(page.getByTestId("action-reply")).toBeFocused();
+    });
+  });
+
   test("selecting Reply focuses the composer after the popover unmounts", async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     const bubble = page.getByTestId("bubble-msg-2");
