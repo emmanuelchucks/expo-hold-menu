@@ -357,11 +357,10 @@ final class HoldMenuOverlay: UIView {
     var focusReach: CGFloat { ceil(HoldMenuOverlay.focusRise + (cell * HoldMenuOverlay.focusScale - height) / 2) }
   }
 
-  /// On 26+, Messages' own tapback row, measured on iOS 27.2: a 64 pt capsule of 49 pt cells, each button the
-  /// capsule's full height, 8 pt in from each end, its emoji set at 27 pt, 5 pt above the bubble.
-  private static let barLook: BarLook = hasGlass
-    ? BarLook(height: 64, cell: 49, padding: 8, emojiSize: 27, moreIconSize: 22, gap: 5)
-    : BarLook(height: 52, cell: 44, padding: 6, emojiSize: 28, moreIconSize: 22, gap: 8)
+  /// Messages' own tapback row, the same on iOS 18.7 (an iPhone XR) and 27.2: a 64 pt capsule of 49 pt cells, each
+  /// button the capsule's full height, 8 pt in from each end, its emoji set at 27 pt, 5 pt above the bubble. Only
+  /// the material differs by version.
+  private static let barLook = BarLook(height: 64, cell: 49, padding: 8, emojiSize: 27, moreIconSize: 22, gap: 5)
 
   private struct PanelLook {
     let radius: CGFloat

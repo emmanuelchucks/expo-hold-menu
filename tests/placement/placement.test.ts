@@ -438,9 +438,8 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
   const barVariants = [
     { bar: { width: 352, height: 79 }, barGap: 4 }, // Android
     { bar: { width: 208, height: 79 }, barGap: 4 },
-    { bar: { width: 359, height: 84 }, barGap: 5, ...iosLift }, // iOS 26+
+    { bar: { width: 359, height: 84 }, barGap: 5, ...iosLift }, // iOS, 18 and 26+ alike
     { bar: { width: 212, height: 84 }, barGap: 5, ...iosLift },
-    { bar: { width: 320, height: 67 }, barGap: 8, ...iosLift }, // iOS 18
     { bar: null, barGap: 8 }, // actions-only, Android
     { bar: null, barGap: 8, ...iosLift }, // actions-only, iOS
   ];
