@@ -215,11 +215,10 @@ final class HoldMenuOverlay: UIView {
       holder.bounds = holder.frame
       stage.addSubview(holder)
     }
-    for holder in [follows, rides] {
-      holder.frame = clip.bounds
-      holder.bounds = holder.frame
-      lifted.addSubview(holder)
-    }
+    lifted.addSubview(follows)
+    rides.frame = clip.bounds
+    rides.bounds = rides.frame
+    lifted.addSubview(rides)
 
     if let placedActions = placement.actions, let naturalPanel = panelSize {
       panel.frame = cgRect(placedActions)
@@ -234,10 +233,6 @@ final class HoldMenuOverlay: UIView {
       stays.addSubview(panel)
     }
 
-    for holder in [copyShade, copyClipHost] {
-      holder.frame = clip.bounds
-      holder.bounds = holder.frame
-    }
     follows.addSubview(copyShade)
     copyShade.addSubview(copyClipHost)
     // The press's shadow carries on under the copy, cast from the pixels its window shows.
@@ -253,9 +248,9 @@ final class HoldMenuOverlay: UIView {
 
     let initialClip = convert(sourceClip, to: stage)
     let mask = WindowMask(hasCutFade: placement.arrangement == .cut, fade: Self.cutFade)
-    mask.apply(listWindow(frame: startFrame, clip: initialClip) ?? startFrame, cutFadeActive: false)
     copyClipHost.mask = mask
     windowMask = mask
+    show(listWindow(frame: startFrame, clip: initialClip) ?? startFrame, copy: startFrame, cutFadeActive: false)
 
     if let placedBar = placement.bar {
       let barSpace = cgRect(placedBar)
@@ -755,6 +750,18 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
+  /// Shows the copy through `window` (stage coordinates) and fits the copy's holders, which cast its shadow, to the
+  /// copy's part of it, so the shadow's offscreen passes cover the copy rather than the screen. Each holder keeps
+  /// the stage's coordinates inside it.
+  private func show(_ window: CGRect, copy: CGRect, cutFadeActive: Bool) {
+    windowMask?.apply(window, cutFadeActive: cutFadeActive)
+    let span = CGRect(x: copy.minX - 2, y: window.minY, width: copy.width + 4, height: window.height)
+    for holder in [follows, copyShade, copyClipHost] {
+      holder.bounds = span
+      holder.center = CGPoint(x: span.midX, y: span.midY)
+    }
+  }
+
   private func visibleEdgeRect(of copy: CGRect, clip clipRect: CGRect) -> CGRect {
     let clipped = copy.intersection(clipRect)
     return clipped.isNull || clipped.isEmpty ? copy : clipped
@@ -959,7 +966,7 @@ final class HoldMenuOverlay: UIView {
     let copyChanges: () -> Void = {
       self.picture.transform = self.restTransform
       self.picture.center = self.restCenter
-      self.windowMask?.apply(self.restWindow, cutFadeActive: true)
+      self.show(self.restWindow, copy: self.target, cutFadeActive: true)
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
@@ -1070,7 +1077,7 @@ final class HoldMenuOverlay: UIView {
         self.picture.center = self.placement.arrangement == .cut
           ? CGPoint(x: back.midX, y: back.minY + self.pictureHeight / 2)
           : CGPoint(x: back.midX, y: back.midY)
-        self.windowMask?.apply(backWindow, cutFadeActive: false)
+        self.show(backWindow, copy: back, cutFadeActive: false)
       } else {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
