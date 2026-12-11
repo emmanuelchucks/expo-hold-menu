@@ -283,14 +283,18 @@ class HoldMenuOverlay(
     hostContainer.width / density.toDouble(),
     hostContainer.height / density.toDouble(),
   )
+  // The system bars and cutout where they overlap the menu's frame: a window that isn't edge-to-edge already keeps its
+  // content between them.
   private val safe = run {
     val insets = hostContainer.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, hostContainer) }
       ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    val root = hostContainer.rootView
+    fun overlap(inset: Int?, gap: Int) = max(0, (inset ?: 0) - gap) / density.toDouble()
     HoldMenuInsets(
-      (insets?.top ?: 0) / density.toDouble(),
-      (insets?.left ?: 0) / density.toDouble(),
-      (insets?.bottom ?: 0) / density.toDouble(),
-      (insets?.right ?: 0) / density.toDouble(),
+      overlap(insets?.top, origin[1]),
+      overlap(insets?.left, origin[0]),
+      overlap(insets?.bottom, root.height - origin[1] - hostContainer.height),
+      overlap(insets?.right, root.width - origin[0] - hostContainer.width),
     )
   }
   private val copyRect = HoldMenuRect(
