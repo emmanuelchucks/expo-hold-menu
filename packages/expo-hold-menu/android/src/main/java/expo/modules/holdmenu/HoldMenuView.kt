@@ -446,8 +446,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    val previousA11yFocus = findAccessibilityFocusedView(host.container) ?: this
-    val previousInputFocus = rootView.findFocus()?.takeIf { isSelfOrDescendant(it) }
+    val previousA11yFocus = findAccessibilityFocusedView(host.container)
+    val previousInputFocus = rootView.findFocus()
+    val openedByKeyboard = !isInTouchMode
 
     val frame = computeWindowFrame()
     val sourceTransform = computeWindowTransform()
@@ -497,7 +498,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         },
         fading = { setSourceHidden(false) },
-        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus) },
+        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus, openedByKeyboard) },
         closed = { picked -> overlayClosed(picked) },
       )
       dropPendingPick = false
@@ -544,16 +545,21 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /**
    * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
-   * here. A screen reader's focus goes back where it was when the menu opened. A keyboard's goes back to what in the
-   * trigger had it, else to what the screen reader was on there, else to the trigger: never to the window's first
-   * view, and never to a different control from the screen reader's.
+   * here. A screen reader's focus goes back where it was when the menu opened, else to the trigger. A keyboard's goes
+   * back to what in the trigger had it, else to what the screen reader was on there (never a different control from
+   * the screen reader's), else, for a menu opened from the keyboard, to what had it then (a button that opened it),
+   * else to the trigger; only if none of those can take it does the window give it to its first view.
    */
-  private fun returnFocus(a11yTarget: View, inputTarget: View?) {
+  private fun returnFocus(a11yBefore: View?, inputBefore: View?, openedByKeyboard: Boolean) {
     if (!isAttachedToWindow) return
-    val a11y = a11yTarget.takeIf { it.isAttachedToWindow } ?: this
+    val a11y = a11yBefore?.takeIf { it.isAttachedToWindow } ?: this
     if (!isInTouchMode) {
-      val input = inputTarget?.takeIf { it.isAttachedToWindow } ?: a11y.takeIf { isSelfOrDescendant(it) }
-      if (input?.requestFocus() != true) requestFocus()
+      listOfNotNull(
+        inputBefore?.takeIf { isSelfOrDescendant(it) },
+        a11yBefore?.takeIf { isSelfOrDescendant(it) },
+        inputBefore?.takeIf { openedByKeyboard },
+        this,
+      ).firstOrNull { it.isAttachedToWindow && it.requestFocus() }
     }
     a11y.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
   }
