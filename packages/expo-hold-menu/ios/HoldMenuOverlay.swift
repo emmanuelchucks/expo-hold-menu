@@ -30,8 +30,8 @@ final class HoldMenuOverlay: UIView {
   private let picture: UIView
   private let from: CGRect
   private let sourceClip: CGRect
-  private let shownTransform: CGAffineTransform
-  private let shownShadow: Float
+  /// The press grow the copy starts from, read as the overlay takes over (`open`).
+  private var pressGrow = CGAffineTransform.identity
   private let sourceTransform: CGAffineTransform
   private let openedSize: CGSize
   private weak var hostView: UIView?
@@ -63,7 +63,8 @@ final class HoldMenuOverlay: UIView {
   private let copyClipHost = PassThroughView()
   /// With `follows`, casts the copy's shadow from what its window shows (iOS 18's second layer).
   private let copyShade = PassThroughView()
-  private var windowMask: WindowMask?
+  /// The copy shows only through this: the list's window onto it at either end, the whole copy while open.
+  private let windowMask = UIView()
   private let anyEmoji = EmojiField(frame: .zero)
 
   private var cells: [
@@ -132,8 +133,6 @@ final class HoldMenuOverlay: UIView {
     picture: UIView,
     from: CGRect,
     sourceClip: CGRect,
-    shownTransform: CGAffineTransform,
-    shownShadow: Float,
     sourceTransform: CGAffineTransform = .identity,
     offer: HoldMenuOffer,
     finger: CGPoint?,
@@ -145,8 +144,6 @@ final class HoldMenuOverlay: UIView {
     self.picture = picture
     self.from = from
     self.sourceClip = sourceClip
-    self.shownTransform = shownTransform
-    self.shownShadow = shownShadow
     self.sourceTransform = sourceTransform
     self.offer = offer
     self.isDark = sourceTraitCollection.userInterfaceStyle == .dark
@@ -190,7 +187,8 @@ final class HoldMenuOverlay: UIView {
       barGap: Double(Self.barLook.gap),
       pixelScale: Double(window.screen.scale),
       lift: Self.liftGrow,
-      maxLift: Self.liftMaxScale
+      maxLift: Self.liftMaxScale,
+      overlap: true
     )
     placement = HoldMenuLayout.place(
       window: menuSize(hostView.bounds.size),
@@ -210,7 +208,8 @@ final class HoldMenuOverlay: UIView {
 
     // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
     // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink. `follows` also casts the copy's shadow.
-    for holder in [stays, lifted] {
+    // Short of room the actions overlap the copy, so they're drawn over it; otherwise the panel grows from under it.
+    for holder in placement.arrangement == .overlap ? [lifted, stays] : [stays, lifted] {
       holder.frame = clip.bounds
       holder.bounds = holder.frame
       stage.addSubview(holder)
@@ -235,22 +234,13 @@ final class HoldMenuOverlay: UIView {
 
     follows.addSubview(copyShade)
     copyShade.addSubview(copyClipHost)
-    // The press's shadow carries on under the copy, cast from the pixels its window shows.
-    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) {
-      shadow.cast(on: layer)
-      layer.shadowOpacity = shownShadow
-    }
+    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) { shadow.cast(on: layer) }
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
-    picture.center = startCenter
     copyClipHost.addSubview(picture)
-
-    let initialClip = convert(sourceClip, to: stage)
-    let mask = WindowMask(hasCutFade: placement.arrangement == .cut, fade: Self.cutFade)
-    copyClipHost.mask = mask
-    windowMask = mask
-    show(listWindow(frame: startFrame, clip: initialClip) ?? startFrame, copy: startFrame, cutFadeActive: false)
+    windowMask.backgroundColor = .black
+    copyClipHost.mask = windowMask
 
     if let placedBar = placement.bar {
       let barSpace = cgRect(placedBar)
@@ -327,7 +317,6 @@ final class HoldMenuOverlay: UIView {
   private static let neighborNudge: CGFloat = 5
   private static let rowHeight: CGFloat = 44
   private static let panelWidth: CGFloat = 250
-  private static let cutFade: CGFloat = 32
   /// UIKit's lifted preview on iOS 18.5, 26.5 and 27.2 (`measure-press`): 26 pt more on its longest side than the
   /// view, at most 1.15×, and no wider than the screen allows. The press grow carries straight on into it.
   private static let liftGrow = 26.0
@@ -687,18 +676,11 @@ final class HoldMenuOverlay: UIView {
   private var target: CGRect { cgRect(placement.copy) }
   private var restScale: CGFloat { CGFloat(placement.scale) }
   private var startTransform: CGAffineTransform {
-    shownTransform.concatenating(sourceTransform)
+    pressGrow.concatenating(sourceTransform)
   }
   private var restTransform: CGAffineTransform {
     sourceTransform.concatenating(CGAffineTransform(scaleX: restScale, y: restScale))
   }
-  private var restCenter: CGPoint {
-    placement.arrangement == .cut
-      ? CGPoint(x: target.midX, y: target.minY + pictureHeight * restScale / 2)
-      : CGPoint(x: target.midX, y: target.midY)
-  }
-  /// The capture's height as the list draws it (the list may scale its rows).
-  private var pictureHeight: CGFloat { picture.bounds.height * hypot(sourceTransform.c, sourceTransform.d) }
   private var fromInStage: CGRect { convert(from, to: stage) }
 
   /// The trigger as the press left it on frame 0: grown about its own middle.
@@ -711,49 +693,23 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
-  /// The copy's centre on frame 0. A capped capture covers only the trigger's top, so its centre is carried by the
-  /// press grow about the whole trigger's middle rather than grown about.
-  private var startCenter: CGPoint {
-    let middle = CGPoint(x: fromInStage.midX, y: fromInStage.midY)
-    let offset = CGPoint(
-      x: 0,
-      y: placement.arrangement == .cut ? (pictureHeight - fromInStage.height) / 2 : 0
-    ).applying(pressGrow)
-    return CGPoint(x: middle.x + offset.x, y: middle.y + offset.y)
-  }
-
-  private var pressGrow: CGAffineTransform {
-    CGAffineTransform(a: shownTransform.a, b: shownTransform.b, c: shownTransform.c, d: shownTransform.d, tx: 0, ty: 0)
-  }
-
   private func listWindow(frame: CGRect, clip clipRect: CGRect) -> CGRect? {
     let visible = frame.intersection(clipRect)
     guard !visible.isNull, !visible.isEmpty else { return nil }
-    if placement.arrangement == .cut {
-      return CGRect(x: clipRect.minX, y: visible.minY, width: clipRect.width, height: visible.height)
-    }
     let top = frame.minY < clipRect.minY ? clipRect.minY : frame.minY - 2
     let bottom = frame.maxY > clipRect.maxY ? clipRect.maxY : frame.maxY + 2
     return CGRect(x: clipRect.minX, y: top, width: clipRect.width, height: max(0, bottom - top))
   }
 
   private var restWindow: CGRect {
-    if placement.arrangement == .cut {
-      return CGRect(x: stage.bounds.minX, y: target.minY, width: stage.bounds.width, height: target.height)
-    }
-    return CGRect(
-      x: stage.bounds.minX,
-      y: target.minY - 2,
-      width: stage.bounds.width,
-      height: target.height + 4
-    )
+    CGRect(x: stage.bounds.minX, y: target.minY - 2, width: stage.bounds.width, height: target.height + 4)
   }
 
   /// Shows the copy through `window` (stage coordinates) and fits the copy's holders, which cast its shadow, to the
   /// copy's part of it, so the shadow's offscreen passes cover the copy rather than the screen. Each holder keeps
   /// the stage's coordinates inside it.
-  private func show(_ window: CGRect, copy: CGRect, cutFadeActive: Bool) {
-    windowMask?.apply(window, cutFadeActive: cutFadeActive)
+  private func show(_ window: CGRect, copy: CGRect) {
+    windowMask.frame = window
     let span = CGRect(x: copy.minX - 2, y: window.minY, width: copy.width + 4, height: window.height)
     for holder in [follows, copyShade, copyClipHost] {
       holder.bounds = span
@@ -898,10 +854,16 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  func open() {
+  /// Lifts the copy from the trigger as the press left it, grown by `pressed` and casting `shadow`.
+  func open(pressed: CGAffineTransform, shadow: Float) {
+    pressGrow = CGAffineTransform(a: pressed.a, b: pressed.b, c: pressed.c, d: pressed.d, tx: 0, ty: 0)
     let start = startFrame
     let initialClip = convert(sourceClip, to: stage)
+    // The press's shadow carries on under the copy, cast from the pixels its window shows.
+    for layer in shadowCasters { layer.shadowOpacity = shadow }
     picture.transform = startTransform
+    picture.center = CGPoint(x: start.midX, y: start.midY)
+    show(listWindow(frame: start, clip: initialClip) ?? start, copy: start)
 
     // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
     // fades in rather than growing.
@@ -964,8 +926,8 @@ final class HoldMenuOverlay: UIView {
 
     let copyChanges: () -> Void = {
       self.picture.transform = self.restTransform
-      self.picture.center = self.restCenter
-      self.show(self.restWindow, copy: self.target, cutFadeActive: true)
+      self.picture.center = CGPoint(x: self.target.midX, y: self.target.midY)
+      self.show(self.restWindow, copy: self.target)
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
@@ -1073,10 +1035,8 @@ final class HoldMenuOverlay: UIView {
 
       if let back, let backWindow, canFlyBack {
         self.picture.transform = self.sourceTransform
-        self.picture.center = self.placement.arrangement == .cut
-          ? CGPoint(x: back.midX, y: back.minY + self.pictureHeight / 2)
-          : CGPoint(x: back.midX, y: back.midY)
-        self.show(backWindow, copy: back, cutFadeActive: false)
+        self.picture.center = CGPoint(x: back.midX, y: back.midY)
+        self.show(backWindow, copy: back)
       } else {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
@@ -1663,46 +1623,6 @@ private final class ClipView: UIView {
     let hit = super.hitTest(point, with: event)
     return hit === self ? nil : hit
   }
-}
-
-private final class WindowMask: UIView {
-  private let solid = UIView()
-  private let gradient = GradientView()
-  private let fadeCover = UIView()
-  private let fadeHeight: CGFloat
-
-  init(hasCutFade: Bool, fade: CGFloat) {
-    self.fadeHeight = hasCutFade ? max(0, fade) : 0
-    super.init(frame: .zero)
-    solid.backgroundColor = .black
-    gradient.gradient?.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
-    fadeCover.backgroundColor = .black
-    addSubview(solid)
-    if hasCutFade {
-      addSubview(gradient)
-      addSubview(fadeCover)
-    }
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  func apply(_ rect: CGRect, cutFadeActive: Bool) {
-    frame = rect
-    let activeFade = min(fadeHeight, max(0, rect.height))
-    let solidHeight = max(0, rect.height - activeFade)
-    solid.frame = CGRect(x: 0, y: 0, width: rect.width, height: solidHeight)
-    if fadeHeight > 0 {
-      let fadeFrame = CGRect(x: 0, y: solidHeight, width: rect.width, height: activeFade)
-      gradient.frame = fadeFrame
-      fadeCover.frame = fadeFrame
-      fadeCover.alpha = cutFadeActive ? 0 : 1
-    }
-  }
-}
-
-private final class GradientView: UIView {
-  override class var layerClass: AnyClass { CAGradientLayer.self }
-  var gradient: CAGradientLayer? { layer as? CAGradientLayer }
 }
 
 private func menuPoint(_ point: CGPoint) -> HoldMenuPoint {

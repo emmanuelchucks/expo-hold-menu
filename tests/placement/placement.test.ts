@@ -22,7 +22,7 @@ interface HoldMenuSize {
   readonly height: number;
 }
 
-type HoldMenuArrangement = "keep" | "shift" | "beside" | "shrink" | "cut";
+type HoldMenuArrangement = "keep" | "shift" | "beside" | "shrink" | "cut" | "overlap";
 
 interface HoldMenuPlacement {
   readonly arrangement: HoldMenuArrangement;
@@ -46,6 +46,7 @@ interface HoldMenuPlacementInput {
     readonly barGap?: number;
     readonly lift?: number;
     readonly maxLift?: number;
+    readonly overlap?: boolean;
   };
 }
 
@@ -121,6 +122,7 @@ function placementLine(input: HoldMenuPlacementInput): string {
     options?.barGap ?? 8,
     options?.lift ?? 0,
     options?.maxLift ?? 1,
+    options?.overlap ? 1 : 0,
   ].join(" ");
 }
 
@@ -197,7 +199,10 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
   if (p.actions !== null && !inside(p.actions, area)) errs.push("actions outside viewport");
   if (p.clip.y < input.safe.top - 0.01) errs.push("clip enters status bar");
   if (p.bar !== null && overlaps(p.bar, p.copy)) errs.push("bar overlaps copy");
-  if (p.actions !== null && overlaps(p.actions, p.copy)) errs.push("actions overlap copy");
+  if (p.actions !== null && p.arrangement !== "overlap" && overlaps(p.actions, p.copy)) errs.push("actions overlap copy");
+  // Only a cut shows part of the copy; every other arrangement shows all of it.
+  const whole = input.copy.height * p.scale;
+  if (p.arrangement !== "cut" && Math.abs(p.copy.height - whole) > 1.01) errs.push("copy not whole");
   if (p.bar !== null && p.actions !== null && overlaps(p.bar, p.actions)) {
     errs.push("bar overlaps actions");
   }
@@ -206,7 +211,15 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
   if (p.bar !== null && (p.bar.x >= p.copy.x + p.copy.width - 0.01 || p.bar.x + p.bar.width <= p.copy.x + 0.01)) {
     errs.push("bar detached from copy");
   }
-  if (p.actions !== null && p.arrangement !== "beside" && p.actions.y < p.copy.y + p.copy.height - 0.01) {
+  if (p.actions !== null && p.arrangement === "overlap" && p.actions.y < p.copy.y - 0.01) {
+    errs.push("actions above the copy's start");
+  }
+  if (
+    p.actions !== null &&
+    p.arrangement !== "beside" &&
+    p.arrangement !== "overlap" &&
+    p.actions.y < p.copy.y + p.copy.height - 0.01
+  ) {
     errs.push("actions not below copy");
   }
   if (p.actions !== null && p.arrangement === "beside") {
@@ -351,9 +364,9 @@ describe("place() pinned answers, one per arrangement and side", () => {
       out: { arrangement: "shrink", scale: 0.7, copy: r(16, 125, 140, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
     },
     {
-      name: "cut a copy too tall to shrink, showing its start at minScale",
+      name: "cut a copy that wouldn't fit whole at minScale, showing its start at its own size",
       input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false },
-      out: { arrangement: "cut", scale: 0.55, copy: r(16, 125, 110, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
+      out: { arrangement: "cut", scale: 1, copy: r(16, 125, 200, 469), bar: r(16, 67, 300, 50), actions: r(16, 602, 250, 200) },
     },
     {
       name: "iOS lift: a 200×60 copy grows 26 pt on its longest side about its middle (×1.13)",
@@ -371,14 +384,24 @@ describe("place() pinned answers, one per arrangement and side", () => {
       out: { arrangement: "keep", scale: 374 / 360, copy: r(8, 298.0556, 374, 103.8889), bar: r(8, 240.0556, 300, 50), actions: r(8, 409.9444, 250, 200) },
     },
     {
-      name: "iOS lift: a tall copy that fits whole at minScale of the trigger shrinks rather than cutting, though the lift took it past",
-      input: { ...phone, copy: r(16, 100, 200, 840), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
-      out: { arrangement: "shrink", scale: 469 / 840, copy: r(16 - 13 / 42 * 10, 125, 200 * 469 / 840, 469), bar: r(16 - 13 / 42 * 10, 67, 300, 50), actions: r(16 - 13 / 42 * 10, 602, 250, 200) },
+      name: "with a lift, a copy too tall to fit whole at minScale is cut at its lifted size",
+      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
+      out: { arrangement: "cut", scale: 1.013, copy: r(14.7, 125, 202.6, 469), bar: r(14.7, 67, 300, 50), actions: r(14.7, 602, 250, 200) },
     },
     {
-      name: "iOS lift: a copy too tall for that is cut at minScale of the trigger, not of the lifted copy",
-      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
-      out: { arrangement: "cut", scale: 0.55, copy: r(14.7, 125, 110, 469), bar: r(14.7, 67, 300, 50), actions: r(14.7, 602, 250, 200) },
+      name: "iOS overlap: a copy taller than the room shrinks to show whole below the bar, the actions over its end",
+      input: { ...phone, copy: r(16, 100, 200, 2000), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "overlap", scale: 677 / 2000, copy: r(14.7, 125, 67.7, 677), bar: r(14.7, 67, 300, 50), actions: r(14.7, 602, 250, 200) },
+    },
+    {
+      name: "iOS overlap, my message: the copy, bar and actions end at the lifted copy's right edge",
+      input: { ...phone, copy: r(174, 100, 200, 2000), bar, actions, alignRight: true, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "overlap", scale: 677 / 2000, copy: r(307.6, 125, 67.7, 677), bar: r(75.3, 67, 300, 50), actions: r(125.3, 602, 250, 200) },
+    },
+    {
+      name: "iOS overlap: a copy that fits below the bar keeps its lifted size, and the actions cover what of it they must",
+      input: { ...phone, copy: r(16, 100, 200, 600), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "overlap", scale: 626 / 600, copy: r(16 - 13 / 3, 125, 200 * 626 / 600, 626), bar: r(16 - 13 / 3, 67, 300, 50), actions: r(16 - 13 / 3, 602, 250, 200) },
     },
     {
       name: "iOS lift: grown to the area's width on a fractional safe area, it starts at the area's edge and keeps",
@@ -433,8 +456,9 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   // Each platform's real bar (cells plus the lift room above them) and its gap to the copy: 6 emoji and the
   // picker, and 3 and the picker.
-  // iOS lifts the copy 26 pt on its longest side, at most ×1.15; Android doesn't.
-  const iosLift = { lift: 26, maxLift: 1.15 };
+  // iOS lifts the copy 26 pt on its longest side, at most ×1.15, and lets the actions overlap a copy short of room;
+  // Android does neither.
+  const iosLift = { lift: 26, maxLift: 1.15, overlap: true };
   const barVariants = [
     { bar: { width: 352, height: 79 }, barGap: 4 }, // Android
     { bar: { width: 208, height: 79 }, barGap: 4 },
@@ -456,7 +480,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   const sweep: HoldMenuPlacementInput[] = [];
   for (const win of windows) {
-    for (const { bar, barGap, lift, maxLift } of barVariants) {
+    for (const { bar, barGap, lift, maxLift, overlap } of barVariants) {
       for (const actions of actionVariants) {
         for (const ch of copyHeights) {
           for (const cy of yPositions) {
@@ -472,7 +496,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
                 bar,
                 actions,
                 alignRight,
-                options: { pixelScale: 2, barGap, lift, maxLift },
+                options: { pixelScale: 2, barGap, lift, maxLift, overlap },
               });
             }
           }
@@ -512,7 +536,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   const allCases = [...sweep, ...edgeCases];
 
-  it(`agrees within ${TOLERANCE} pt between Swift and Kotlin for all ${allCases.length} matrix cases and exercises all 5 arrangements`, () => {
+  it(`agrees within ${TOLERANCE} pt between Swift and Kotlin for all ${allCases.length} matrix cases and exercises all 6 arrangements`, () => {
     const lines = allCases.map(placementLine);
     const { swift, kotlin } = runNativeTwins(lines);
     expect(swift).toHaveLength(allCases.length);
@@ -537,7 +561,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
     expect(mismatches.slice(0, 10)).toStrictEqual([]);
     expect(invariantErrors.slice(0, 10)).toStrictEqual([]);
-    expect([...seen].sort()).toStrictEqual(["beside", "cut", "keep", "shift", "shrink"]);
+    expect([...seen].sort()).toStrictEqual(["beside", "cut", "keep", "overlap", "shift", "shrink"]);
   });
 
   it("matches between Swift and Kotlin on 400 fast-check fuzzed layouts", () => {
@@ -576,7 +600,10 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
         alignRight: fc.boolean(),
         pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
         barGap: fc.constantFrom(4, 5, 8),
-        lift: fc.constantFrom({ lift: 0, maxLift: 1 }, { lift: 26, maxLift: 1.15 }),
+        platform: fc.constantFrom(
+          { lift: 0, maxLift: 1, overlap: false },
+          { lift: 26, maxLift: 1.15, overlap: true },
+        ),
       }),
       400,
     );
@@ -588,7 +615,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       bar: s.bar,
       actions: s.actions,
       alignRight: s.alignRight,
-      options: { pixelScale: s.pixelScale, barGap: s.barGap, ...s.lift },
+      options: { pixelScale: s.pixelScale, barGap: s.barGap, ...s.platform },
     }));
 
     const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));

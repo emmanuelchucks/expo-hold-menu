@@ -37,6 +37,12 @@ data class HoldMenuLayoutOptions(
    */
   val lift: Double = 0.0,
   val maxLift: Double = 1.0,
+  /**
+   * UIKit's rule for a menu short of room (iOS): the copy is never shrunk for the menu, nor cut; it's shrunk only as
+   * far as it must be to show whole below the bar, and the actions cover what of its end they must. Off, short of room the copy
+   * shrinks to fit whole with the menu, down to [minScale], or else is cut at its lifted size.
+   */
+  val overlap: Boolean = false,
 ) {
   companion object {
     val DEFAULT = HoldMenuLayoutOptions()
@@ -65,7 +71,7 @@ fun holdMenuSnapRect(rect: HoldMenuRect, scale: Double): HoldMenuRect {
   )
 }
 
-enum class HoldMenuArrangement { KEEP, SHIFT, BESIDE, SHRINK, CUT }
+enum class HoldMenuArrangement { KEEP, SHIFT, BESIDE, SHRINK, CUT, OVERLAP }
 
 data class HoldMenuPlacement(
   val arrangement: HoldMenuArrangement,
@@ -284,6 +290,44 @@ object HoldMenuLayout {
       }
     }
 
+    if (options.overlap) {
+      val fit = if (copy.height > 0.0) min(1.0, min(widthCapScale, (area.height - above) / copy.height)) else 1.0
+      val drawn = shrunk(fit, 0.0)
+      val placedCopy = HoldMenuRect(
+        drawn.x,
+        max(min(copy.y, area.maxY - below - drawn.height), area.y + above),
+        drawn.width,
+        drawn.height,
+      )
+      val placedActions = activeActions?.let {
+        val height = min(actionsHeight, area.height - above)
+        HoldMenuRect(
+          edgeX(actionsWidth, placedCopy.x, placedCopy.width),
+          min(placedCopy.maxY + gap, area.maxY - height),
+          actionsWidth,
+          height,
+        )
+      }
+      return finalize(
+        HoldMenuPlacement(
+          arrangement = HoldMenuArrangement.OVERLAP,
+          copy = placedCopy,
+          scale = fit,
+          bar = activeBar?.let {
+            HoldMenuRect(
+              edgeX(barWidth, placedCopy.x, placedCopy.width),
+              placedCopy.y - above,
+              barWidth,
+              barHeight,
+            )
+          },
+          actions = placedActions,
+          viewport = area,
+          clip = clip,
+        ),
+      )
+    }
+
     val room = area.height - above - below
     if (copy.height > 0.0) {
       val candidateScale = min(widthCapScale, room / copy.height)
@@ -294,7 +338,7 @@ object HoldMenuLayout {
       return stacked(HoldMenuArrangement.SHIFT, min(1.0, widthCapScale))
     }
 
-    val effectiveScale = min(widthCapScale, minScale)
+    val effectiveScale = min(widthCapScale, 1.0)
     val drawnHeight = copy.height * effectiveScale
     val actionsGap = if (activeActions != null) gap else 0.0
     val maxForCopyAndActions = max(0.0, area.height - above - actionsGap)

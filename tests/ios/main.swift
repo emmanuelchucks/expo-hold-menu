@@ -112,8 +112,6 @@ final class OverlayTouchTest {
       picture: picture,
       from: frame,
       sourceClip: bounds,
-      shownTransform: .identity,
-      shownShadow: 0,
       offer: offer,
       finger: nil,
       previousAccessibilityElement: nil,
@@ -125,7 +123,7 @@ final class OverlayTouchTest {
     host.addSubview(overlay)
     self.overlay = overlay
     let opened = CACurrentMediaTime()
-    overlay.open()
+    overlay.open(pressed: .identity, shadow: 0)
     for moment in moments {
       DispatchQueue.main.asyncAfter(deadline: .now() + moment) { [self] in
         check(test.name, at: CACurrentMediaTime() - opened, atRest: moment == moments.last)

@@ -71,6 +71,10 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
   /// times its size and never wider than the area.
   public var lift: Double
   public var maxLift: Double
+  /// UIKit's rule for a menu short of room (iOS): the copy is never shrunk for the menu, nor cut; it's shrunk only as
+  /// far as it must be to show whole below the bar, and the actions cover what of its end they must. Off, short of room the copy
+  /// shrinks to fit whole with the menu, down to `minScale`, or else is cut at its lifted size.
+  public var overlap: Bool
 
   public init(
     gap: Double = 8.0,
@@ -80,7 +84,8 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
     leastShown: Double = 44.0,
     pixelScale: Double = 0.0,
     lift: Double = 0.0,
-    maxLift: Double = 1.0
+    maxLift: Double = 1.0,
+    overlap: Bool = false
   ) {
     self.gap = gap
     self.barGap = barGap
@@ -90,6 +95,7 @@ public struct HoldMenuLayoutOptions: Equatable, Sendable {
     self.pixelScale = pixelScale
     self.lift = lift
     self.maxLift = maxLift
+    self.overlap = overlap
   }
 
   public static let `default` = HoldMenuLayoutOptions()
@@ -123,6 +129,7 @@ public enum HoldMenuArrangement: String, Equatable, Sendable {
   case beside
   case shrink
   case cut
+  case overlap
 }
 
 public struct HoldMenuPlacement: Equatable, Sendable {
@@ -373,6 +380,44 @@ public enum HoldMenuLayout {
       }
     }
 
+    if options.overlap {
+      let fit = copy.height > 0 ? min(1.0, min(widthCapScale, (area.height - above) / copy.height)) : 1.0
+      let drawn = shrunk(fit, y: 0.0)
+      let placedCopy = HoldMenuRect(
+        x: drawn.x,
+        y: max(min(copy.y, area.maxY - below - drawn.height), area.y + above),
+        width: drawn.width,
+        height: drawn.height
+      )
+      let placedActions = activeActions.map { _ in
+        let height = min(actionsHeight, area.height - above)
+        return HoldMenuRect(
+          x: edgeX(actionsWidth, copyX: placedCopy.x, copyWidth: placedCopy.width),
+          y: min(placedCopy.maxY + gap, area.maxY - height),
+          width: actionsWidth,
+          height: height
+        )
+      }
+      return finalize(
+        HoldMenuPlacement(
+          arrangement: .overlap,
+          copy: placedCopy,
+          scale: fit,
+          bar: activeBar.map { _ in
+            HoldMenuRect(
+              x: edgeX(barWidth, copyX: placedCopy.x, copyWidth: placedCopy.width),
+              y: placedCopy.y - above,
+              width: barWidth,
+              height: barHeight
+            )
+          },
+          actions: placedActions,
+          viewport: area,
+          clip: clip
+        )
+      )
+    }
+
     let room = area.height - above - below
     if copy.height > 0 {
       let candidateScale = min(widthCapScale, room / copy.height)
@@ -383,7 +428,7 @@ public enum HoldMenuLayout {
       return stacked(.shift, scale: min(1.0, widthCapScale))
     }
 
-    let effectiveScale = min(widthCapScale, minScale)
+    let effectiveScale = min(widthCapScale, 1.0)
     let drawnHeight = copy.height * effectiveScale
     let actionsGap = activeActions != nil ? gap : 0.0
     let maxForCopyAndActions = max(0.0, area.height - above - actionsGap)
