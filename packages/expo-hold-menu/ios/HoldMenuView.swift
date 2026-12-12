@@ -650,37 +650,36 @@ final class HoldMenuView: ExpoView {
   private static func capturePicture(of view: UIView, scale: CGFloat) -> UIView? {
     let size = view.bounds.size
     guard size.width > 0, size.height > 0 else { return nil }
-    let stripLimit = floor(4096 / max(1, scale))
-    if size.height <= stripLimit, size.width <= stripLimit {
+    let pixels: CGFloat = 4096
+    if max(size.width, size.height) * scale <= pixels {
       return view.snapshotView(afterScreenUpdates: true)
     }
-    // Strips of at most 4096 px, at most four of them: a trigger too tall for that at full resolution is drawn at the
+    // At most four strips of at most 4096 px: a trigger too tall for that at full resolution is drawn at the
     // resolution that fits, since it's shown whole and so that much smaller.
-    let drawScale = min(scale, 4 * 4096 / size.height)
-    let stripHeight = floor(4096 / drawScale)
+    let count = Int(min(4, ceil(size.height * scale / pixels)))
+    let stripHeight = ceil(size.height / CGFloat(count))
+    let drawScale = min(scale, pixels / stripHeight, pixels / size.width)
     let container = UIView(frame: CGRect(origin: .zero, size: size))
-    var top: CGFloat = 0
-    while top < size.height {
+    for index in 0..<count {
+      let top = CGFloat(index) * stripHeight
       let part = CGRect(x: 0, y: top, width: size.width, height: min(stripHeight, size.height - top))
       let strip: UIView
       if drawScale < scale {
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = drawScale
         let drawn = CGRect(origin: CGPoint(x: 0, y: -part.minY), size: size)
-        let first = top == 0
         let image = UIGraphicsImageRenderer(size: part.size, format: format).image { _ in
-          _ = view.drawHierarchy(in: drawn, afterScreenUpdates: first)
+          _ = view.drawHierarchy(in: drawn, afterScreenUpdates: index == 0)
         }
         strip = UIImageView(image: image)
       } else {
-        guard let snap = view.resizableSnapshotView(from: part, afterScreenUpdates: top == 0, withCapInsets: .zero) else {
+        guard let snap = view.resizableSnapshotView(from: part, afterScreenUpdates: index == 0, withCapInsets: .zero) else {
           return nil
         }
         strip = snap
       }
       strip.frame = part
       container.addSubview(strip)
-      top = part.maxY
     }
     return container
   }
