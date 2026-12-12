@@ -55,10 +55,14 @@ final class OverlayTouchTest {
 
   private let emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
-  /// A sent bubble near the bottom (right-aligned), and a received one near the top.
-  private let cases: [(name: String, frame: CGRect, alignRight: Bool)] = [
-    ("sent", CGRect(x: 0, y: 0, width: 139, height: 84), true),
-    ("received", CGRect(x: 0, y: 0, width: 300, height: 120), false),
+  /// A sent bubble near the bottom (right-aligned), and a received one near the top; a short sent bubble with a
+  /// menu taller than the screen (its rows scroll below it), and a received bubble taller than the screen (shown
+  /// whole, the rows over its end).
+  private let cases: [(name: String, frame: CGRect, alignRight: Bool, rows: Int)] = [
+    ("sent", CGRect(x: 0, y: 0, width: 139, height: 84), true, 4),
+    ("received", CGRect(x: 0, y: 0, width: 300, height: 120), false, 4),
+    ("long menu", CGRect(x: 0, y: 0, width: 139, height: 44), true, 16),
+    ("tall", CGRect(x: 0, y: 0, width: 300, height: 1400), false, 4),
   ]
   /// Each check takes ~30 ms, so they're spaced for the frame clock to keep running between them; the last is at rest.
   private let moments: [TimeInterval] = [0.03, 0.1, 0.17, 0.25, 0.35, 0.5, 1.0]
@@ -90,10 +94,12 @@ final class OverlayTouchTest {
       testID: nil,
       actionsAccessibilityLabel: nil,
       groups: [
-        .init(items: ["Reply", "Copy", "Pin", "Edit"].enumerated().map {
+        .init(items: (["Reply", "Copy", "Pin", "Edit"] + (4..<test.rows).map { "Action \($0 + 1)" }).enumerated().map {
           .init(index: $0.offset, title: $0.element, iosIcon: nil, destructive: false, disabled: false, testID: nil)
         }),
-        .init(items: [.init(index: 4, title: "Delete", iosIcon: nil, destructive: true, disabled: false, testID: nil)]),
+        .init(items: [
+          .init(index: test.rows, title: "Delete", iosIcon: nil, destructive: true, disabled: false, testID: nil),
+        ]),
       ],
       reactions: .init(
         items: emojis.enumerated().map {
