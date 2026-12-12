@@ -234,7 +234,7 @@ final class HoldMenuOverlay: UIView {
 
     follows.addSubview(copyShade)
     copyShade.addSubview(copyClipHost)
-    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) { shadow.cast(on: layer) }
+    for (layer, shadow) in shadowCasters { shadow.cast(on: layer) }
 
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
@@ -839,11 +839,13 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  private var shadowCasters: [CALayer] { [follows.layer, copyShade.layer] }
+  private var shadowCasters: [(layer: CALayer, shadow: HoldMenuShadow)] {
+    HoldMenuShadow.casters([follows.layer, copyShade.layer])
+  }
 
   /// UIView animations don't carry layer shadows, so they take their own fade beside the copy's spring.
   private func shade(over duration: TimeInterval, to opacity: (HoldMenuShadow) -> Float) {
-    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) {
+    for (layer, shadow) in shadowCasters {
       let fade = CABasicAnimation(keyPath: "shadowOpacity")
       fade.fromValue = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
       fade.toValue = opacity(shadow)
@@ -860,7 +862,7 @@ final class HoldMenuOverlay: UIView {
     let start = startFrame
     let initialClip = convert(sourceClip, to: stage)
     // The press's shadow carries on under the copy, cast from the pixels its window shows.
-    for layer in shadowCasters { layer.shadowOpacity = shadow }
+    for (layer, _) in shadowCasters { layer.shadowOpacity = shadow }
     picture.transform = startTransform
     picture.center = CGPoint(x: start.midX, y: start.midY)
     show(listWindow(frame: start, clip: initialClip) ?? start, copy: start)

@@ -71,6 +71,12 @@ struct HoldMenuShadow {
     layer.shadowOpacity = 0
   }
 
+  /// `layers`, outermost first, each paired with the shadow it casts on this iOS version; a layer past the version's
+  /// shadows gets none, so nothing turns on a shadow that was never set up.
+  static func casters(_ layers: [CALayer]) -> [(layer: CALayer, shadow: HoldMenuShadow)] {
+    zip(layers, current).map { (layer: $0, shadow: $1) }
+  }
+
   static let current: [HoldMenuShadow] = {
     if #available(iOS 27, *) {
       return [HoldMenuShadow(radius: 20, offsetY: 0, perPoint: 0.021, pressed: 0.32, lifted: 0.30)]

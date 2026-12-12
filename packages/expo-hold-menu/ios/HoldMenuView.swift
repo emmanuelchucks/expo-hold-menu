@@ -84,7 +84,9 @@ final class HoldMenuView: ExpoView {
   private var pressStarted: CFTimeInterval?
   /// The press shadow's layers, outermost first: each casts from the bubble's pixels inside it. Both are outside
   /// `inner`, which the lift captures while the press runs on.
-  private var shadowCasters: [CALayer] { [content.layer, shade.layer] }
+  private var shadowCasters: [(layer: CALayer, shadow: HoldMenuShadow)] {
+    HoldMenuShadow.casters([content.layer, shade.layer])
+  }
 
   private enum Stage {
     case resting
@@ -109,7 +111,7 @@ final class HoldMenuView: ExpoView {
     addSubview(content)
     content.addSubview(shade)
     shade.addSubview(inner)
-    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) { shadow.cast(on: layer) }
+    for (layer, shadow) in shadowCasters { shadow.cast(on: layer) }
 
     hold.addTarget(self, action: #selector(held(_:)))
     hold.minimumPressDuration = 0.4
@@ -251,7 +253,7 @@ final class HoldMenuView: ExpoView {
   private func dropPress() {
     content.layer.removeAllAnimations()
     content.transform = .identity
-    for layer in shadowCasters {
+    for (layer, _) in shadowCasters {
       layer.removeAnimation(forKey: "pressShadow")
       layer.shadowOpacity = 0
     }
@@ -286,7 +288,7 @@ final class HoldMenuView: ExpoView {
   private func animatePress(_ down: Bool) {
     guard case .resting = stage, bounds.width > 0, bounds.height > 0 else { return }
     let curve = HoldMenuPressGrow.current
-    let shades = zip(shadowCasters, HoldMenuShadow.current).map { layer, shadow in
+    let shades = shadowCasters.map { layer, shadow in
       let shown = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
       layer.removeAnimation(forKey: "pressShadow")
       layer.shadowOpacity = shown
