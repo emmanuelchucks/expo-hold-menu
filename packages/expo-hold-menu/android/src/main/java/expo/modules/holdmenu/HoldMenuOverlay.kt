@@ -1,7 +1,6 @@
 package expo.modules.holdmenu
 
 import android.content.Context
-import android.content.DialogInterface
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
@@ -14,13 +13,10 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
-import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -28,6 +24,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,11 +43,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -70,7 +71,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -87,6 +91,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -94,6 +100,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
 import androidx.compose.ui.platform.testTag
@@ -101,10 +108,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -120,6 +130,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -128,8 +139,25 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private enum class EmojiSheetState { NONE, UP, GOING }
+
+/** A view of the window behind the menu, as it was before the menu hid it, so a close puts it back exactly. */
+private class Background(private val view: View) {
+  private val accessibility = view.importantForAccessibility
+  private val focusability = (view as? ViewGroup)?.descendantFocusability
+
+  fun hide() {
+    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    (view as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+  }
+
+  fun restore() {
+    view.importantForAccessibility = accessibility
+    if (focusability != null) (view as ViewGroup).descendantFocusability = focusability
+  }
+}
 
 private sealed interface OverlayItem {
   val id: String
@@ -149,17 +177,18 @@ private sealed interface OverlayItem {
 
 /**
  * Native Jetpack Compose + Material 3 overlay for expo-hold-menu on Android.
- * Hosted on the triggering view's own rootView (works inside RN <Modal> Dialog windows as well as
- * the main Activity window), with native OnBackPressedCallback (including inside <Modal> and
- * sheet-first dismissal), Material 3 scrim & Material You dynamic color, single-spring animation,
- * tactile emoji bounce, and deferred detach to avoid ScreenStack.drawAndRelease crashes.
+ * A frame in the trigger's own window, above everything else that window shows, whether that's the
+ * activity's or a dialog's (a React Native `<Modal>`). The menu never has a window of its own: it
+ * would have to copy the trigger's window (secure, immersive, bars, cutout), and when it went, the
+ * system would hand window focus back some time later, so focus put back and a pick that focuses a
+ * text field would have to wait for that or miss. In one window, a close ends in one step.
+ * Back and Escape (sheet first), Material 3 scrim & Material You dynamic color, single-spring
+ * animation, tactile emoji bounce, and deferred detach to avoid ScreenStack.drawAndRelease crashes.
  */
 class HoldMenuOverlay(
   private val context: Context,
   private val themeContext: Context,
   private val hostContainer: ViewGroup,
-  private val contentRoot: View,
-  private val isModalHost: Boolean,
   private val fallbackLifecycleOwner: LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
   private val from: Rect,
@@ -174,18 +203,28 @@ class HoldMenuOverlay(
   private val restingClip: () -> Rect?,
   private val ready: () -> Unit,
   private val fading: () -> Unit,
+  private val returnFocus: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
   private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext)
   private val composeView = ComposeView(context)
-  private var modalDialog: ComponentDialog? = null
   private val hostFrame = object : FrameLayout(context) {
     init {
       isFocusable = true
       isFocusableInTouchMode = true
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    // Takes focus itself when the menu attaches, for Back and Escape, so the open's request on the first
+    // item is a change TalkBack follows; but a keyboard or D-pad never stops on it beside the menu's items.
+    override fun addFocusables(views: ArrayList<View>, direction: Int, focusableMode: Int) {
+      val before = views.size
+      super.addFocusables(views, direction, focusableMode)
+      if (views.size - before > 1) views.remove(this)
+    }
+
+    // Back and Escape, taken where a view gets a key first: a dialog's own key listener (React Native's `<Modal>`
+    // closes itself from one) runs before its views' `dispatchKeyEvent`, but after this.
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
       if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
         if (event.action == KeyEvent.ACTION_DOWN) {
           return true
@@ -195,7 +234,38 @@ class HoldMenuOverlay(
           return true
         }
       }
+      return super.dispatchKeyEventPreIme(event)
+    }
+
+    // Leaving touch mode by a key, as `ViewRootImpl` does for views: an item that held focus unseen (put there for
+    // TalkBack) now shows it, and a navigation key does only that, so the first TAB, arrow or ENTER lands on it.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+      if (event.action == KeyEvent.ACTION_DOWN && focusUnseen) {
+        focusUnseen = false
+        if (event.keyCode in NAVIGATION_KEYS) {
+          revealedBy = event.keyCode
+          return true
+        }
+      }
+      if (event.action == KeyEvent.ACTION_UP && event.keyCode == revealedBy) {
+        revealedBy = null
+        return true
+      }
       return super.dispatchKeyEvent(event)
+    }
+
+    // Focus that leaves the menu's views with nowhere to go (a touch after keyboard use, on a view that takes none in
+    // touch mode, such as the emoji sheet's cells) comes back here, so Back and Escape still reach the menu first
+    // rather than a `<Modal>`'s own key listener.
+    override fun clearChildFocus(child: View?) {
+      super.clearChildFocus(child)
+      post { if (!removed && isAttachedToWindow && rootView.findFocus() == null) requestFocus() }
+    }
+
+    // A close under way when its window stops being visible ends here; one asked for after that ends in [close].
+    override fun onWindowVisibilityChanged(visibility: Int) {
+      super.onWindowVisibilityChanged(visibility)
+      if (visibility != View.VISIBLE && closing) finish()
     }
   }.also { frame ->
     frame.addView(
@@ -233,29 +303,36 @@ class HoldMenuOverlay(
   private val items = mutableMapOf<String, Pair<OverlayItem, LayoutCoordinates>>()
   private var placement by mutableStateOf<HoldMenuPlacement?>(null)
   private var openedSize: IntSize? = null
-  private var previousRootAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+  private var background = emptyList<Background>()
   private var removed = false
   private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
   private var detachListener: View.OnAttachStateChangeListener? = null
+  private var itemFocused = false
+  private var focusUnseen = false
+  private var revealedBy: Int? = null
+  private val touchModeListener = ViewTreeObserver.OnTouchModeChangeListener { touch ->
+    // A Compose item has focus (not the emoji picker's views, which show their own).
+    focusUnseen = !touch && itemFocused && hostFrame.findFocus()?.parent === composeView
+  }
   private var backCallback: OnBackPressedCallback? = null
 
-  private val origin = if (isModalHost) {
-    intArrayOf(0, 0)
-  } else {
-    IntArray(2).also { hostContainer.getLocationInWindow(it) }
-  }
+  private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
   private val windowSize = HoldMenuSize(
-    (if (isModalHost) hostContainer.rootView.width else hostContainer.width) / density.toDouble(),
-    (if (isModalHost) hostContainer.rootView.height else hostContainer.height) / density.toDouble(),
+    hostContainer.width / density.toDouble(),
+    hostContainer.height / density.toDouble(),
   )
+  // The system bars and cutout where they overlap the menu's frame: a window that isn't edge-to-edge already keeps its
+  // content between them.
   private val safe = run {
-    val insets = contentRoot.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, contentRoot) }
+    val insets = hostContainer.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, hostContainer) }
       ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    val root = hostContainer.rootView
+    fun overlap(inset: Int?, gap: Int) = max(0, (inset ?: 0) - gap) / density.toDouble()
     HoldMenuInsets(
-      (insets?.top ?: 0) / density.toDouble(),
-      (insets?.left ?: 0) / density.toDouble(),
-      (insets?.bottom ?: 0) / density.toDouble(),
-      (insets?.right ?: 0) / density.toDouble(),
+      overlap(insets?.top, origin[1]),
+      overlap(insets?.left, origin[0]),
+      overlap(insets?.bottom, root.height - origin[1] - hostContainer.height),
+      overlap(insets?.right, root.width - origin[0] - hostContainer.width),
     )
   }
   private val copyRect = HoldMenuRect(
@@ -268,95 +345,38 @@ class HoldMenuOverlay(
 
   fun attach() {
     hostFrame.alpha = 0f
+    // Everything the window shows besides the menu: hidden from screen readers, and out of reach of a keyboard or
+    // D-pad, so Tab wraps within the menu as it does in a dialog's window.
+    background = (0 until hostContainer.childCount).map { Background(hostContainer.getChildAt(it)) }
     composeView.setContent { OverlayContent() }
 
-    if (isModalHost) {
-      val dialog = ComponentDialog(themeContext, android.R.style.Theme_Translucent_NoTitleBar)
-      dialog.setCancelable(false)
-      dialog.window?.let { win ->
-        win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        win.setDimAmount(0f)
-        win.setWindowAnimations(0)
-        win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        @Suppress("DEPRECATION")
-        win.clearFlags(
-          WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION,
-        )
-        @Suppress("DEPRECATION")
-        win.statusBarColor = android.graphics.Color.TRANSPARENT
-        @Suppress("DEPRECATION")
-        win.navigationBarColor = android.graphics.Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= 28) {
-          win.attributes = win.attributes.apply {
-            layoutInDisplayCutoutMode =
-              if (Build.VERSION.SDK_INT >= 30) {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-              } else {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-              }
-          }
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-          win.isStatusBarContrastEnforced = false
-          win.isNavigationBarContrastEnforced = false
-        }
-        WindowCompat.setDecorFitsSystemWindows(win, false)
-        val insetsController = WindowCompat.getInsetsController(win, win.decorView)
-        insetsController.isAppearanceLightStatusBars = !resolvedColors.isDark
-        insetsController.isAppearanceLightNavigationBars = !resolvedColors.isDark
-      }
+    // Compose needs these owners above it; where the window's tree has none (a plain dialog), our own
+    // frame carries the activity's, so the app's views are never changed.
+    if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
+      hostFrame.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
+    }
+    if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
+      hostFrame.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
+    }
+
+    // The window's own dispatcher (the activity's, or a `<Modal>`'s dialog's), where the newest callback wins:
+    // Back as a gesture, which sends no key.
+    val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
+      ?: (fallbackLifecycleOwner as? OnBackPressedDispatcherOwner)
+    if (backOwner != null) {
       val cb = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
           back()
         }
       }
       backCallback = cb
-      dialog.onBackPressedDispatcher.addCallback(dialog, cb)
-      dialog.setOnKeyListener { _: DialogInterface, keyCode: Int, event: KeyEvent ->
-        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
-          if (event.action == KeyEvent.ACTION_DOWN) return@setOnKeyListener true
-          if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-            back()
-            return@setOnKeyListener true
-          }
-        }
-        false
-      }
-      dialog.setContentView(
-        hostFrame,
-        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-      )
-      modalDialog = dialog
-      dialog.show()
-    } else {
-      // Compose needs these owners above it; where the app's tree has none, our own frame carries
-      // the activity's, so the app's views are never changed.
-      if (hostContainer.findViewTreeLifecycleOwner() == null && fallbackLifecycleOwner != null) {
-        hostFrame.setViewTreeLifecycleOwner(fallbackLifecycleOwner)
-      }
-      if (hostContainer.findViewTreeSavedStateRegistryOwner() == null && fallbackSavedStateOwner != null) {
-        hostFrame.setViewTreeSavedStateRegistryOwner(fallbackSavedStateOwner)
-      }
-
-      val backOwner = hostContainer.findViewTreeOnBackPressedDispatcherOwner()
-        ?: (fallbackLifecycleOwner as? OnBackPressedDispatcherOwner)
-      if (backOwner != null) {
-        val cb = object : OnBackPressedCallback(true) {
-          override fun handleOnBackPressed() {
-            back()
-          }
-        }
-        backCallback = cb
-        backOwner.onBackPressedDispatcher.addCallback(cb)
-      }
-
-      hostContainer.addView(
-        hostFrame,
-        ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-      )
+      backOwner.onBackPressedDispatcher.addCallback(cb)
     }
+
+    hostContainer.addView(
+      hostFrame,
+      ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+    )
     hostFrame.requestFocus()
 
     val listener = object : ViewTreeObserver.OnPreDrawListener {
@@ -373,25 +393,18 @@ class HoldMenuOverlay(
     }
     preDrawListener = listener
     hostFrame.viewTreeObserver.addOnPreDrawListener(listener)
+    // Taken away by anything but its own close (its window torn down), it still ends as a close does.
     val onDetach = object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(v: View) = Unit
-      override fun onViewDetachedFromWindow(v: View) {
-        clearPreDrawListener()
-        backCallback?.remove()
-        backCallback = null
-      }
+      override fun onViewDetachedFromWindow(v: View) = finish()
     }
     detachListener = onDetach
     hostFrame.addOnAttachStateChangeListener(onDetach)
-    previousRootAccessibility = contentRoot.importantForAccessibility
-    contentRoot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    hostFrame.viewTreeObserver.addOnTouchModeChangeListener(touchModeListener)
+    background.forEach { it.hide() }
   }
 
   private fun clearPreDrawListener() {
-    detachListener?.let {
-      hostFrame.removeOnAttachStateChangeListener(it)
-      detachListener = null
-    }
     val listener = preDrawListener ?: return
     preDrawListener = null
     if (hostFrame.viewTreeObserver.isAlive) {
@@ -428,26 +441,29 @@ class HoldMenuOverlay(
     if (visibleBack == null) fading()
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
+    // A close nobody can watch ends at once: the menu isn't shown yet, or its window isn't visible (Home, the screen
+    // off), where the window's frame clock, which runs the animation, has stopped. Its pick and its report never wait
+    // for the app to come back.
+    if (!handedOff || hostFrame.windowVisibility != View.VISIBLE) finish()
   }
 
-  /** Takes the overlay down at once without reporting a close; it does nothing after that. */
-  fun removeNow() {
+  /** Takes the overlay down at once for a trigger that's going, without reporting a close; it does nothing after that. */
+  fun removeNow() = takeDown(returnFocus = false)
+
+  private fun takeDown(returnFocus: Boolean) {
     if (removed) return
     removed = true
     clearPreDrawListener()
+    detachListener?.let { hostFrame.removeOnAttachStateChangeListener(it) }
+    detachListener = null
+    if (hostFrame.viewTreeObserver.isAlive) hostFrame.viewTreeObserver.removeOnTouchModeChangeListener(touchModeListener)
     backCallback?.remove()
     backCallback = null
-    contentRoot.importantForAccessibility = previousRootAccessibility
+    background.forEach { it.restore() }
+    // Before the frame goes: hiding a frame that holds keyboard focus would hand it to the window's first view.
+    if (returnFocus) returnFocus()
     hostFrame.visibility = View.GONE
-    val dialog = modalDialog
-    modalDialog = null
-    if (dialog != null) {
-      hostFrame.post {
-        if (dialog.isShowing) dialog.dismiss()
-      }
-    } else {
-      hostContainer.post { hostContainer.removeView(hostFrame) }
-    }
+    hostContainer.post { hostContainer.removeView(hostFrame) }
     // Hardware bitmaps hold GPU memory the GC barely sees; free them once the frame, now GONE,
     // can't draw them again.
     Handler(Looper.getMainLooper()).post {
@@ -461,7 +477,7 @@ class HoldMenuOverlay(
    */
   fun finish() {
     if (removed) return
-    removeNow()
+    takeDown(returnFocus = true)
     closed(picked)
   }
 
@@ -582,7 +598,22 @@ class HoldMenuOverlay(
     val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val firstFocus = remember { FocusRequester() }
+    val moreFocus = remember { FocusRequester() }
+    val cancelLabel = stringResource(android.R.string.cancel)
     val layoutDir = if (offer.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    LaunchedEffect(Unit) {
+      // Back or a drag down: once the sheet's views are gone, focus, and TalkBack's with it, goes back to
+      // More emoji.
+      var sheetWasUp = false
+      snapshotFlow { emojiSheet }.collect { sheet ->
+        if (sheet == EmojiSheetState.NONE && sheetWasUp && !closing) {
+          withFrameNanos {}
+          runCatching { moreFocus.requestFocus() }
+        }
+        sheetWasUp = sheet != EmojiSheetState.NONE
+      }
+    }
 
     LaunchedEffect(closing) {
       if (!closing) {
@@ -596,10 +627,6 @@ class HoldMenuOverlay(
         runCatching { firstFocus.requestFocus() }
       } else {
         clearPreDrawListener()
-        if (!handedOff) {
-          finish()
-          return@LaunchedEffect
-        }
         if (reduceMotion) {
           progress.snapTo(0f)
         } else {
@@ -614,42 +641,54 @@ class HoldMenuOverlay(
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
       MaterialTheme(colorScheme = resolvedColors.colorScheme) {
-        Box(
-          Modifier
-            .fillMaxSize()
-            .let { mod -> offer.testID?.let { mod.testTag(it) } ?: mod }
-            .semantics { testTagsAsResourceId = true }
-            .onSizeChanged { size ->
-              val first = openedSize
-              if (first == null) openedSize = size else if (first != size) close(null, fade = true)
-            },
-        ) {
+        CompositionLocalProvider(LocalRippleConfiguration provides PRESS_RIPPLE) {
           Box(
             Modifier
               .fillMaxSize()
-              .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
-              .background(resolvedColors.scrim)
-              .clearAndSetSemantics {}
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-              ) { close(null) },
-          )
-          Stack(firstFocus)
-          if (emojiSheet != EmojiSheetState.NONE) {
-            AnyEmojiSheet()
-            if (safe.bottom > 0.0) {
-              Box(
-                Modifier
-                  .align(Alignment.BottomCenter)
-                  .fillMaxWidth()
-                  .height(safe.bottom.dp)
-                  .graphicsLayer {
-                    val bottomPx = (safe.bottom * density).toFloat().coerceAtLeast(1f)
-                    alpha = ((sheetHiddenTop - sheetTop.value) / bottomPx).coerceIn(0f, 1f)
+              .onFocusChanged { itemFocused = it.hasFocus }
+              .let { mod -> offer.testID?.let { mod.testTag(it) } ?: mod }
+              .semantics {
+                testTagsAsResourceId = true
+                isTraversalGroup = true
+              }
+              .onSizeChanged { size ->
+                val first = openedSize
+                if (first == null) openedSize = size else if (first != size) close(null, fade = true)
+              },
+          ) {
+            Box(
+              Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                .background(resolvedColors.scrim)
+                // As Material's modal sheet scrim: a tap, and a named screen-reader stop read after the menu,
+                // but never a keyboard focus stop.
+                .pointerInput(Unit) { detectTapGestures { close(null) } }
+                .semantics {
+                  contentDescription = cancelLabel
+                  traversalIndex = 1f
+                  onClick {
+                    close(null)
+                    true
                   }
-                  .background(resolvedColors.surface),
-              )
+                },
+            )
+            Stack(firstFocus, moreFocus)
+            if (emojiSheet != EmojiSheetState.NONE) {
+              AnyEmojiSheet()
+              if (safe.bottom > 0.0) {
+                Box(
+                  Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(safe.bottom.dp)
+                    .graphicsLayer {
+                      val bottomPx = (safe.bottom * density).toFloat().coerceAtLeast(1f)
+                      alpha = ((sheetHiddenTop - sheetTop.value) / bottomPx).coerceIn(0f, 1f)
+                    }
+                    .background(resolvedColors.surface),
+                )
+              }
             }
           }
         }
@@ -658,7 +697,7 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun Stack(firstFocus: FocusRequester) {
+  private fun Stack(firstFocus: FocusRequester, moreFocus: FocusRequester) {
     val hasReactions = offer.hasReactions
     val hasActions = offer.hasActions
     val actionsVisibility by animateFloatAsState(
@@ -669,7 +708,7 @@ class HoldMenuOverlay(
     Layout(
       content = {
         Copy()
-        if (hasReactions) Bar(firstFocus) else Box(Modifier.size(0.dp))
+        if (hasReactions) Bar(firstFocus, moreFocus) else Box(Modifier.size(0.dp))
         if (hasActions) Actions(if (!hasReactions) firstFocus else null) else Box(Modifier.size(0.dp))
       },
       modifier = Modifier
@@ -802,7 +841,9 @@ class HoldMenuOverlay(
           visibility: Float,
           followsSheetLift: Boolean,
         ) {
-          if (rect == null || placeable.width == 0 || placeable.height == 0) return
+          // Hidden (the actions behind the emoji sheet), it isn't placed, so nothing can reach it: no touch, no
+          // keyboard or D-pad stop, no screen reader.
+          if (rect == null || placeable.width == 0 || placeable.height == 0 || visibility <= 0f) return
           val x = px(rect.x)
           val y = px(rect.y)
           val side = if (offer.alignRight) 1f else -1f
@@ -949,13 +990,14 @@ class HoldMenuOverlay(
   }
 
   @Composable
-  private fun Bar(firstFocus: FocusRequester) {
+  private fun Bar(firstFocus: FocusRequester, moreFocus: FocusRequester) {
     val localDensity = LocalDensity.current
     val reactions = offer.reactions ?: return
     val (row, items) = barItems() ?: return
     // graphicsLayer offsets aren't mirrored in right-to-left layouts, so the nudge follows the screen.
     val away = if (offer.rtl) -1f else 1f
     val focusedIndex = items.indexOfFirst { it.id == highlighted && it is OverlayItem.Reaction }
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
 
     Box(Modifier.padding(top = FOCUS_REACH.toFloat().dp)) {
       Box {
@@ -977,6 +1019,7 @@ class HoldMenuOverlay(
             val isSelected = item is OverlayItem.Reaction && item.reaction.selected
             val isFocused = highlighted == item.id
             val lifts = isFocused && item is OverlayItem.Reaction && !reduceMotion
+            var keyFocused by remember { mutableStateOf(false) }
             val scale by animateFloatAsState(
               targetValue = if (lifts) FOCUS_SCALE else 1f,
               animationSpec = spring(dampingRatio = 0.72f, stiffness = 900f),
@@ -1009,7 +1052,13 @@ class HoldMenuOverlay(
                 .height(BAR_HEIGHT.toFloat().dp)
                 .let { mod -> itemTestTag?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
-                .let { if (index == 0) it.focusRequester(firstFocus) else it }
+                .takesFocus(
+                  listOfNotNull(
+                    firstFocus.takeIf { index == 0 },
+                    moreFocus.takeIf { item is OverlayItem.AnyEmoji },
+                  ),
+                )
+                .onFocusChanged { keyFocused = it.isFocused }
                 .graphicsLayer {
                   val p = progress.value.coerceIn(0f, 1f)
                   val stagger = if (reduceMotion || closing) 0f else (index * 0.045f).coerceAtMost(0.32f)
@@ -1023,13 +1072,11 @@ class HoldMenuOverlay(
                   translationY = entryDrop
                 }
                 .drawBehind {
-                  val fill = when {
-                    isSelected -> resolvedColors.reactionSelected
-                    isFocused && !lifts -> resolvedColors.highlight
-                    else -> Color.Transparent
-                  }
                   // The whole height takes touches; the circle stays a cell wide, in the middle.
-                  drawCircle(fill, radius = min(CELL, row.pitch).toFloat().dp.toPx() / 2f)
+                  val radius = min(CELL, row.pitch).toFloat().dp.toPx() / 2f
+                  if (isSelected) drawCircle(resolvedColors.reactionSelected, radius)
+                  // Over the cell, as Material's state layers, so a chosen emoji shows it too.
+                  if ((isFocused && !lifts) || (keyFocused && keyboard)) drawCircle(resolvedColors.highlight, radius)
                 }
                 .semantics {
                   val desc = when (item) {
@@ -1066,6 +1113,16 @@ class HoldMenuOverlay(
     }
   }
 
+  /**
+   * Keeps every enabled item a focus target in touch mode too, where a clickable otherwise takes none, so a touch
+   * after keyboard use doesn't take focus out of the menu (and Back and Escape with it), and lets [requesters] move
+   * focus here, and TalkBack's with it: the item's own clickable stays its one focus target in every input mode.
+   * Keyboard focus is drawn only in keyboard mode, as Android draws its own, so focus put here by a touch open isn't
+   * seen until a key comes.
+   */
+  private fun Modifier.takesFocus(requesters: List<FocusRequester>): Modifier =
+    requesters.fold(this) { mod, requester -> mod.focusRequester(requester) }.focusProperties { canFocus = true }
+
   @Composable
   private fun AddReactionGlyph(tint: Color) {
     Icon(
@@ -1098,7 +1155,9 @@ class HoldMenuOverlay(
     val localDensity = LocalDensity.current
     val currentFontScale = localDensity.fontScale.coerceAtMost(MAX_FONT_SCALE)
     val titleSize = (TITLE_SIZE_SP * currentFontScale / localDensity.fontScale).sp
-    var assignedFocus = false
+    // From the offer, not counted while composing: the rows recompose on their own (focus, the slide's highlight).
+    val focusIndex = if (firstFocus == null) null else offer.groups.flatMap { it.items }.firstOrNull { !it.disabled }?.index
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
 
     Surface(
       shape = MaterialTheme.shapes.large,
@@ -1131,8 +1190,8 @@ class HoldMenuOverlay(
               action.destructive -> resolvedColors.destructive
               else -> resolvedColors.text
             }
-            val needsFocus = firstFocus != null && !assignedFocus && !action.disabled
-            if (needsFocus) assignedFocus = true
+            val needsFocus = action.index == focusIndex
+            var keyFocused by remember { mutableStateOf(false) }
             val icon = action.icon
 
             DropdownMenuItem(
@@ -1150,12 +1209,17 @@ class HoldMenuOverlay(
                 .fillMaxWidth()
                 .let { mod -> action.testID?.let { mod.testTag(it) } ?: mod }
                 .onGloballyPositioned { registerItem(item, it) }
-                .let { if (needsFocus) it.focusRequester(firstFocus) else it }
+                .takesFocus(listOfNotNull(firstFocus?.takeIf { needsFocus }))
+                .onFocusChanged { keyFocused = it.isFocused }
                 .semantics {
                   if (action.disabled) disabled()
                 }
                 .background(
-                  if (!action.disabled && highlighted == item.id) resolvedColors.highlight else Color.Transparent,
+                  if (!action.disabled && (highlighted == item.id || (keyFocused && keyboard))) {
+                    resolvedColors.highlight
+                  } else {
+                    Color.Transparent
+                  },
                 ),
             )
           }
@@ -1174,6 +1238,8 @@ class HoldMenuOverlay(
     val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val flingThresholdPx = FLING_THRESHOLD_DP * density
+    val pickerFocus = remember { FocusRequester() }
+    val picker = remember { arrayOfNulls<EmojiPickerView>(1) }
 
     fun settleSheet(velocityPxPerSec: Float) {
       if (emojiSheet != EmojiSheetState.UP || closing) return
@@ -1206,6 +1272,11 @@ class HoldMenuOverlay(
             withFrameNanos {}
             sheetTop.animateTo(halfTop, openMotion)
           }
+          // Focus moves into the sheet, as into a sheet in a window of its own, and back to More emoji when it goes.
+          // The picker fills itself in after loading its emoji off the main thread, and has nothing to take focus
+          // until then.
+          picker[0]?.awaitFilled()
+          runCatching { pickerFocus.requestFocus() }
         }
         EmojiSheetState.GOING -> {
           if (reduceMotion) {
@@ -1274,11 +1345,7 @@ class HoldMenuOverlay(
       modifier = Modifier
         .fillMaxWidth()
         .height(sheetHeightDp)
-        .graphicsLayer { translationY = sheetTop.value }
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-        ) {},
+        .graphicsLayer { translationY = sheetTop.value },
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
       color = resolvedColors.surface,
       tonalElevation = 1.dp,
@@ -1321,14 +1388,32 @@ class HoldMenuOverlay(
             }
             EmojiPickerView(ContextThemeWrapper(ctx, themeRes)).apply {
               setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
+              picker[0] = this
             }
           },
           modifier = Modifier
             .fillMaxWidth()
             .weight(1f)
-            .nestedScroll(nestedInterop),
+            .nestedScroll(nestedInterop)
+            .focusRequester(pickerFocus),
         )
       }
+    }
+  }
+
+  /** Returns once the picker has laid out what it shows. */
+  private suspend fun EmojiPickerView.awaitFilled() {
+    if (childCount > 0 && isLaidOut && !isLayoutRequested) return
+    suspendCancellableCoroutine { done ->
+      val listener = object : View.OnLayoutChangeListener {
+        override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+          if (childCount == 0) return
+          removeOnLayoutChangeListener(this)
+          done.resume(Unit)
+        }
+      }
+      addOnLayoutChangeListener(listener)
+      done.invokeOnCancellation { removeOnLayoutChangeListener(listener) }
     }
   }
 
@@ -1353,5 +1438,17 @@ class HoldMenuOverlay(
     private const val SURFACE_FROM = 0.2f
     private const val CUT_FADE = 32f
     private const val FLING_THRESHOLD_DP = 125f
+
+    // Keyboard focus is drawn as the slide's highlight, in keyboard mode only; the ripple draws presses.
+    private val PRESS_RIPPLE = RippleConfiguration(rippleAlpha = RippleDefaults.RippleAlpha.let {
+      RippleAlpha(draggedAlpha = it.draggedAlpha, focusedAlpha = 0f, hoveredAlpha = it.hoveredAlpha, pressedAlpha = it.pressedAlpha)
+    })
+
+    // `ViewRootImpl`'s navigation keys: on leaving touch mode, one of these only reveals the focus.
+    private val NAVIGATION_KEYS = setOf(
+      KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+      KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MOVE_HOME,
+      KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER,
+    )
   }
 }

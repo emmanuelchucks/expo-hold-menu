@@ -1,12 +1,15 @@
-import type { ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import type { ComponentRef, ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
+  AppState,
   Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
@@ -18,15 +21,20 @@ import { QUICK_EMOJIS } from "./data";
 
 /**
  * Edge-case verification lab:
- * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC)
+ * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC), with a Reply that focuses the
+ *   modal's composer and a Delete that removes the trigger
  * - Trigger with user `style.transform` (Android inner GroupView container)
  * - Programmatic ref `open()` + global `dismissHoldMenu()`
  * - Empty Content silent cancellation
  * - Inner RNGH Gesture.Tap() coexistence
  * - A menu opened only from its own button (`disabled` trigger + `open()`)
- * - A newer open replacing a menu that's open, or closing with a pick
+ * - A newer open replacing a menu that's open, or closing with a pick (on the screen and inside the <Modal>)
+ * - What the Modal's menu and the actions-only menu told the app (open, pick, close), in order with the time
+ * - A Modal that closes by itself
  * - `disabled` turning on mid-press
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
+ * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
+ * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
  */
 function MenuButton(): ReactNode {
   const { open } = useHoldMenu();
@@ -43,14 +51,91 @@ function MenuButton(): ReactNode {
   );
 }
 
+/**
+ * Two menus, B opening by itself some time after A: a newer open replaces one that's open, or closing with a pick.
+ * The log shows what the app was told, in order.
+ */
+function ReplacePair({ dark, delay, prefix = "" }: { dark: boolean; delay: number; prefix?: string }): ReactNode {
+  const refs = { A: useRef<HoldMenuHandle>(null), B: useRef<HoldMenuHandle>(null) };
+  const [entries, setEntries] = useState<string[]>([]);
+  const note = (entry: string) => setEntries((prev) => [...prev, entry]);
+  return (
+    <>
+      <Pressable
+        onPress={() => {
+          setEntries([]);
+          void refs.A.current?.open();
+          setTimeout(() => void refs.B.current?.open(), delay);
+        }}
+        style={styles.button}
+        testID={`${prefix}replace-btn`}
+      >
+        <Text style={styles.buttonText}>Open A, then B {delay / 1000} s later</Text>
+      </Pressable>
+      <Text style={{ color: dark ? "#9CA3AF" : "#4B5563" }} testID={`${prefix}replace-log`}>
+        {entries.length > 0 ? entries.join(" › ") : "Pick from A just before B opens, or don't"}
+      </Text>
+      <View style={styles.btnRow}>
+        {(["A", "B"] as const).map((name) => (
+          <HoldMenu.Root
+            key={name}
+            onOpenChange={(open) => note(`${name} ${open ? "open" : "closed"}`)}
+            ref={refs[name]}
+          >
+            <HoldMenu.Trigger testID={`${prefix}replace-${name}`}>
+              <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+                <Text style={{ color: dark ? "#F3F4F6" : "#111827" }}>Menu {name}</Text>
+              </View>
+            </HoldMenu.Trigger>
+            <HoldMenu.Content>
+              <HoldMenu.Actions>
+                <HoldMenu.Item onSelect={() => note(`${name} picked`)} testID={`${prefix}replace-pick-${name}`}>
+                  <HoldMenu.ItemTitle>Pick from {name}</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              </HoldMenu.Actions>
+            </HoldMenu.Content>
+          </HoldMenu.Root>
+        ))}
+      </View>
+    </>
+  );
+}
+
+/**
+ * Calls `dismissHoldMenu()` 2 s after the app next goes to the background, as a server message might. React Native
+ * stops its timers there, so this waits on native round trips instead.
+ */
+let pendingDismiss: { remove(): void } | null = null;
+
+function cancelDismissInBackground(): void {
+  pendingDismiss?.remove();
+  pendingDismiss = null;
+}
+
+function dismissInBackground(note: (entry: string) => void): void {
+  cancelDismissInBackground();
+  const sub = AppState.addEventListener("change", async (state) => {
+    if (state !== "background") return;
+    cancelDismissInBackground();
+    const until = Date.now() + 2000;
+    while (Date.now() < until) await AccessibilityInfo.isReduceMotionEnabled();
+    note("dismissed");
+    void dismissHoldMenu();
+  });
+  pendingDismiss = sub;
+}
+
 export function LabScreen(): ReactNode {
   const dark = useDark();
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalCardShown, setModalCardShown] = useState(true);
+  const modalComposerRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [log, setLog] = useState("Ready");
+  useEffect(() => cancelDismissInBackground, []);
   const programmaticRef = useRef<HoldMenuHandle>(null);
-  const replaceRefs = { A: useRef<HoldMenuHandle>(null), B: useRef<HoldMenuHandle>(null) };
-  const [replaceLog, setReplaceLog] = useState<string[]>([]);
-  const noteReplace = (entry: string) => setReplaceLog((prev) => [...prev, entry]);
+  // What a menu told the app, in order, each with the clock's time in ms.
+  const [trail, setTrail] = useState<string[]>([]);
+  const note = (entry: string) => setTrail((prev) => [...prev.slice(-11), `${entry}@${Date.now()}`]);
   const [turnedOff, setTurnedOff] = useState(false);
   const [liveReacted, setLiveReacted] = useState(false);
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,7 +163,11 @@ export function LabScreen(): ReactNode {
       <View style={[styles.card, { backgroundColor: cardBg }]}>
         <Text style={[styles.heading, { color: textColor }]}>1. React Native &lt;Modal&gt;</Text>
         <Pressable
-          onPress={() => setModalOpen(true)}
+          onPress={() => {
+            setModalCardShown(true);
+            setTrail([]);
+            setModalOpen(true);
+          }}
           style={styles.button}
           testID="open-modal-btn"
         >
@@ -129,8 +218,18 @@ export function LabScreen(): ReactNode {
           >
             <Text style={styles.buttonText}>dismissHoldMenu()</Text>
           </Pressable>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              dismissInBackground(note);
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="dismiss-in-background-btn"
+          >
+            <Text style={styles.buttonText}>dismissHoldMenu() 2 s into the background</Text>
+          </Pressable>
         </View>
-        <HoldMenu.Root ref={programmaticRef}>
+        <HoldMenu.Root onOpenChange={(open) => note(open ? "ref open" : "ref closed")} ref={programmaticRef}>
           <HoldMenu.Trigger>
             {({ isOpen }) => (
               <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#EEF2FF" }]}>
@@ -200,42 +299,7 @@ export function LabScreen(): ReactNode {
 
       <View style={[styles.card, { backgroundColor: cardBg }]}>
         <Text style={[styles.heading, { color: textColor }]}>6. A newer open replaces this one</Text>
-        <Pressable
-          onPress={() => {
-            setReplaceLog([]);
-            void replaceRefs.A.current?.open();
-            setTimeout(() => void replaceRefs.B.current?.open(), 1500);
-          }}
-          style={styles.button}
-          testID="replace-btn"
-        >
-          <Text style={styles.buttonText}>Open A, then B 1.5 s later</Text>
-        </Pressable>
-        <Text style={{ color: subColor }} testID="replace-log">
-          {replaceLog.length > 0 ? replaceLog.join(" › ") : "Pick from A just before B opens, or don't"}
-        </Text>
-        <View style={styles.btnRow}>
-          {(["A", "B"] as const).map((name) => (
-            <HoldMenu.Root
-              key={name}
-              onOpenChange={(open) => noteReplace(`${name} ${open ? "open" : "closed"}`)}
-              ref={replaceRefs[name]}
-            >
-              <HoldMenu.Trigger testID={`replace-${name}`}>
-                <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
-                  <Text style={{ color: textColor }}>Menu {name}</Text>
-                </View>
-              </HoldMenu.Trigger>
-              <HoldMenu.Content>
-                <HoldMenu.Actions>
-                  <HoldMenu.Item onSelect={() => noteReplace(`${name} picked`)} testID={`replace-pick-${name}`}>
-                    <HoldMenu.ItemTitle>Pick from {name}</HoldMenu.ItemTitle>
-                  </HoldMenu.Item>
-                </HoldMenu.Actions>
-              </HoldMenu.Content>
-            </HoldMenu.Root>
-          ))}
-        </View>
+        <ReplacePair dark={dark} delay={1500} />
       </View>
 
       <View style={[styles.card, { backgroundColor: cardBg }]}>
@@ -340,6 +404,44 @@ export function LabScreen(): ReactNode {
         </View>
       )}
 
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>9. Actions only, the first unavailable</Text>
+        <HoldMenu.Root onOpenChange={(open) => note(open ? "actions open" : "actions closed")}>
+          <HoldMenu.Trigger accessible testID="actions-only-trigger">
+            <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+              <Text style={{ color: textColor }}>Hold me: Forward is unavailable</Text>
+            </View>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item disabled onSelect={() => setLog("BUG: picked an unavailable action")} testID="action-forward">
+                <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward">
+                  ➜
+                </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+              <HoldMenu.Item
+                onSelect={() => {
+                  setLog("Picked Save");
+                  note("actions picked Save");
+                }}
+                testID="action-save"
+              >
+                <HoldMenu.ItemTitle>Save</HoldMenu.ItemTitle>
+                <HoldMenu.ItemIcon md="bookmark" sf="bookmark">
+                  ★
+                </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </View>
+
+      {/* Last, so a longer trail moves nothing above it. */}
+      <Text style={[styles.trail, { color: subColor }]} testID="lab-trail">
+        {trail.join(" › ")}
+      </Text>
+
       <Modal
         animationType="slide"
         onRequestClose={() => setModalOpen(false)}
@@ -352,43 +454,103 @@ export function LabScreen(): ReactNode {
               ? "Hold the card below, then press Back — the hold menu closes first, not the modal."
               : "Hold the card below, then tap outside or press Escape — the hold menu closes first, not the modal."}
           </Text>
-          <HoldMenu.Root onOpenChange={(open) => setLog(`Modal menu open=${open}`)}>
-            <HoldMenu.Trigger testID="modal-hold-trigger">
-              <View style={[styles.pill, { backgroundColor: "#007AFF" }]}>
-                <Text style={styles.tiltedText}>Hold inside Modal</Text>
-              </View>
-            </HoldMenu.Trigger>
-            <HoldMenu.Content>
-              <HoldMenu.Reactions>
-                <HoldMenu.Reaction emoji="👍" onSelect={() => setLog("Modal 👍")} />
-                <HoldMenu.EmojiPicker
-                  accessibilityLabel="More emoji"
-                  onSelect={(e) => setLog(`Modal picked ${e}`)}
-                />
-                <HoldMenu.MoreReactions
-                  accessibilityLabel="More emoji"
-                  onSelect={() => setLog("Modal more emoji fallback")}
-                />
-              </HoldMenu.Reactions>
-              <HoldMenu.Actions>
-                <HoldMenu.Item onSelect={() => setLog("Modal action picked")}>
-                  <HoldMenu.ItemTitle>Modal action</HoldMenu.ItemTitle>
-                  <HoldMenu.ItemIcon
-                    md="auto_awesome"
-                    sf="sparkles"
+          {modalCardShown ? (
+            <HoldMenu.Root
+              onOpenChange={(open) => {
+                setLog(`Modal menu open=${open}`);
+                note(open ? "open" : "closed");
+              }}
+            >
+              <HoldMenu.Trigger accessible testID="modal-hold-trigger">
+                <View style={[styles.pill, { backgroundColor: "#007AFF" }]}>
+                  <Text style={styles.tiltedText}>Hold inside Modal</Text>
+                </View>
+              </HoldMenu.Trigger>
+              <HoldMenu.Content>
+                <HoldMenu.Reactions>
+                  <HoldMenu.Reaction
+                    emoji="👍"
+                    onSelect={() => {
+                      setLog("Modal 👍");
+                      note("picked 👍");
+                    }}
+                  />
+                  <HoldMenu.EmojiPicker
+                    accessibilityLabel="More emoji"
+                    onSelect={(e) => setLog(`Modal picked ${e}`)}
+                  />
+                  <HoldMenu.MoreReactions
+                    accessibilityLabel="More emoji"
+                    onSelect={() => setLog("Modal more emoji fallback")}
+                  />
+                </HoldMenu.Reactions>
+                <HoldMenu.Actions>
+                  <HoldMenu.Item
+                    onSelect={() => {
+                      setLog("Modal action picked");
+                      note("picked action");
+                    }}
                   >
-                    ✦
-                  </HoldMenu.ItemIcon>
-                </HoldMenu.Item>
-              </HoldMenu.Actions>
-            </HoldMenu.Content>
-          </HoldMenu.Root>
-          <Pressable
-            onPress={() => setModalOpen(false)}
-            style={[styles.button, { marginTop: 24 }]}
-          >
-            <Text style={styles.buttonText}>Close Modal</Text>
-          </Pressable>
+                    <HoldMenu.ItemTitle>Modal action</HoldMenu.ItemTitle>
+                    <HoldMenu.ItemIcon
+                      md="auto_awesome"
+                      sf="sparkles"
+                    >
+                      ✦
+                    </HoldMenu.ItemIcon>
+                  </HoldMenu.Item>
+                  <HoldMenu.Item onSelect={() => modalComposerRef.current?.focus()} testID="action-modal-reply">
+                    <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+                    <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.backward" />
+                  </HoldMenu.Item>
+                  <HoldMenu.Item destructive onSelect={() => setModalCardShown(false)} testID="action-modal-delete">
+                    <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
+                    <HoldMenu.ItemIcon md="delete" sf="trash" />
+                  </HoldMenu.Item>
+                </HoldMenu.Actions>
+              </HoldMenu.Content>
+            </HoldMenu.Root>
+          ) : (
+            <Pressable
+              onPress={() => setModalCardShown(true)}
+              style={styles.button}
+              testID="modal-restore"
+            >
+              <Text style={styles.buttonText}>Deleted: put the card back</Text>
+            </Pressable>
+          )}
+          <TextInput
+            accessibilityLabel="Reply in modal"
+            placeholder="Reply…"
+            placeholderTextColor={subColor}
+            ref={modalComposerRef}
+            style={[styles.modalComposer, { color: textColor, borderColor: subColor }]}
+            testID="modal-composer"
+          />
+          <View style={[styles.btnRow, { marginTop: 24 }]}>
+            <Pressable onPress={() => setModalOpen(false)} style={styles.button}>
+              <Text style={styles.buttonText}>Close Modal</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                note("closing in 4 s");
+                setTimeout(() => {
+                  note("modal closed");
+                  setModalOpen(false);
+                }, 4000);
+              }}
+              style={[styles.button, styles.secondaryBtn]}
+              testID="modal-close-later"
+            >
+              <Text style={styles.buttonText}>Close in 4 s</Text>
+            </Pressable>
+          </View>
+          <View style={{ gap: 10, marginTop: 16 }}>
+            <ReplacePair dark={dark} delay={4000} prefix="modal-" />
+          </View>
+          <Text style={[styles.trail, { color: subColor, marginTop: 16 }]} testID="modal-trail">
+            {trail.join(" › ")}
+          </Text>
         </View>
       </Modal>
     </ScrollView>
@@ -398,6 +560,7 @@ export function LabScreen(): ReactNode {
 const styles = StyleSheet.create({
   container: { padding: 14, gap: 12 },
   log: { fontSize: 13, fontWeight: "500" },
+  trail: { fontSize: 10 },
   card: { borderRadius: 16, padding: 14, gap: 10 },
   heading: { fontSize: 15, fontWeight: "700" },
   btnRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
@@ -419,4 +582,5 @@ const styles = StyleSheet.create({
   tiltedText: { color: "#FFFFFF", fontSize: 15, fontWeight: "600" },
   pill: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12 },
   modalBody: { flex: 1, padding: 24, paddingTop: 72 },
+  modalComposer: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, marginTop: 24 },
 });

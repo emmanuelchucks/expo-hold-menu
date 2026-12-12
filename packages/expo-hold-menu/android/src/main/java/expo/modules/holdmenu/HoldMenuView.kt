@@ -22,11 +22,10 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
 import com.facebook.react.uimanager.ReactOverflowView
@@ -290,14 +289,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return WindowInsetsCompat.toWindowInsetsCompat(insets, this).isVisible(WindowInsetsCompat.Type.ime())
   }
 
-  private fun hideIme(hostWindow: Window?) {
-    if (hostWindow != null) {
-      WindowInsetsControllerCompat(hostWindow, this).hide(WindowInsetsCompat.Type.ime())
-    }
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    imm?.hideSoftInputFromWindow(windowToken, 0)
-  }
-
   private fun handleRecycle() {
     when (val now = stage) {
       is Stage.Resting -> setSourceHidden(false)
@@ -386,8 +377,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     var keyboardCap: Runnable? = null
     if (isImeVisible()) {
       keyboardReady = false
-      val host = resolveHost()
-      hideIme(host?.window)
+      // The view's own window (the activity's or a `<Modal>`'s), through its insets controller where it has one.
+      SoftwareKeyboardControllerCompat(this).hide()
       val cap = Runnable { markKeyboardReady(token) }
       keyboardCap = cap
       postDelayed(cap, KEYBOARD_DISMISS_CAP_MS)
@@ -455,7 +446,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    val previousA11yFocus = findAccessibilityFocusedView(host.container) ?: this
+    val previousA11yFocus = findAccessibilityFocusedView(host.container)
+    val previousInputFocus = rootView.findFocus()
+    val openedByKeyboard = !isInTouchMode
 
     val frame = computeWindowFrame()
     val sourceTransform = computeWindowTransform()
@@ -486,8 +479,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         context = context,
         themeContext = themeContext,
         hostContainer = host.container,
-        contentRoot = host.contentRoot,
-        isModalHost = host.isModal,
         fallbackLifecycleOwner = host.activity as? LifecycleOwner,
         fallbackSavedStateOwner = host.activity as? SavedStateRegistryOwner,
         from = frame,
@@ -507,7 +498,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         },
         fading = { setSourceHidden(false) },
-        closed = { picked -> overlayClosed(picked, previousA11yFocus) },
+        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus, openedByKeyboard) },
+        closed = { picked -> overlayClosed(picked) },
       )
       dropPendingPick = false
       stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null)
@@ -526,48 +518,70 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     return null
   }
 
-  private fun overlayClosed(picked: HoldMenuPick?, previousA11yFocus: View?) {
+  private fun isSelfOrDescendant(view: View): Boolean {
+    var cursor: View? = view
+    while (cursor != null) {
+      if (cursor === this) return true
+      cursor = cursor.parent as? View
+    }
+    return false
+  }
+
+  /**
+   * The end of every close, in one step: the menu is in the trigger's own window, so nothing here waits on another
+   * window. The pick runs after the focus is back (the overlay calls [returnFocus] first) and before the close is
+   * reported.
+   */
+  private fun overlayClosed(picked: HoldMenuPick?) {
     val sources = (stage as? Stage.Open)?.sources
     val deliver = !dropPendingPick
     dropPendingPick = false
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    val restoreTarget = if (previousA11yFocus != null && previousA11yFocus.isAttachedToWindow) {
-      previousA11yFocus
-    } else {
-      this
-    }
-    if (restoreTarget.isAttachedToWindow) {
-      restoreTarget.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-    }
     if (deliver && picked != null) sources?.deliver(picked)
     onClose(emptyMap())
   }
 
-  // MARK: - Window / Modal Resolution & Matrix Coordinate Mapping
+  /**
+   * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
+   * here. A screen reader's focus goes back where it was when the menu opened, else to the trigger. A keyboard's goes
+   * back to what in the trigger had it, else to what the screen reader was on (never a different control from the
+   * screen reader's), else, for a menu opened from the keyboard, to what had it then (a button that opened it), else
+   * to the trigger; only if none of those can take it does the window give it to its first view.
+   */
+  private fun returnFocus(a11yBefore: View?, inputBefore: View?, openedByKeyboard: Boolean) {
+    if (!isAttachedToWindow) return
+    val a11y = a11yBefore?.takeIf { it.isAttachedToWindow } ?: this
+    if (!isInTouchMode) {
+      listOfNotNull(
+        inputBefore?.takeIf { isSelfOrDescendant(it) },
+        a11yBefore,
+        inputBefore?.takeIf { openedByKeyboard },
+        this,
+      ).firstOrNull { it.isAttachedToWindow && it.requestFocus() }
+    }
+    a11y.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+  }
+
+  // MARK: - Host Window Resolution & Matrix Coordinate Mapping
 
   private class HostWindow(
     val container: ViewGroup,
-    val contentRoot: View,
     val window: Window?,
     val activity: Activity?,
-    val isModal: Boolean,
   )
 
   private fun resolveHost(): HostWindow? {
     val decor = rootView as? ViewGroup ?: return null
     val contentGroup = decor.findViewById<ViewGroup>(android.R.id.content) ?: decor
-    val contentRoot = contentGroup.getChildAt(0) ?: contentGroup
     val activity = appContext.currentActivity ?: findActivity(context)
     val isActivityWindow = decor === activity?.window?.decorView
     val window = if (isActivityWindow) activity?.window else null
     return HostWindow(
       container = contentGroup,
-      contentRoot = contentRoot,
       window = window,
       activity = activity,
-      isModal = !isActivityWindow,
     )
   }
 
