@@ -575,10 +575,10 @@ class HoldMenuOverlay(
   }
 
   private fun followTrigger() {
+    restingClip()?.let { sourceClip = it }
     val now = restingFrame() ?: return
     if (now == from) return
     from = now
-    sourceClip = restingClip() ?: sourceClip
     placement = null
   }
 
