@@ -62,6 +62,8 @@ final class HoldMenuView: ExpoView {
   }
 
   private let content = UIView()
+  /// Casts iOS 18's second press shadow, so `inner`, which the lift captures, casts none.
+  private let shade = UIView()
   private let inner = UIView()
   private let hold = HoldRecognizer()
   private let secondaryClick = SecondaryClickRecognizer()
@@ -80,9 +82,11 @@ final class HoldMenuView: ExpoView {
   private var keyboardHideObserver: NSObjectProtocol?
   /// When the running press grow would have started from zero, so a release knows its speed.
   private var pressStarted: CFTimeInterval?
-  /// The press shadow's layers, outermost first: each casts from the bubble's pixels inside it. Neither is part of
-  /// the capture, which snapshots `inner`'s children with the shadows cleared.
-  private var shadowCasters: [CALayer] { [content.layer, inner.layer] }
+  /// The press shadow's layers, outermost first: each casts from the bubble's pixels inside it. Both are outside
+  /// `inner`, which the lift captures while the press runs on.
+  private var shadowCasters: [(layer: CALayer, shadow: HoldMenuShadow)] {
+    HoldMenuShadow.casters([content.layer, shade.layer])
+  }
 
   private enum Stage {
     case resting
@@ -105,8 +109,9 @@ final class HoldMenuView: ExpoView {
     super.init(appContext: appContext)
     _ = HoldMenuKeyboardTracker.shared
     addSubview(content)
-    content.addSubview(inner)
-    for (layer, shadow) in zip(shadowCasters, HoldMenuShadow.current) { shadow.cast(on: layer) }
+    content.addSubview(shade)
+    shade.addSubview(inner)
+    for (layer, shadow) in shadowCasters { shadow.cast(on: layer) }
 
     hold.addTarget(self, action: #selector(held(_:)))
     hold.minimumPressDuration = 0.4
@@ -155,7 +160,8 @@ final class HoldMenuView: ExpoView {
     }
     content.bounds = bounds
     content.center = CGPoint(x: bounds.midX, y: bounds.midY)
-    inner.frame = content.bounds
+    shade.frame = content.bounds
+    inner.frame = shade.bounds
   }
 
   /// Only a trigger in a window is registered, so the registry never holds a stale view.
@@ -242,19 +248,16 @@ final class HoldMenuView: ExpoView {
     animatePress(false)
   }
 
-  /// Back to size at once, for a trigger that left the window, shows another item or changed size.
+  /// Back to size at once, for a trigger that left the window, shows another item or changed size, or whose press the
+  /// lifted copy has taken over.
   private func dropPress() {
     content.layer.removeAllAnimations()
     content.transform = .identity
-    clearPressShadow()
-    pressStarted = nil
-  }
-
-  private func clearPressShadow() {
-    for layer in shadowCasters {
+    for (layer, _) in shadowCasters {
       layer.removeAnimation(forKey: "pressShadow")
       layer.shadowOpacity = 0
     }
+    pressStarted = nil
   }
 
   private func releaseCoordinator() {
@@ -285,7 +288,7 @@ final class HoldMenuView: ExpoView {
   private func animatePress(_ down: Bool) {
     guard case .resting = stage, bounds.width > 0, bounds.height > 0 else { return }
     let curve = HoldMenuPressGrow.current
-    let shades = zip(shadowCasters, HoldMenuShadow.current).map { layer, shadow in
+    let shades = shadowCasters.map { layer, shadow in
       let shown = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
       layer.removeAnimation(forKey: "pressShadow")
       layer.shadowOpacity = shown
@@ -567,30 +570,11 @@ final class HoldMenuView: ExpoView {
 
     let previousFocus = UIAccessibility.focusedElement(using: nil)
 
-    let shownTransform = content.layer.presentation()?.affineTransform() ?? content.transform
-    let shownShadow = content.layer.presentation()?.shadowOpacity ?? content.layer.shadowOpacity
-    content.layer.removeAllAnimations()
-    content.transform = shownTransform
-    clearPressShadow()
-    pressStarted = nil
-
     let frame = convert(bounds, to: hostView)
     let sourceTransform = sourceLinearTransform(to: hostView)
     let sourceClip = computeSourceClipRect(in: hostView)
     let fingerInHost = finger.map { window.convert($0, to: hostView) }
-    let stripLimit = floor(4096 / max(1, window.screen.scale))
-    let neededHeight = max(
-      ceil(hostView.bounds.height / CGFloat(HoldMenuLayoutOptions.default.minScale)),
-      max(0, -frame.minY) + hostView.bounds.height
-    )
-    let hardCap = stripLimit * 4
-    let maxCaptureHeight: CGFloat? = frame.height > hardCap ? min(hardCap, max(neededHeight, stripLimit)) : nil
-
-    guard let picture = Self.capturePicture(
-      of: inner,
-      scale: window.screen.scale,
-      maxHeight: maxCaptureHeight
-    ) else {
+    guard let picture = Self.capturePicture(of: inner, scale: window.screen.scale) else {
       abandonHold()
       return
     }
@@ -602,8 +586,6 @@ final class HoldMenuView: ExpoView {
       picture: picture,
       from: frame,
       sourceClip: sourceClip,
-      shownTransform: shownTransform,
-      shownShadow: shownShadow,
       sourceTransform: sourceTransform,
       offer: offer,
       finger: fingerInHost,
@@ -621,12 +603,16 @@ final class HoldMenuView: ExpoView {
     overlay.onRevealSource = { [weak self] in self?.content.isHidden = false }
     overlay.onClosed = { [weak self] picked in self?.overlayClosed(picked) }
 
+    // The press grows on while the capture and the overlay are made (the render server runs it), so it's read
+    // only now, as the overlay takes over in this same commit, and the lift carries on from it.
+    let pressed = content.layer.presentation()?.affineTransform() ?? content.transform
+    let pressShadow = content.layer.presentation()?.shadowOpacity ?? content.layer.shadowOpacity
+    dropPress()
     hostView.addSubview(overlay)
     content.isHidden = true
-    content.transform = .identity
     dropPendingPick = false
     stage = .open(holdToken: token, overlay: overlay, sources: sources)
-    overlay.open()
+    overlay.open(pressed: pressed, shadow: pressShadow)
     onOpen([:])
   }
 
@@ -661,45 +647,41 @@ final class HoldMenuView: ExpoView {
 
   // MARK: - Bounded Strip Snapshot
 
-  private static func capturePicture(
-    of view: UIView,
-    scale: CGFloat,
-    maxHeight: CGFloat?
-  ) -> UIView? {
-    let fullSize = view.bounds.size
-    guard fullSize.width > 0, fullSize.height > 0 else { return nil }
-    let captureHeight = maxHeight.map { min(fullSize.height, $0) } ?? fullSize.height
-    let captureSize = CGSize(width: fullSize.width, height: captureHeight)
-    let stripLimit = floor(4096 / max(1, scale))
-
-    let result: UIView
-    if captureSize.height <= stripLimit, captureSize.width <= stripLimit, captureHeight == fullSize.height {
-      guard let snap = view.snapshotView(afterScreenUpdates: true) else { return nil }
-      result = snap
-    } else {
-      let container = UIView(frame: CGRect(origin: .zero, size: captureSize))
-      var top: CGFloat = 0
-      while top < captureHeight {
-        let part = CGRect(
-          x: 0,
-          y: top,
-          width: captureSize.width,
-          height: min(stripLimit, captureHeight - top)
-        )
-        guard let strip = view.resizableSnapshotView(
-          from: part,
-          afterScreenUpdates: top == 0,
-          withCapInsets: .zero
-        ) else {
+  private static func capturePicture(of view: UIView, scale: CGFloat) -> UIView? {
+    let size = view.bounds.size
+    guard size.width > 0, size.height > 0 else { return nil }
+    let pixels: CGFloat = 4096
+    if max(size.width, size.height) * scale <= pixels {
+      return view.snapshotView(afterScreenUpdates: true)
+    }
+    // At most four strips of at most 4096 px: a trigger too tall for that at full resolution is drawn at the
+    // resolution that fits, since it's shown whole and so that much smaller.
+    let count = Int(min(4, ceil(size.height * scale / pixels)))
+    let stripHeight = ceil(size.height / CGFloat(count))
+    let drawScale = min(scale, pixels / stripHeight, pixels / size.width)
+    let container = UIView(frame: CGRect(origin: .zero, size: size))
+    for index in 0..<count {
+      let top = CGFloat(index) * stripHeight
+      let part = CGRect(x: 0, y: top, width: size.width, height: min(stripHeight, size.height - top))
+      let strip: UIView
+      if drawScale < scale {
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = drawScale
+        let drawn = CGRect(origin: CGPoint(x: 0, y: -part.minY), size: size)
+        let image = UIGraphicsImageRenderer(size: part.size, format: format).image { _ in
+          _ = view.drawHierarchy(in: drawn, afterScreenUpdates: index == 0)
+        }
+        strip = UIImageView(image: image)
+      } else {
+        guard let snap = view.resizableSnapshotView(from: part, afterScreenUpdates: index == 0, withCapInsets: .zero) else {
           return nil
         }
-        strip.frame = part
-        container.addSubview(strip)
-        top = part.maxY
+        strip = snap
       }
-      result = container
+      strip.frame = part
+      container.addSubview(strip)
     }
-    return result
+    return container
   }
 
   // MARK: - Competing Gesture & Touch Cancellation (zero class-name lookups)
