@@ -208,8 +208,11 @@ final class HoldMenuOverlay: UIView {
 
     // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
     // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink. `follows` also casts the copy's shadow.
-    // Short of room the actions overlap the copy, so they're drawn over it; otherwise the panel grows from under it.
-    for holder in placement.arrangement == .overlap ? [lifted, stays] : [stays, lifted] {
+    // Short of room the actions overlap the copy, so they're drawn over it; otherwise the panel grows from under it
+    // (an overlap that takes only the gap leaves the copy on top, so the panel's shadow doesn't fall on it).
+    let coversCopy = placement.arrangement == .overlap
+      && (placement.actions.map { $0.y < placement.copy.y + placement.copy.height - 0.5 } ?? false)
+    for holder in coversCopy ? [lifted, stays] : [stays, lifted] {
       holder.frame = clip.bounds
       holder.bounds = holder.frame
       stage.addSubview(holder)

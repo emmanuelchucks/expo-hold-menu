@@ -230,6 +230,13 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
     if (p.copy.height - covered < Math.min(p.copy.height, LEAST_SHOWN) - 1.01) errs.push("copy buried under the actions");
     // UIKit's overlap: the copy as high as it goes, the actions at the bottom given no more than their least share,
     // so they take only what that share lacks, first the gap, then the copy's end; and only then is it an overlap.
+    // UIKit's rule (iOS) never cuts the copy, and never squeezes the actions below the room they'd scroll in: all of
+    // them, or their least share of the area, or what's left beside the bar and the copy's least sliver.
+    if (input.options?.overlap && input.actions !== null && p.arrangement !== "beside") {
+      if (p.arrangement === "cut") errs.push("cut under the overlap rule");
+      const least = Math.min(input.actions.height, LEAST_ACTIONS * area.height, area.height - above - LEAST_SHOWN);
+      if (p.actions.height < least - 1.01) errs.push("actions squeezed below their least share");
+    }
     if (p.arrangement === "overlap" && input.actions !== null) {
       if (p.actions.y > p.copy.y + p.copy.height + 8 - 0.01) errs.push("overlap that takes nothing");
       if (Math.abs(p.copy.y - (area.y + above)) > 1.01) errs.push("overlapped copy not moved up");
@@ -525,6 +532,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
     { width: 250, height: 220 },
     { width: 250, height: 420 },
     { width: 340, height: 520 }, // large AX5 text
+    { width: 250, height: 800 }, // a long menu iOS 18 doesn't cap
     null, // reactions-only
   ];
 
