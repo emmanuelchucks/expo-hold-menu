@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Linking, Platform } from "react-native";
+import { Linking, Platform, Settings } from "react-native";
 import type { SchemeChoice } from "./appearance";
 import { setScheme } from "./appearance";
 
@@ -7,6 +7,8 @@ import { setScheme } from "./appearance";
  * Showcase mode, for README clips: the chat alone, without the harness tabs or status banner. A link
  * opens and steers it, so nothing on screen gives it away: `holdmenu://showcase?scheme=dark` on iOS
  * and Android (send another to switch light or dark mid-recording), `?showcase&scheme=dark` on the Web.
+ * On iOS the first link can also come as a launch argument, `-link holdmenu://showcase?scheme=dark`, for
+ * simulators that can't open links.
  */
 export interface Launch {
   showcase: boolean;
@@ -29,7 +31,9 @@ function follow(url: string | null): void {
 if (Platform.OS === "web") {
   follow(typeof window === "undefined" ? null : window.location.href);
 } else {
-  Linking.getInitialURL().then((url) => follow(url ?? null), () => follow(null));
+  const argument = Platform.OS === "ios" ? (Settings.get("link") as unknown) : undefined;
+  const fallback = typeof argument === "string" ? argument : null;
+  Linking.getInitialURL().then((url) => follow(url ?? fallback), () => follow(fallback));
   Linking.addEventListener("url", ({ url }) => follow(url));
 }
 
