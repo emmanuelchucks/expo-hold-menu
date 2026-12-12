@@ -54,6 +54,16 @@ public struct HoldMenuStretch: Equatable, Sendable {
     case below
     case besideRight
     case besideLeft
+
+    /// Where placement put the actions: beside the copy on the trigger's own side, otherwise below it, also when
+    /// they overlap its end.
+    public init(_ arrangement: HoldMenuArrangement, alignRight: Bool) {
+      if arrangement == .beside {
+        self = alignRight ? .besideLeft : .besideRight
+      } else {
+        self = .below
+      }
+    }
   }
 
   public let origin: CGPoint
@@ -62,17 +72,12 @@ public struct HoldMenuStretch: Equatable, Sendable {
   public let bar: CGRect?
   public let side: Side
 
-  public init(origin: CGPoint, copy: CGRect, actions: CGRect?, bar: CGRect?) {
+  public init(origin: CGPoint, copy: CGRect, actions: CGRect?, bar: CGRect?, side: Side) {
     self.origin = origin
     self.copy = copy
     self.actions = actions
     self.bar = bar
-    self.side = actions.map { Self.side(copy: copy, actions: $0) } ?? .below
-  }
-
-  public static func side(copy: CGRect, actions: CGRect) -> Side {
-    if actions.minY >= copy.maxY - 1 { return .below }
-    return actions.minX >= copy.midX ? .besideRight : .besideLeft
+    self.side = side
   }
 
   /// Point where stretch drag measurement begins once the finger clears the handoff distance.
@@ -127,8 +132,8 @@ public struct HoldMenuStretch: Equatable, Sendable {
     return 1 - Self.shrink * min(distance / Self.shrinkSpan, 1)
   }
 
-  public static func anchor(copy: CGRect, actions: CGRect, alignRight: Bool) -> CGPoint {
-    switch side(copy: copy, actions: actions) {
+  public static func anchor(actions: CGRect, side: Side, alignRight: Bool) -> CGPoint {
+    switch side {
     case .below:
       let x = alignRight ? actions.maxX - anchorInset : actions.minX + anchorInset
       return CGPoint(x: x, y: actions.minY)

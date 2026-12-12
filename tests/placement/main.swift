@@ -102,33 +102,27 @@ func runStretch(_ parts: [Substring]) -> String {
   case "band":
     let v = HoldMenuStretch.rubberBand(CGVector(dx: nums[0], dy: nums[1]))
     return "\(fmt(Double(v.dx))) \(fmt(Double(v.dy)))"
-  case "pull":
+  case "pull", "scale", "kept":
+    // T <cmd> <arrangement> <alignRight> origin(2) copy(4) actions(4) bar(4) args...
+    let arrangement = HoldMenuArrangement(rawValue: String(parts[2])) ?? .keep
+    let n = parts.dropFirst(4).compactMap { Double($0) }
     let s = HoldMenuStretch(
-      origin: CGPoint(x: nums[0], y: nums[1]),
-      copy: CGRect(x: nums[2], y: nums[3], width: nums[4], height: nums[5]),
-      actions: CGRect(x: nums[6], y: nums[7], width: nums[8], height: nums[9]),
-      bar: CGRect(x: nums[10], y: nums[11], width: nums[12], height: nums[13])
+      origin: CGPoint(x: n[0], y: n[1]),
+      copy: CGRect(x: n[2], y: n[3], width: n[4], height: n[5]),
+      actions: CGRect(x: n[6], y: n[7], width: n[8], height: n[9]),
+      bar: CGRect(x: n[10], y: n[11], width: n[12], height: n[13]),
+      side: HoldMenuStretch.Side(arrangement, alignRight: parts[3] != "0")
     )
-    let v = s.pull(CGVector(dx: nums[14], dy: nums[15]))
-    return "\(fmt(Double(v.dx))) \(fmt(Double(v.dy)))"
-  case "scale":
-    let s = HoldMenuStretch(
-      origin: CGPoint(x: nums[0], y: nums[1]),
-      copy: CGRect(x: nums[2], y: nums[3], width: nums[4], height: nums[5]),
-      actions: CGRect(x: nums[6], y: nums[7], width: nums[8], height: nums[9]),
-      bar: CGRect(x: nums[10], y: nums[11], width: nums[12], height: nums[13])
-    )
-    let sc = s.scale(at: CGPoint(x: nums[14], y: nums[15]), enteredSurface: nums[16] != 0)
-    return fmt(Double(sc))
-  case "kept":
-    let s = HoldMenuStretch(
-      origin: CGPoint(x: nums[0], y: nums[1]),
-      copy: CGRect(x: nums[2], y: nums[3], width: nums[4], height: nums[5]),
-      actions: CGRect(x: nums[6], y: nums[7], width: nums[8], height: nums[9]),
-      bar: CGRect(x: nums[10], y: nums[11], width: nums[12], height: nums[13])
-    )
-    let v = s.kept(CGVector(dx: nums[14], dy: nums[15]), clipTop: CGFloat(nums[16]))
-    return "\(fmt(Double(v.dx))) \(fmt(Double(v.dy)))"
+    switch cmd {
+    case "pull":
+      let v = s.pull(CGVector(dx: n[14], dy: n[15]))
+      return "\(fmt(Double(v.dx))) \(fmt(Double(v.dy)))"
+    case "scale":
+      return fmt(Double(s.scale(at: CGPoint(x: n[14], y: n[15]), enteredSurface: n[16] != 0)))
+    default:
+      let v = s.kept(CGVector(dx: n[14], dy: n[15]), clipTop: CGFloat(n[16]))
+      return "\(fmt(Double(v.dx))) \(fmt(Double(v.dy)))"
+    }
   case "spring":
     var sp = HoldMenuSpring(value: CGFloat(nums[0]))
     let aim = CGFloat(nums[1])

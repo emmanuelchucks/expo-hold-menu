@@ -189,10 +189,21 @@ function inside(inner: HoldMenuRect, outer: HoldMenuRect): boolean {
   );
 }
 
+// Least copy kept in sight under the actions, and the actions' least share of the area beside a tall copy (iOS).
+const LEAST_SHOWN = 44;
+const LEAST_ACTIONS = 0.45;
+
 function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): string[] {
   const errs: string[] = [];
   const area = p.viewport;
-  if (area.width <= 0 || area.height <= 0) return errs;
+  const rects = [p.copy, p.bar, p.actions].filter((r) => r !== null);
+  if (rects.some((r) => ![r.x, r.y, r.width, r.height].every(Number.isFinite) || r.width < 0 || r.height < 0)) {
+    errs.push("negative or non-finite size");
+  }
+  if (!Number.isFinite(p.scale) || p.scale < 0) errs.push(`invalid scale ${p.scale}`);
+  const above = input.bar !== null ? input.bar.height + (input.options?.barGap ?? 8) : 0;
+  // An area that can't hold the bar and a sliver of the copy can only be asked not to break.
+  if (area.width <= 0 || area.height < above + LEAST_SHOWN) return errs;
 
   if (!inside(p.copy, area)) errs.push("copy outside viewport");
   if (p.bar !== null && !inside(p.bar, area)) errs.push("bar outside viewport");
@@ -211,8 +222,22 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
   if (p.bar !== null && (p.bar.x >= p.copy.x + p.copy.width - 0.01 || p.bar.x + p.bar.width <= p.copy.x + 0.01)) {
     errs.push("bar detached from copy");
   }
-  if (p.actions !== null && p.arrangement === "overlap" && p.actions.y < p.copy.y - 0.01) {
-    errs.push("actions above the copy's start");
+  if (p.actions !== null) {
+    const sideBySide = p.actions.x >= p.copy.x + p.copy.width - 0.01 || p.actions.x + p.actions.width <= p.copy.x + 0.01;
+    const covered = sideBySide
+      ? 0
+      : Math.max(0, Math.min(p.copy.y + p.copy.height, p.actions.y + p.actions.height) - Math.max(p.copy.y, p.actions.y));
+    if (p.copy.height - covered < Math.min(p.copy.height, LEAST_SHOWN) - 1.01) errs.push("copy buried under the actions");
+    // UIKit's overlap: the copy as high as it goes, the actions at the bottom given no more than their least share,
+    // so they take only what that share lacks, first the gap, then the copy's end; and only then is it an overlap.
+    if (p.arrangement === "overlap" && input.actions !== null) {
+      if (p.actions.y > p.copy.y + p.copy.height + 8 - 0.01) errs.push("overlap that takes nothing");
+      if (Math.abs(p.copy.y - (area.y + above)) > 1.01) errs.push("overlapped copy not moved up");
+      if (Math.abs(p.actions.y + p.actions.height - (area.y + area.height)) > 1.01) errs.push("overlapping actions off the bottom");
+      if (p.actions.height > Math.min(input.actions.height, LEAST_ACTIONS * area.height) + 1.01) {
+        errs.push("overlapping actions taller than their least share");
+      }
+    }
   }
   if (
     p.actions !== null &&
@@ -229,6 +254,9 @@ function checkInvariants(input: HoldMenuPlacementInput, p: HoldMenuPlacement): s
     if (!besideOk) errs.push("actions on the wrong side of copy");
   }
   if (p.scale > (input.options?.maxLift ?? 1) + 0.001 || p.scale <= 0) errs.push(`invalid scale ${p.scale}`);
+  if (p.actions !== null && input.actions !== null && p.actions.height > input.actions.height + 1.01) {
+    errs.push("actions taller than they are");
+  }
   if (input.bar === null && p.bar !== null) errs.push("bar created when omitted");
   if (input.actions === null && p.actions !== null) errs.push("actions created when omitted");
   return errs;
@@ -404,6 +432,31 @@ describe("place() pinned answers, one per arrangement and side", () => {
       out: { arrangement: "overlap", scale: 626 / 600, copy: r(16 - 13 / 3, 125, 200 * 626 / 600, 626), bar: r(16 - 13 / 3, 67, 300, 50), actions: r(16 - 13 / 3, 602, 250, 200) },
     },
     {
+      name: "iOS overlap: a copy that leaves the actions less than their least share is covered only by what they lack",
+      input: { ...phone, copy: r(16, 100, 200, 560), bar, actions: { width: 250, height: 400 }, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "overlap", scale: 586 / 560, copy: r(16 - 13 * 200 / 560, 125, 200 * 586 / 560, 586), bar: r(16 - 13 * 200 / 560, 67, 300, 50), actions: r(16 - 13 * 200 / 560, 802 - 0.45 * 735, 250, 0.45 * 735) },
+    },
+    {
+      name: "iOS, a short message with a tall menu (AX5 text, 320×568): the message keeps its lift, moved up, the actions scroll below it",
+      input: { window: { width: 320, height: 568 }, safe: { top: 20, left: 0, bottom: 0, right: 0 }, copy: r(16, 300, 200, 44), bar, actions: { width: 340, height: 520 }, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "shift", scale: 1.13, copy: r(8, 86, 226, 49.72), bar: r(8, 28, 300, 50), actions: r(8, 143.72, 304, 416.28) },
+    },
+    {
+      name: "iOS: a full-bleed card wider than the area shrinks to its width, the actions below it",
+      input: { ...phone, copy: r(0, 300, 390, 180), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "shrink", scale: 374 / 390, copy: r(8, 300, 374, 180 * 374 / 390), bar: r(8, 242, 300, 50), actions: r(8, 300 + 180 * 374 / 390 + 8, 250, 200) },
+    },
+    {
+      name: "iOS: a zero-height copy wider than the area is still held to its width",
+      input: { ...phone, copy: r(0, 300, 420, 0), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "shrink", scale: 374 / 420, copy: r(8, 300, 374, 0), bar: r(8, 242, 300, 50), actions: r(8, 308, 250, 200) },
+    },
+    {
+      name: "iOS landscape, a tall message: beside, shrunk only to fit the height, never under the actions",
+      input: { ...landscape, copy: r(87, 100, 200, 1000), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15, overlap: true } },
+      out: { arrangement: "beside", scale: 0.3, copy: r(84.4, 66, 60, 300), bar: r(84.4, 8, 300, 50), actions: r(152.4, 66, 250, 200) },
+    },
+    {
       name: "iOS lift: grown to the area's width on a fractional safe area, it starts at the area's edge and keeps",
       input: { ...phone, safe: { ...phone.safe, left: 1 / 3 }, copy: r(16, 300, 360, 100), bar, actions, alignRight: false, options: { lift: 26, maxLift: 1.15 } },
       out: { arrangement: "keep", scale: (374 - 1 / 3) / 360, copy: r(8 + 1 / 3, 300 + 50 - 50 * (374 - 1 / 3) / 360, 374 - 1 / 3, 100 * (374 - 1 / 3) / 360), bar: r(8 + 1 / 3, 300 + 50 - 50 * (374 - 1 / 3) / 360 - 58, 300, 50), actions: r(8 + 1 / 3, 350 + 50 * (374 - 1 / 3) / 360 + 8, 250, 200) },
@@ -534,7 +587,14 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
     },
   ];
 
-  const allCases = [...sweep, ...edgeCases];
+  // The same edge cases on iOS's rules, plus windows shorter than the bar.
+  const iosEdgeCases: HoldMenuPlacementInput[] = [
+    ...edgeCases,
+    { window: { width: 320, height: 120 }, safe: { top: 0, left: 0, bottom: 0, right: 0 }, copy: { x: 16, y: 20, width: 200, height: 300 }, bar: { width: 300, height: 50 }, actions: { width: 250, height: 200 }, alignRight: false },
+    { window: { width: 320, height: 60 }, safe: { top: 0, left: 0, bottom: 0, right: 0 }, copy: { x: 16, y: 20, width: 200, height: 300 }, bar: { width: 300, height: 50 }, actions: { width: 250, height: 200 }, alignRight: false },
+  ].map((input) => ({ ...input, options: { ...input.options, ...iosLift, barGap: 5 } }));
+
+  const allCases = [...sweep, ...edgeCases, ...iosEdgeCases];
 
   it(`agrees within ${TOLERANCE} pt between Swift and Kotlin for all ${allCases.length} matrix cases and exercises all 6 arrangements`, () => {
     const lines = allCases.map(placementLine);
@@ -569,7 +629,7 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       fc.record({
         window: fc.record({
           width: fc.integer({ min: 260, max: 1400 }),
-          height: fc.integer({ min: 300, max: 1400 }),
+          height: fc.integer({ min: 100, max: 1400 }),
         }),
         safe: fc.record({
           top: fc.integer({ min: 0, max: 64 }),
@@ -678,21 +738,29 @@ describe("slide scrubber state machine (Swift vs Kotlin)", () => {
 });
 
 describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
-  it("computes rubber-band pull, suppresses pull toward actions, clamps clipTop, and converges spring", () => {
+  it("computes rubber-band pull, suppresses pull toward the actions on the side placement put them, clamps clipTop, and converges spring", () => {
     const base = "57 215 20 169 106 72.5 20 261.5 250 220 20 94 344 67";
+    const overlapping = "57 400 20 100 300 600 20 560 250 220 20 22 344 67";
+    const besideLeft = "500 200 450 66 200 300 192 66 250 200 450 8 300 50";
     const queries = [
       "T band 50 0",
       "T band 150 0",
       "T band 300 0",
-      `T pull ${base} 0 -150`, // away from actions -> pulled up
-      `T pull ${base} 0 150`, // toward actions -> suppressed to 0
-      `T scale ${base} 300 120 0`, // over reaction bar -> stays 1.0
-      `T scale ${base} 73 180 1`, // crossing upper half of copy between bar and actions -> stays 1.0
-      `T scale ${base} 330 400 1`, // 60pt outside actions -> 0.8
-      `T kept ${base} 3 -12 90`, // bar top 94, clipTop 90 -> clamped to -4
+      `T pull shift 0 ${base} 0 -150`, // away from actions -> pulled up
+      `T pull shift 0 ${base} 0 150`, // toward actions -> suppressed to 0
+      `T scale shift 0 ${base} 300 120 0`, // over reaction bar -> stays 1.0
+      `T scale shift 0 ${base} 73 180 1`, // crossing upper half of copy between bar and actions -> stays 1.0
+      `T scale shift 0 ${base} 330 400 1`, // 60pt outside actions -> 0.8
+      `T kept shift 0 ${base} 3 -12 90`, // bar top 94, clipTop 90 -> clamped to -4
       "T spring 12 0 0.016667 45", // 0.75s at 60Hz -> settled at 0 (iOS 18)
       "T spring 12 0 0.016667 45 1", // same on iOS 26+'s spring
       "T spring 12 0 0.016667 6 1", // 0.1s in: still on its way, not past rest
+      // A tall copy with the actions over its end (overlap) is still a menu below: no pull down toward them.
+      `T pull overlap 0 ${overlapping} 0 150`,
+      `T pull overlap 0 ${overlapping} 0 -150`,
+      // Beside, on the trigger's own side: my message's actions are to its left, so no pull leftward.
+      `T pull beside 1 ${besideLeft} -150 0`,
+      `T pull beside 1 ${besideLeft} 150 0`,
     ];
     const out = runBatch(queries, swiftBin());
 
@@ -710,5 +778,6 @@ describe("iOS HoldMenuStretch & HoldMenuSpring", () => {
     const early = Number(out[11]?.split(" ")[0]);
     expect(early).toBeGreaterThan(0);
     expect(early).toBeLessThan(12);
+    expect(out.slice(12)).toStrictEqual(["0.0000 0.0000", "0.0000 -10.0000", "0.0000 0.0000", "10.0000 0.0000"]);
   });
 });

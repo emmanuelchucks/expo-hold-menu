@@ -1212,7 +1212,8 @@ final class HoldMenuOverlay: UIView {
       origin: origin,
       copy: stage.convert(target, to: self),
       actions: actionsRect,
-      bar: reach
+      bar: reach,
+      side: stretchSide
     )
     if shape.holds(point) { enteredSurface = true }
     let move: CGVector = shape.holds(point)
@@ -1224,6 +1225,8 @@ final class HoldMenuOverlay: UIView {
     let scale = Self.drag.panelShrinks ? shape.scale(at: point, enteredSurface: enteredSurface) : 1
     aimStretch(move: move, scale: scale)
   }
+
+  private var stretchSide: HoldMenuStretch.Side { HoldMenuStretch.Side(placement.arrangement, alignRight: offer.alignRight) }
 
   private func aimStretch(move: CGVector, scale: CGFloat) {
     stretchAim = (move, scale)
@@ -1313,7 +1316,7 @@ final class HoldMenuOverlay: UIView {
     follows.transform = move
     rides.transform = Self.drag.barFollowsSideways ? move : CGAffineTransform(translationX: 0, y: stretchY.value)
     guard Self.drag.panelShrinks, offer.hasActions else { return }
-    let corner = HoldMenuStretch.anchor(copy: target, actions: resting(panel), alignRight: offer.alignRight)
+    let corner = HoldMenuStretch.anchor(actions: resting(panel), side: stretchSide, alignRight: offer.alignRight)
     let dx = corner.x - stays.bounds.midX
     let dy = corner.y - stays.bounds.midY
     let scale = stretchScale.value
