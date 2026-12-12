@@ -195,7 +195,7 @@ final class HoldMenuOverlay: UIView {
       safe: menuInsets(hostView.safeAreaInsets),
       copy: menuRect(from),
       bar: barSize.map(menuSize),
-      actions: panelSize.map(menuSize),
+      actions: panelSize.map { menuSize(CGSize(width: $0.width, height: min($0.height, Self.panelMost))) },
       alignRight: offer.alignRight,
       options: options
     )
@@ -370,6 +370,10 @@ final class HoldMenuOverlay: UIView {
   }()
 
   private static let drag: HoldMenuDrag = hasGlass ? .liquidGlass : .ios18
+
+  /// UIKit's context menu on iOS 26+ stops at 520 pt however much room it has, and scrolls (27.2 at 375×667 and
+  /// 402×874, 26.5 at 393×852); on iOS 18 it takes all the room.
+  private static let panelMost: CGFloat = hasGlass ? 520 : .greatestFiniteMagnitude
 
   private var panelLook: PanelLook {
     if Self.hasGlass {
