@@ -25,6 +25,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import androidx.core.view.SoftwareKeyboardControllerCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
@@ -277,6 +279,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun clearImeListener() {
     val listener = imeLayoutListener ?: return
     imeLayoutListener = null
+    ViewCompat.setWindowInsetsAnimationCallback(this, null)
     val rv = imeRootView
     imeRootView = null
     if (rv != null && rv.viewTreeObserver.isAlive) {
@@ -377,21 +380,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     var keyboardCap: Runnable? = null
     if (isImeVisible()) {
       keyboardReady = false
+      awaitKeyboardDown(token)
       // The view's own window (the activity's or a `<Modal>`'s), through its insets controller where it has one.
       SoftwareKeyboardControllerCompat(this).hide()
       val cap = Runnable { markKeyboardReady(token) }
       keyboardCap = cap
       postDelayed(cap, KEYBOARD_DISMISS_CAP_MS)
-
-      val rv = rootView
-      val listener = ViewTreeObserver.OnGlobalLayoutListener {
-        if (!isImeVisible()) {
-          markKeyboardReady(token)
-        }
-      }
-      imeRootView = rv
-      imeLayoutListener = listener
-      rv.viewTreeObserver.addOnGlobalLayoutListener(listener)
     }
 
     stage = Stage.Waiting(
@@ -405,6 +399,44 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     postDelayed(hardTimeout, PRESENT_TIMEOUT_MS)
     onHoldStart(mapOf("token" to token.toDouble()))
     return true
+  }
+
+  /**
+   * The keyboard is down once it's hidden and its animation, where the window plays one, has ended. A window that
+   * animates its content with the keyboard (react-native-keyboard-controller, Compose's `imePadding`) is told the
+   * keyboard is hidden as the animation starts, while the keyboard, and the list riding on it, are still moving. The
+   * animation's start is reported before that, so a hidden keyboard with no animation under way is one that's down.
+   */
+  private fun awaitKeyboardDown(token: Long) {
+    var animating = false
+    fun settled() {
+      if (!animating && !isImeVisible()) markKeyboardReady(token)
+    }
+    val ime = WindowInsetsCompat.Type.ime()
+    ViewCompat.setWindowInsetsAnimationCallback(
+      this,
+      object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+          if (animation.typeMask and ime != 0) animating = true
+        }
+
+        override fun onProgress(
+          insets: WindowInsetsCompat,
+          runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+        ): WindowInsetsCompat = insets
+
+        override fun onEnd(animation: WindowInsetsAnimationCompat) {
+          if (animation.typeMask and ime == 0) return
+          animating = false
+          settled()
+        }
+      },
+    )
+    val rv = rootView
+    val listener = ViewTreeObserver.OnGlobalLayoutListener { settled() }
+    imeRootView = rv
+    imeLayoutListener = listener
+    rv.viewTreeObserver.addOnGlobalLayoutListener(listener)
   }
 
   private fun markKeyboardReady(expectedToken: Long) {
