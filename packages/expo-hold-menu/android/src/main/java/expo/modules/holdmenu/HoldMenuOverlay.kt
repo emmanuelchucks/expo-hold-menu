@@ -213,6 +213,9 @@ class HoldMenuOverlay(
     init {
       isFocusable = true
       isFocusableInTouchMode = true
+      // Drawn over, and taking the touches of, any view the app raised in the window.
+      outlineProvider = null
+      translationZ = HoldMenuView.ABOVE_WINDOW_Z
     }
 
     // Takes focus itself when the menu attaches, for Back and Escape, so the open's request on the first
