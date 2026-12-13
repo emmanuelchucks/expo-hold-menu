@@ -19,5 +19,6 @@ Pod::Spec.new do |s|
   s.frameworks = 'UIKit', 'GameController'
 
   s.source_files = '*.swift'
+  s.resource_bundles = { 'ExpoHoldMenu_privacy' => ['PrivacyInfo.xcprivacy'] }
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 end

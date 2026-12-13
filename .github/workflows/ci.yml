@@ -36,6 +36,7 @@ jobs:
           tar -tzf "$TARBALL" | grep -q "package/dist/index.d.ts"
           tar -tzf "$TARBALL" | grep -q "package/skills/expo-hold-menu/SKILL.md"
           tar -tzf "$TARBALL" | grep -q "package/llms.txt"
+          tar -tzf "$TARBALL" | grep -q "package/ios/PrivacyInfo.xcprivacy"
           rm -f "$TARBALL"
 
   placement-differential:
