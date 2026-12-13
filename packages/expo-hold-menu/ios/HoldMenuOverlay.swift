@@ -28,14 +28,15 @@ final class HoldMenuOverlay: UIView {
   private let offer: HoldMenuOffer
   private let isDark: Bool
   private let picture: UIView
-  /// The trigger's own content, in the list. UIKit moves its preview into the source's container for the return
-  /// (and on 26+ for the lift too), so the list clips it and whatever the app draws over the list covers it; here
-  /// the source itself moves with the copy there, and the copy above everything shows only what the list hides,
-  /// fading as UIKit's does. Between `open` and `onRevealSource` the overlay moves and fades it; `onRevealSource`
-  /// gives it back at rest.
-  private weak var source: UIView?
-  /// The source's press shadow casters, which fade with the copy's.
-  private let sourceShadows: [CALayer]
+  /// The copy in the list. UIKit returns its preview inside the source's superview (and on 26+ lifts it from there
+  /// too), so whatever clips the source clips it, and the rows and bars the app draws over the source cover it, while
+  /// a copy above everything shows what they hide, fading as UIKit's does. This is that copy in the list, a second
+  /// snapshot in the trigger's own view (the trigger's content stays hidden and still), or, while the root shield
+  /// stands in for the screen, over the shield in the list's frozen window. `listShade` casts its second shadow.
+  private let listCopy = UIView()
+  private let listShade = UIView()
+  /// How the list copy's home maps onto the overlay, without its offset.
+  private var listHomeLinear: CGAffineTransform
   private let from: CGRect
   private let sourceClip: CGRect
   /// The press grow the copy starts from, read as the overlay takes over (`open`).
@@ -71,9 +72,6 @@ final class HoldMenuOverlay: UIView {
   private let copyClipHost = PassThroughView()
   /// With `follows`, casts the copy's shadow (iOS 18's second layer).
   private let copyShade = PassThroughView()
-  /// While the root shield stands in for the frozen screen, the returning copy shows only through the list's window
-  /// as the shield shows it.
-  private let windowMask = UIView()
   private let anyEmoji = EmojiField(frame: .zero)
 
   private var cells: [
@@ -140,8 +138,8 @@ final class HoldMenuOverlay: UIView {
     window: UIWindow,
     sourceTraitCollection: UITraitCollection,
     picture: UIView,
-    source: UIView,
-    sourceShadows: [CALayer],
+    listPicture: UIView,
+    listHome: UIView,
     from: CGRect,
     sourceClip: CGRect,
     sourceTransform: CGAffineTransform = .identity,
@@ -153,8 +151,7 @@ final class HoldMenuOverlay: UIView {
     self.hostView = hostView
     self.hostWindow = window
     self.picture = picture
-    self.source = source
-    self.sourceShadows = sourceShadows
+    self.listHomeLinear = sourceTransform
     self.from = from
     self.sourceClip = sourceClip
     self.sourceTransform = sourceTransform
@@ -255,7 +252,16 @@ final class HoldMenuOverlay: UIView {
     picture.isUserInteractionEnabled = false
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
     copyClipHost.addSubview(picture)
-    windowMask.backgroundColor = .black
+
+    listCopy.bounds = picture.bounds
+    listShade.frame = listCopy.bounds
+    listPicture.frame = listShade.bounds
+    listShade.addSubview(listPicture)
+    listCopy.addSubview(listShade)
+    listCopy.isUserInteractionEnabled = false
+    listCopy.accessibilityElementsHidden = true
+    listCopy.alpha = 0
+    listHome.addSubview(listCopy)
 
     if let placedBar = placement.bar {
       let barSpace = cgRect(placedBar)
@@ -731,25 +737,35 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  /// The source's transform that draws it in the list as the copy centred on `center` (stage coordinates), at
-  /// `scale` times the source's own size. The copy's transform is the source's (`sourceTransform`) times its scale,
-  /// so in the source's own coordinates that's the scale alone, moved to where the copy is.
-  private func sourcePlacement(center: CGPoint, scale: CGFloat) -> CGAffineTransform? {
-    guard let source, let home = source.superview else { return nil }
-    let at = home.convert(stage.convert(center, to: self), from: self)
-    return CGAffineTransform(translationX: at.x - source.center.x, y: at.y - source.center.y)
-      .scaledBy(x: scale, y: scale)
+  /// Draws the list's copy where the copy above everything is drawn centred on `center` (stage coordinates, which are
+  /// the overlay's) with `transform`, so inverted or scaled lists need nothing more.
+  private func placeListCopy(center: CGPoint, transform: CGAffineTransform) {
+    guard let home = listCopy.superview else { return }
+    listCopy.center = home.convert(center, from: self)
+    listCopy.transform = transform.concatenating(listHomeLinear.inverted())
   }
 
-  /// Where the copy is on screen now, mid-animation or stretched: its centre in stage coordinates and its scale
-  /// relative to the source.
-  private var copyShown: (center: CGPoint, scale: CGFloat) {
+  /// Where the copy above everything is drawn now, mid-animation, stretched or lifted over the keyboard: its centre in
+  /// stage coordinates and its transform.
+  private var copyShown: (center: CGPoint, transform: CGAffineTransform) {
     let shown = picture.layer.presentation() ?? picture.layer
-    let stageShown = stage.layer.presentation() ?? stage.layer
-    let center = shown.convert(CGPoint(x: shown.bounds.midX, y: shown.bounds.midY), to: stageShown)
-    let drawn = shown.affineTransform()
-    let own = hypot(sourceTransform.a, sourceTransform.b)
-    return (center, own > 0 ? hypot(drawn.a, drawn.b) / own : 1)
+    let center = shown.convert(CGPoint(x: shown.bounds.midX, y: shown.bounds.midY), to: layer.presentation() ?? layer)
+    return (center, shown.affineTransform())
+  }
+
+  /// Stops `layer` moving and fading where it's drawn now, so a new animation starts from there alone.
+  private static func stopWhereShown(_ layer: CALayer) {
+    guard let shown = layer.presentation() else { return }
+    layer.position = shown.position
+    layer.bounds = shown.bounds
+    layer.transform = shown.transform
+    layer.opacity = min(1, max(0, shown.opacity))
+    for key in layer.animationKeys() ?? [] {
+      guard let path = (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath else { continue }
+      if path.hasPrefix("position") || path.hasPrefix("bounds") || path.hasPrefix("transform") || path == "opacity" {
+        layer.removeAnimation(forKey: key)
+      }
+    }
   }
 
   private func visibleEdgeRect(of copy: CGRect, clip clipRect: CGRect) -> CGRect {
@@ -875,7 +891,7 @@ final class HoldMenuOverlay: UIView {
   }
 
   private var shadowCasters: [(layer: CALayer, shadow: HoldMenuShadow)] {
-    HoldMenuShadow.casters([follows.layer, copyShade.layer])
+    HoldMenuShadow.casters([follows.layer, copyShade.layer]) + HoldMenuShadow.casters([listCopy.layer, listShade.layer])
   }
 
   /// UIView animations don't carry layer shadows, so they take their own fade beside the copy's spring.
@@ -905,17 +921,17 @@ final class HoldMenuOverlay: UIView {
     // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
     // fades in rather than growing.
     let glass = Self.hasGlass
-    // Where the list hides part of the source (its clip, or a bar the app draws over it), UIKit 18.5 shows the whole
+    // Where the list hides part of the source (its clip, or a row or bar drawn over it), UIKit 18.5 shows the whole
     // preview over it from the lift's first frame; 27.2 lifts a copy in the list with the one above everything and
     // cross-fades them over ~0.24 s (ω ≈ 27), so what the list hides fades in (ios-clip, 12-13).
-    if glass, source != nil {
+    placeListCopy(center: CGPoint(x: start.midX, y: start.midY), transform: startTransform)
+    if glass {
+      listCopy.alpha = 1
       follows.alpha = 0
       glassSpring(duration: 0.24, bounce: 0) {
         self.follows.alpha = 1
-        self.source?.alpha = 0
+        self.listCopy.alpha = 0
       }
-    } else {
-      source?.isHidden = true
     }
     if still {
       bar.alpha = 0
@@ -977,9 +993,7 @@ final class HoldMenuOverlay: UIView {
       self.picture.transform = self.restTransform
       self.picture.center = CGPoint(x: self.target.midX, y: self.target.midY)
       self.fit(to: self.target)
-      if glass, let lifted = self.sourcePlacement(center: CGPoint(x: self.target.midX, y: self.target.midY), scale: self.restScale) {
-        self.source?.transform = lifted
-      }
+      self.placeListCopy(center: CGPoint(x: self.target.midX, y: self.target.midY), transform: self.restTransform)
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
@@ -1063,32 +1077,19 @@ final class HoldMenuOverlay: UIView {
     if !canFlyBack && rootShield == nil { onRevealSource?() }
 
     let glass = Self.hasGlass
-    // UIKit returns its preview inside the source's container, so the list clips it from the first frame and the
-    // app's bars cover it, while a copy above everything shows what the list hides: on 18.5 whole until the return
-    // is halfway (opacity 2 × what's left of it), on 27.2 cross-faded with the one in the list along the return
-    // (ios-clip, 12-13). The source plays the copy in the list; the overlay's copy is the one above everything.
-    // While the root shield stands in for the frozen screen, the copy shows only through the list's window there.
+    // UIKit returns its preview inside the source's superview, so what clips the source clips it from the first frame
+    // and the rows and bars drawn over the source cover it, while a copy above everything shows what they hide: on
+    // 18.5 whole until the return is halfway (opacity 2 × what's left of it), on 27.2 cross-faded with the one in
+    // the list along the return (ios-clip, 12-13). A close can come before the lift's springs settle, so both copies
+    // start from where the copy is drawn and run the close's spring alone.
     let shown = copyShown
-    let placed = canFlyBack && rootShield == nil ? sourcePlacement(center: shown.center, scale: shown.scale) : nil
-    let home = placed == nil ? nil : source
-    if let home, let placed {
-      let shownAlpha = CGFloat(home.layer.presentation()?.opacity ?? Float(home.alpha))
-      home.layer.removeAllAnimations()
-      home.transform = placed
-      home.alpha = glass ? shownAlpha : 1
-      home.isHidden = false
-      for layer in sourceShadows {
-        let fade = CABasicAnimation(keyPath: "shadowOpacity")
-        fade.fromValue = layer.shadowOpacity
-        fade.toValue = 0
-        fade.duration = glass ? 0.25 : Self.closeDuration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.shadowOpacity = 0
-        layer.add(fade, forKey: "shadowOpacity")
-      }
-    } else if canFlyBack, let backWindow {
-      windowMask.frame = backWindow
-      copyClipHost.mask = windowMask
+    for view in [lifted, follows, copyShade, copyClipHost, picture] { Self.stopWhereShown(view.layer) }
+    listCopy.layer.removeAllAnimations()
+    if canFlyBack {
+      placeListCopy(center: shown.center, transform: shown.transform)
+      listCopy.alpha = glass ? 1 - follows.alpha : 1
+    } else {
+      listCopy.alpha = 0
     }
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
@@ -1115,11 +1116,9 @@ final class HoldMenuOverlay: UIView {
         self.picture.transform = self.sourceTransform
         self.picture.center = CGPoint(x: back.midX, y: back.midY)
         self.fit(to: back)
-        if let home {
-          home.transform = .identity
-          home.alpha = 1
-          self.follows.alpha = 0
-        }
+        self.placeListCopy(center: CGPoint(x: back.midX, y: back.midY), transform: self.sourceTransform)
+        self.listCopy.alpha = 1
+        if glass { self.follows.alpha = 0 }
       } else {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
@@ -1156,14 +1155,15 @@ final class HoldMenuOverlay: UIView {
       }, completion: closeCompletion)
       // 18.5's blur is gone by the time its preview is halfway home, before the copy above everything fades, so the
       // copy in the list never shows through it blurred (ios-clip, 12-13).
-      let motion = picture.layer.animationKeys()?.lazy
-        .compactMap { self.picture.layer.animation(forKey: $0) as? CASpringAnimation }.first
+      let motion = (picture.layer.animationKeys() ?? []).lazy
+        .compactMap { self.picture.layer.animation(forKey: $0) as? CASpringAnimation }
+        .first { $0.keyPath == "position" }
       UIView.animate(
         withDuration: motion.map(Self.halfway) ?? Self.closeDuration / 2,
         delay: 0,
         options: [.beginFromCurrentState, .curveEaseOut]
       ) { self.blur.effect = nil }
-      if home != nil { holdGhostToHalfway(along: motion) }
+      if canFlyBack { holdGhostToHalfway(along: motion) }
     }
   }
 
@@ -1189,6 +1189,7 @@ final class HoldMenuOverlay: UIView {
     fade.toValue = 0
     fade.byValue = nil
     fade.isAdditive = false
+    fade.delegate = nil
     if motion == nil { fade.duration = Self.closeDuration }
     follows.layer.opacity = 0
     follows.layer.add(fade, forKey: "opacity")
@@ -1202,6 +1203,7 @@ final class HoldMenuOverlay: UIView {
     stopFrames()
     // Reveal the live source and remove the overlay (along with any root shield) in the same commit.
     onRevealSource?()
+    listCopy.removeFromSuperview()
     rootShield?.removeFromSuperview()
     rootShield = nil
     removeFromSuperview()
@@ -1220,7 +1222,22 @@ final class HoldMenuOverlay: UIView {
     rootShield?.removeFromSuperview()
     rootShield = nil
     layer.removeAllAnimations()
+    listCopy.removeFromSuperview()
     removeFromSuperview()
+  }
+
+  /// The trigger now shows another item (a recycled row), so nothing goes back to it: an open menu closes where it
+  /// is, and a copy already on its way home leaves the list and fades out above it where it is.
+  func sourceGone() {
+    guard phase.isClosingOrClosed else {
+      close(picked: nil, fade: true)
+      return
+    }
+    listCopy.removeFromSuperview()
+    Self.stopWhereShown(follows.layer)
+    UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+      self.follows.alpha = 0
+    }
   }
 
   /// Ends at once, skipping what's left of the close: the source shows again and a pick already
@@ -1434,6 +1451,9 @@ final class HoldMenuOverlay: UIView {
   private func drawStretch() {
     let move = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
     follows.transform = move
+    if !phase.isClosingOrClosed {
+      placeListCopy(center: CGPoint(x: target.midX + stretchX.value, y: target.midY + stretchY.value), transform: restTransform)
+    }
     rides.transform = Self.drag.barFollowsSideways ? move : CGAffineTransform(translationX: 0, y: stretchY.value)
     guard Self.drag.panelShrinks, offer.hasActions else { return }
     let corner = HoldMenuStretch.anchor(actions: resting(panel), side: stretchSide, alignRight: offer.alignRight)
@@ -1554,13 +1574,28 @@ final class HoldMenuOverlay: UIView {
     // is the host's subview that holds the trigger.
     var appScreen = sourceAccessibilityElement
     while let view = appScreen, view.superview !== hostView { appScreen = view.superview }
-    if let appScreen, let snap = appScreen.snapshotView(afterScreenUpdates: false) {
+    // The copy in the list moves over the shield, into the list's window there, before the screen is frozen. Still
+    // fading out of the lift (an early `+` on 26+), it's done fading at once, and the screen is frozen as it is
+    // once it's gone, so the shield never holds it.
+    let listCopyDrawn = (listCopy.layer.presentation()?.opacity ?? Float(listCopy.alpha)) > 0
+    follows.layer.removeAnimation(forKey: "opacity")
+    follows.alpha = 1
+    listCopy.layer.removeAllAnimations()
+    listCopy.alpha = 0
+    let frozenList = UIView(frame: preKeyboardRestingClip ?? sourceClip)
+    frozenList.bounds.origin = frozenList.frame.origin
+    frozenList.clipsToBounds = true
+    frozenList.isUserInteractionEnabled = false
+    frozenList.addSubview(listCopy)
+    listHomeLinear = .identity
+    if let appScreen, let snap = appScreen.snapshotView(afterScreenUpdates: listCopyDrawn) {
       snap.frame = convert(appScreen.bounds, from: appScreen)
       snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       snap.isUserInteractionEnabled = false
       insertSubview(snap, at: 0)
       rootShield = snap
     }
+    insertSubview(frozenList, at: rootShield == nil ? 0 : 1)
   }
 
   private func startTypingEmoji() {
