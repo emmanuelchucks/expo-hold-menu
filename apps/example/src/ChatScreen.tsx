@@ -15,7 +15,7 @@ import { HoldMenu, useHoldMenu } from "expo-hold-menu";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
-import { INITIAL_MESSAGES } from "./data";
+import { INITIAL_MESSAGES, SHOWCASE_MESSAGES } from "./data";
 import { MessageMenu } from "./MessageMenu";
 import { EmojiSheet } from "./EmojiSheet";
 import { useCopy } from "./i18n";
@@ -218,7 +218,7 @@ function MessageRow({
 export function ChatScreen({ showcase = false }: { showcase?: boolean }): ReactNode {
   const dark = useDark();
   const insets = useSafeAreaInsets();
-  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+  const [messages, setMessages] = useState<ChatMessage[]>(showcase ? SHOWCASE_MESSAGES : INITIAL_MESSAGES);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("Kofi Mensah");
   const [sheetTargetId, setSheetTargetId] = useState<string | null>(null);
