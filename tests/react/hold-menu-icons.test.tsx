@@ -33,11 +33,15 @@ vi.mock("expo-modules-core", () => ({
 
 type Loader = (name: string, size: number, color: string) => Promise<{ uri: string }>;
 
-async function setup(expoSymbols: { unstable_getMaterialSymbolSourceAsync: Loader } | null) {
+type ExpoSymbols = { getMaterialSymbolSourceAsync?: Loader; unstable_getMaterialSymbolSourceAsync?: Loader };
+
+// `null` is an app without expo-symbols: importing it fails, as Metro's optional `import()` does.
+async function setup(expoSymbols: ExpoSymbols | null) {
   vi.resetModules();
-  vi.doMock("../../packages/expo-hold-menu/src/expoSymbols", () => ({
-    expoSymbolsLoader: () => expoSymbols?.unstable_getMaterialSymbolSourceAsync ?? null,
-  }));
+  vi.doMock("../../packages/expo-hold-menu/node_modules/expo-symbols", () => {
+    if (expoSymbols === null) throw new Error("Cannot find module 'expo-symbols'");
+    return { getMaterialSymbolSourceAsync: undefined, unstable_getMaterialSymbolSourceAsync: undefined, ...expoSymbols };
+  });
   const { HoldMenu } = await import("../../packages/expo-hold-menu/src/HoldMenu");
   render(
     <HoldMenu.Root>
@@ -58,6 +62,8 @@ async function setup(expoSymbols: { unstable_getMaterialSymbolSourceAsync: Loade
       </HoldMenu.Content>
     </HoldMenu.Root>,
   );
+  // The trigger's mount looks up expo-symbols, before any hold.
+  await act(() => vi.dynamicImportSettled());
 }
 
 function hold(token: number) {
@@ -130,13 +136,38 @@ describe("HoldMenu.ItemIcon md (Android)", () => {
     warn.mockRestore();
   });
 
-  it("without expo-symbols, icons are left out at once with one warning, and nothing waits", async () => {
+  it("without expo-symbols, icons are left out at once with one warning naming the import error, and nothing waits", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await setup(null);
     hold(1);
     expect(latestIcon("reply")).toMatchObject({ mdPending: false, mdSource: undefined });
     expect(latestIcon("delete")).toMatchObject({ mdPending: false, mdSource: undefined });
-    expect(warn.mock.calls.filter(([message]) => String(message).includes("expo-symbols"))).toHaveLength(1);
+    const warnings = warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes("expo-symbols"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("npx expo install expo-symbols");
+    expect(warnings[0]).toContain("couldn't be imported: Error:");
     warn.mockRestore();
+  });
+
+  it("with an expo-symbols that has no renderer, icons are left out and the warning says so", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup({});
+    hold(1);
+    expect(latestIcon("reply")).toMatchObject({ mdPending: false, mdSource: undefined });
+    const warnings = warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes("expo-symbols"));
+    expect(warnings).toEqual([
+      "[expo-hold-menu] <HoldMenu.ItemIcon md> needs getMaterialSymbolSourceAsync from expo-symbols, and this version of expo-symbols has none",
+    ]);
+    warn.mockRestore();
+  });
+
+  it("uses expo-symbols' stable getMaterialSymbolSourceAsync over the unstable one", async () => {
+    const stable = vi.fn<Loader>(async (name) => ({ uri: `file:///cache/${name}.png` }));
+    const unstable = vi.fn<Loader>(async (name) => ({ uri: `file:///old/${name}.png` }));
+    await setup({ getMaterialSymbolSourceAsync: stable, unstable_getMaterialSymbolSourceAsync: unstable });
+    hold(1);
+    await act(async () => {});
+    expect(unstable).not.toHaveBeenCalled();
+    expect(latestIcon("reply")).toMatchObject({ mdPending: false, mdSource: "file:///cache/reply.png" });
   });
 });
