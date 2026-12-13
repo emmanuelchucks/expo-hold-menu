@@ -139,7 +139,7 @@ Both parts require `accessibilityLabel`: the button shows only an icon, so a scr
 
 ### Opening it yourself
 
-`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `false` when no menu opens, as on Android while the app is in the background, the screen is off, or the notification shade, a dialog or a `<Modal>` is over the trigger's window.
+`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `false` when no menu opens, as on Android while the app is in the background, the screen is off or going off (always-on display included), or the notification shade, a dialog or a `<Modal>` is over the trigger's window.
 
 ## Behaviour
 
