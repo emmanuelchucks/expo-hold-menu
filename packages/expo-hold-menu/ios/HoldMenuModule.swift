@@ -28,8 +28,8 @@ public class HoldMenuModule: Module {
         view.disabled = disabled
       }
 
-      AsyncFunction("open") { (view: HoldMenuView) -> Bool in
-        MainActor.assumeIsolated { view.openProgrammatically() }
+      AsyncFunction("open") { (view: HoldMenuView, promise: Promise) in
+        MainActor.assumeIsolated { view.openProgrammatically { promise.resolve($0) } }
       }.runOnQueue(.main)
 
       AsyncFunction("close") { (view: HoldMenuView) -> Bool in

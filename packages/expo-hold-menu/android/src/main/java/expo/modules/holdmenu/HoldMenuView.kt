@@ -95,6 +95,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       var keyboardCap: Runnable?,
       val hardTimeout: Runnable,
       val focusBefore: FocusBefore,
+      /** `open()`'s answer: `true` once the menu is on screen, `false` when the hold ends without one. */
+      val opened: ((Boolean) -> Unit)?,
     ) : Stage {
       var shield: View? = null
       var backCallback: OnBackPressedCallback? = null
@@ -117,6 +119,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       val overlay: HoldMenuOverlay,
       val sources: HoldMenuSources,
       var fingerDown: Boolean,
+      /** `open()`'s answer, until the menu is on screen. */
+      var opened: ((Boolean) -> Unit)?,
     ) : Stage {
       var shown = false
     }
@@ -274,16 +278,19 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   // MARK: - Imperative Entrypoints
 
-  fun openProgrammatically(): Boolean = beginUnderFinger()
+  /** [opened] is called once: `true` as the menu shows (with `onOpen`), `false` if no menu opens. */
+  fun openProgrammatically(opened: (Boolean) -> Unit) {
+    if (!beginUnderFinger(opened)) opened(false)
+  }
 
   /**
    * A finger on the trigger holds the menu that opens now, as its long press does, whether the trigger is pressed, its
    * long press is off (`disabled`) or the finger has moved too far for one: the menu takes the touch from what's under
    * it, so the finger's lift never reaches the trigger's own `Pressable`s.
    */
-  private fun beginUnderFinger(): Boolean {
+  private fun beginUnderFinger(opened: ((Boolean) -> Unit)? = null): Boolean {
     val finger = fingerOnTrigger
-    return begin(finger = finger?.let { it.rawX to it.rawY }, grabEvent = finger)
+    return begin(finger = finger?.let { it.rawX to it.rawY }, grabEvent = finger, opened = opened)
   }
 
   /** Not animated, the menu is gone and its close reported (after a pick already made) on return. */
@@ -294,7 +301,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       true
     }
     is Stage.Waiting -> {
-      resetToResting(emitClose = true)
+      resetToResting()
       true
     }
     is Stage.Open -> {
@@ -322,7 +329,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     when (val now = stage) {
       is Stage.Resting -> setSourceHidden(false)
       is Stage.Pressing -> stopPressing(now)
-      is Stage.Waiting -> resetToResting(emitClose = true)
+      is Stage.Waiting -> resetToResting()
       is Stage.Open -> {
         dropPendingPick = true
         // The row now shows another item: show it at once rather than when the old item's
@@ -352,7 +359,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       is Stage.Pressing, is Stage.Waiting -> Unit
       is Stage.Open -> now.overlay.removeNow()
     }
-    resetToResting(emitClose = true)
+    resetToResting()
   }
 
   /**
@@ -378,19 +385,23 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun endUnshownHold() {
     when (val now = stage) {
       is Stage.Pressing -> stopPressing(now)
-      is Stage.Waiting -> resetToResting(emitClose = true)
+      is Stage.Waiting -> resetToResting()
       is Stage.Open -> if (!now.shown) now.overlay.close(null)
       is Stage.Resting -> Unit
     }
   }
 
-  private fun resetToResting(emitClose: Boolean) {
+  private fun resetToResting() {
+    val opened = when (val now = stage) {
+      is Stage.Waiting -> now.opened
+      is Stage.Open -> now.opened
+      else -> null
+    }
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    if (emitClose) {
-      onClose(emptyMap())
-    }
+    onClose(emptyMap())
+    opened?.invoke(false)
   }
 
   private fun releaseCoordinator() {
@@ -401,14 +412,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /**
    * A hold starts only in a window that's the user's: attached, visible, on a screen that's on, and, unless a touch on
-   * it is what started the hold (a long press, or a secondary click in a split-screen pane not yet focused), focused.
+   * it is what started the hold (a long press, or a secondary click in a split-screen pane not yet focused), focused;
+   * and only on a trigger that's shown there, with no view it's in hidden.
    * Otherwise, an `open()` or a screen reader's long press that arrives once Home, the power key, the notification
    * shade, a dialog or a `<Modal>` has taken the window would open a menu behind them: no focus or screen change would
    * come after it to end the hold.
    */
-  private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?): Boolean {
+  private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?, opened: ((Boolean) -> Unit)? = null): Boolean {
     if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow || windowVisibility != View.VISIBLE ||
-      !screenOn() || (grabEvent == null && !hasWindowFocus())
+      !isShown || !screenOn() || (grabEvent == null && !hasWindowFocus())
     ) {
       return false
     }
@@ -425,7 +437,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         current.backDown -> current.overdue = true
         // Content that's only waiting on icons opens without them rather than not at all.
         current.content != null && current.keyboardReady && !current.touched -> presentIfReady(token, waitForIcons = false)
-        else -> resetToResting(emitClose = true)
+        else -> resetToResting()
       }
     }
 
@@ -446,6 +458,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         input = rootView.findFocus()?.takeUnless { (keyboardUp && it.onCheckIsTextEditor()) || it is HoldFrame },
         byKeyboard = !isInTouchMode,
       ),
+      opened = opened,
     )
     stage = waiting
     postDelayed(hardTimeout, PRESENT_TIMEOUT_MS)
@@ -595,7 +608,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /** The hold ends without a menu. */
   private fun endWait(token: Long) {
-    if (waitingFor(token) != null) resetToResting(emitClose = true)
+    if (waitingFor(token) != null) resetToResting()
   }
 
   private fun markKeyboardReady(expectedToken: Long) {
@@ -620,14 +633,14 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     val host = resolveHost()
     // A screen gone off since the hold started (the window hears of it only once the power key's fade has ended).
     if (host == null || !isAttachedToWindow || !screenOn()) {
-      resetToResting(emitClose = true)
+      resetToResting()
       return
     }
 
     val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
     val (offer, sources) = HoldMenuSources.read(menuContent, rtl)
     if (offer.isEmpty) {
-      resetToResting(emitClose = true)
+      resetToResting()
       return
     }
 
@@ -652,7 +665,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           // What interrupted it ends the hold or gives way, and presents again; meanwhile the wait's time runs again.
           waiting.interrupted -> postDelayed(waiting.hardTimeout, PRESENT_TIMEOUT_MS)
           // Nothing to show, or a screen gone off while SurfaceViews were being copied.
-          else -> resetToResting(emitClose = true)
+          else -> resetToResting()
         }
         return@capturePicture
       }
@@ -680,6 +693,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
             open.shown = true
             setSourceHidden(true)
             onOpen(emptyMap())
+            open.opened?.invoke(true)
+            open.opened = null
           }
         },
         fading = { setSourceHidden(false) },
@@ -689,7 +704,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       dropPendingPick = false
       // Before the shield goes: the menu takes focus from it, so focus never falls to the window's first view between.
       overlay.attach()
-      stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null)
+      stage = Stage.Open(expectedToken, overlay, sources, fingerDown = waiting.finger != null, opened = waiting.opened)
     }
   }
 
@@ -719,14 +734,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * reported.
    */
   private fun overlayClosed(picked: HoldMenuPick?) {
-    val sources = (stage as? Stage.Open)?.sources
+    val open = stage as? Stage.Open
     val deliver = !dropPendingPick
     dropPendingPick = false
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
-    if (deliver && picked != null) sources?.deliver(picked)
+    if (deliver && picked != null) open?.sources?.deliver(picked)
     onClose(emptyMap())
+    open?.opened?.invoke(false)
   }
 
   /** Where focus was when the hold started, before its shield or menu took it. */
