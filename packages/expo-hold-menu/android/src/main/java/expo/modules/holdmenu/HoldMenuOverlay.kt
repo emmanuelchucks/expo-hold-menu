@@ -143,6 +143,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 private enum class EmojiSheetState { NONE, UP, GOING }
 
+/** A view a hold adds to the trigger's window (the shield it waits under, a menu's frame), never one of the window's own. */
+internal interface HoldFrame
+
 /** A view of the window behind the menu, as it was before the menu hid it, so a close puts it back exactly. */
 private class Background(private val view: View) {
   private val accessibility = view.importantForAccessibility
@@ -209,7 +212,7 @@ class HoldMenuOverlay(
 ) {
   private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext)
   private val composeView = ComposeView(context)
-  private val hostFrame = object : FrameLayout(context) {
+  private val hostFrame = object : FrameLayout(context), HoldFrame {
     init {
       isFocusable = true
       isFocusableInTouchMode = true
@@ -226,19 +229,31 @@ class HoldMenuOverlay(
       if (views.size - before > 1) views.remove(this)
     }
 
-    // Back and Escape, taken where a view gets a key first: a dialog's own key listener (React Native's `<Modal>`
-    // closes itself from one) runs before its views' `dispatchKeyEvent`, but after this.
+    // Back and Escape, every part of them, taken where a view gets a key first: a dialog's own key listener (React
+    // Native's `<Modal>` closes itself from one on any release, cancelled or not) runs before its views'
+    // `dispatchKeyEvent`, but after this. A key that went down here is closed by its own release, unless that's
+    // cancelled: given up (a finger dragged off a nav bar's Back) or taken by the system, which then calls [backCallback]
+    // (Android 16 with predictive back, before the release if the key is held).
     override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
-      if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-          return true
-        }
-        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-          back()
-          return true
+      if (event.keyCode != KeyEvent.KEYCODE_BACK && event.keyCode != KeyEvent.KEYCODE_ESCAPE) {
+        return super.dispatchKeyEventPreIme(event)
+      }
+      when (event.action) {
+        KeyEvent.ACTION_DOWN -> backKeyDown = true
+        KeyEvent.ACTION_UP -> {
+          val ours = backKeyDown
+          backKeyDown = false
+          if (removed) leaveWindow() else if (ours && !event.isCanceled) back()
         }
       }
-      return super.dispatchKeyEventPreIme(event)
+      return true
+    }
+
+    // Focus taken from the frame left holding a key's release (an app's `requestFocus`, another hold): the release
+    // isn't the menu's to take any more.
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+      super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+      if (!gainFocus && removed && keyHeldBack) leaveWindow(returnFocus = false)
     }
 
     // Leaving touch mode by a key, as `ViewRootImpl` does for views: an item that held focus unseen (put there for
@@ -324,6 +339,11 @@ class HoldMenuOverlay(
     focusUnseen = !touch && itemFocused && hostFrame.findFocus()?.parent === composeView
   }
   private var backCallback: OnBackPressedCallback? = null
+  /** A Back or Escape key went down on the menu, and its release hasn't come. */
+  private var backKeyDown = false
+  /** The frame, its menu taken down, stays focused only to take that release; the trigger's focus goes back after it. */
+  private var keyHeldBack = false
+  private var giveFocusBack = false
 
   private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
   private val windowSize = HoldMenuSize(
@@ -350,7 +370,8 @@ class HoldMenuOverlay(
     hostFrame.alpha = 0f
     // Everything the window shows besides the menu: hidden from screen readers, and out of reach of a keyboard or
     // D-pad, so Tab wraps within the menu as it does in a dialog's window.
-    background = (0 until hostContainer.childCount).map { Background(hostContainer.getChildAt(it)) }
+    background = (0 until hostContainer.childCount).map { hostContainer.getChildAt(it) }.filterNot { it is HoldFrame }
+      .map { Background(it) }
     composeView.setContent { OverlayContent() }
 
     // Compose needs these owners above it; where the window's tree has none (a plain dialog), our own
@@ -463,15 +484,29 @@ class HoldMenuOverlay(
     backCallback?.remove()
     backCallback = null
     background.forEach { it.restore() }
+    giveFocusBack = returnFocus
+    if (backKeyDown && hostFrame.hasFocus()) {
+      // Its release would otherwise reach the window's own key handling (a `<Modal>` closes on it): the frame, emptied,
+      // keeps the focus until then, and takes no touch.
+      keyHeldBack = true
+      hostFrame.requestFocus()
+      composeView.visibility = View.GONE
+    } else {
+      leaveWindow()
+    }
+    // Hardware bitmaps hold GPU memory the GC barely sees; free them once the frame can't draw them again.
+    Handler(Looper.getMainLooper()).post {
+      picture.forEach { if (!it.isRecycled) it.recycle() }
+    }
+  }
+
+  private fun leaveWindow(returnFocus: Boolean = giveFocusBack) {
+    if (hostFrame.visibility == View.GONE) return
+    keyHeldBack = false
     // Before the frame goes: hiding a frame that holds keyboard focus would hand it to the window's first view.
     if (returnFocus) returnFocus()
     hostFrame.visibility = View.GONE
     hostContainer.post { hostContainer.removeView(hostFrame) }
-    // Hardware bitmaps hold GPU memory the GC barely sees; free them once the frame, now GONE,
-    // can't draw them again.
-    Handler(Looper.getMainLooper()).post {
-      picture.forEach { if (!it.isRecycled) it.recycle() }
-    }
   }
 
   /**
