@@ -191,14 +191,15 @@ class HoldMenuOverlay(
   private val hostContainer: ViewGroup,
   private val fallbackLifecycleOwner: LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
-  private val from: Rect,
-  private val sourceClip: Rect,
+  from: Rect,
+  sourceClip: Rect,
   private val picture: List<Bitmap>,
   private val sourceRotation: Float = 0f,
   private val sourceScaleX: Float = 1f,
   private val sourceScaleY: Float = 1f,
   private val offer: HoldMenuOffer,
   finger: Pair<Float, Float>?,
+  /** Where the trigger is now, in the window, and the clip around it (null once it's gone). */
   private val restingFrame: () -> Rect?,
   private val restingClip: () -> Rect?,
   private val ready: () -> Unit,
@@ -212,6 +213,9 @@ class HoldMenuOverlay(
     init {
       isFocusable = true
       isFocusableInTouchMode = true
+      // Drawn over, and taking the touches of, any view the app raised in the window.
+      outlineProvider = null
+      translationZ = HoldMenuView.ABOVE_WINDOW_Z
     }
 
     // Takes focus itself when the menu attaches, for Back and Escape, so the open's request on the first
@@ -289,6 +293,11 @@ class HoldMenuOverlay(
   private val sheetHiddenTop = hostContainer.height.toFloat().coerceAtLeast(1f)
   private val sheetTop = Animatable(sheetHiddenTop)
 
+  // Where the copy lifts from, and the list's clip there. Until the lift has played, these follow the trigger, so a
+  // row that moves meanwhile (the list settling after the keyboard, a relayout) never leaves the copy over an empty
+  // row; the placement follows with them.
+  private var from by mutableStateOf(from)
+  private var sourceClip by mutableStateOf(sourceClip)
   private var closing by mutableStateOf(false)
   private var handedOff by mutableStateOf(false)
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
@@ -335,12 +344,6 @@ class HoldMenuOverlay(
       overlap(insets?.right, root.width - origin[0] - hostContainer.width),
     )
   }
-  private val copyRect = HoldMenuRect(
-    (from.left - origin[0]) / density.toDouble(),
-    (from.top - origin[1]) / density.toDouble(),
-    from.width() / density.toDouble(),
-    from.height() / density.toDouble(),
-  )
   private val area = HoldMenuLayout.area(windowSize, safe)
 
   fun attach() {
@@ -574,6 +577,14 @@ class HoldMenuOverlay(
     return row to list
   }
 
+  private fun followTrigger() {
+    restingClip()?.let { sourceClip = it }
+    val now = restingFrame() ?: return
+    if (now == from) return
+    from = now
+    placement = null
+  }
+
   private fun registerItem(item: OverlayItem, coords: LayoutCoordinates) {
     items[item.id] = item to coords
   }
@@ -617,6 +628,9 @@ class HoldMenuOverlay(
 
     LaunchedEffect(closing) {
       if (!closing) {
+        val following = launch {
+          while (true) withFrameNanos { followTrigger() }
+        }
         // Opens on the hand-off itself, not on the recomposition it schedules a frame later.
         snapshotFlow { handedOff }.first { it }
         if (reduceMotion) {
@@ -624,6 +638,7 @@ class HoldMenuOverlay(
         } else {
           progress.animateTo(1f, openMotion)
         }
+        following.cancel()
         runCatching { firstFocus.requestFocus() }
       } else {
         clearPreDrawListener()
@@ -752,7 +767,12 @@ class HoldMenuOverlay(
       val shown = placement ?: HoldMenuLayout.place(
         window = windowSize,
         safe = safe,
-        trigger = copyRect,
+        trigger = HoldMenuRect(
+          (from.left - origin[0]) / density.toDouble(),
+          (from.top - origin[1]) / density.toDouble(),
+          from.width() / density.toDouble(),
+          from.height() / density.toDouble(),
+        ),
         bar = if (hasReactions) {
           HoldMenuSize(barPlaceable.width / density.toDouble(), barPlaceable.height / density.toDouble())
         } else {

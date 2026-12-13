@@ -12,19 +12,26 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.view.Window
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.core.view.SoftwareKeyboardControllerCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.savedstate.SavedStateRegistryOwner
@@ -34,7 +41,6 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import kotlin.math.atan2
-import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -99,19 +105,38 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       var keyboardReady: Boolean,
       var keyboardCap: Runnable?,
       val hardTimeout: Runnable,
-    ) : Stage
+      val focusBefore: FocusBefore,
+    ) : Stage {
+      var shield: View? = null
+      var backCallback: OnBackPressedCallback? = null
+      /** Back or Escape is down: the hold ends when it's released, and no menu presents meanwhile. */
+      var backDown = false
+    }
     class Open(
       val holdToken: Long,
       val overlay: HoldMenuOverlay,
       val sources: HoldMenuSources,
       var fingerDown: Boolean,
-    ) : Stage
+    ) : Stage {
+      var shown = false
+    }
   }
 
   private var stage: Stage = Stage.Resting
+    set(value) {
+      val old = field
+      field = value
+      if (old is Stage.Waiting && old !== value) {
+        old.keyboardCap?.let { removeCallbacks(it) }
+        removeCallbacks(old.hardTimeout)
+        old.backCallback?.remove()
+        // A wait that ends without a menu gives focus back as a close does; an open menu takes it from the shield.
+        if (value is Stage.Resting) returnFocus(old.focusBefore)
+        // Posted: the shield may be what's dispatching the touch or key that ended the wait.
+        old.shield?.let { shield -> (shield.parent as? ViewGroup)?.let { host -> host.post { host.removeView(shield) } } }
+      }
+    }
   private var coordinatorToken: Long? = null
-  private var imeLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
-  private var imeRootView: View? = null
   private var hideSourceForOverlay = false
 
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -243,7 +268,13 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   // MARK: - Imperative Entrypoints
 
-  fun openProgrammatically(): Boolean = begin(finger = null, grabEvent = null)
+  /** A finger already pressing the trigger holds the menu that opens now, as its own long press would have. */
+  fun openProgrammatically(): Boolean {
+    val pressing = stage as? Stage.Pressing ?: return begin(finger = null, grabEvent = null)
+    removeCallbacks(pressing.fire)
+    pressing.fire.run()
+    return stage is Stage.Waiting
+  }
 
   /** Not animated, the menu is gone and its close reported (after a pick already made) on return. */
   fun closeProgrammatically(animated: Boolean = true): Boolean = when (val now = stage) {
@@ -253,8 +284,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       true
     }
     is Stage.Waiting -> {
-      now.keyboardCap?.let { removeCallbacks(it) }
-      removeCallbacks(now.hardTimeout)
       resetToResting(emitClose = true)
       true
     }
@@ -274,16 +303,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   // MARK: - Lifecycle
 
-  private fun clearImeListener() {
-    val listener = imeLayoutListener ?: return
-    imeLayoutListener = null
-    val rv = imeRootView
-    imeRootView = null
-    if (rv != null && rv.viewTreeObserver.isAlive) {
-      rv.viewTreeObserver.removeOnGlobalLayoutListener(listener)
-    }
-  }
-
   private fun isImeVisible(): Boolean {
     val insets = rootWindowInsets ?: return false
     return WindowInsetsCompat.toWindowInsetsCompat(insets, this).isVisible(WindowInsetsCompat.Type.ime())
@@ -293,11 +312,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     when (val now = stage) {
       is Stage.Resting -> setSourceHidden(false)
       is Stage.Pressing -> stopPressing(now)
-      is Stage.Waiting -> {
-        now.keyboardCap?.let { removeCallbacks(it) }
-        removeCallbacks(now.hardTimeout)
-        resetToResting(emitClose = true)
-      }
+      is Stage.Waiting -> resetToResting(emitClose = true)
       is Stage.Open -> {
         dropPendingPick = true
         // The row now shows another item: show it at once rather than when the old item's
@@ -317,7 +332,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     HoldMenuRegistry.unregister(this, menuId)
-    clearImeListener()
     when (val now = stage) {
       is Stage.Resting -> {
         releaseCoordinator()
@@ -327,17 +341,42 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         removeCallbacks(now.fire)
         now.recycleStartOnce()
       }
-      is Stage.Waiting -> {
-        now.keyboardCap?.let { removeCallbacks(it) }
-        removeCallbacks(now.hardTimeout)
-      }
+      is Stage.Waiting -> Unit
       is Stage.Open -> now.overlay.removeNow()
     }
     resetToResting(emitClose = true)
   }
 
+  /**
+   * A hold ends if, before its menu shows, its window loses focus (Home, the notification shade, a dialog on top), the
+   * screen goes off, or the window stops being visible: no menu opens behind them, or unseen, to be found open when
+   * the app comes back. Once shown, a menu stays open as the window left it.
+   */
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    if (!hasWindowFocus) endUnshownHold()
+  }
+
+  override fun onScreenStateChanged(screenState: Int) {
+    super.onScreenStateChanged(screenState)
+    if (screenState == View.SCREEN_STATE_OFF) endUnshownHold()
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (visibility != View.VISIBLE) endUnshownHold()
+  }
+
+  private fun endUnshownHold() {
+    when (val now = stage) {
+      is Stage.Pressing -> stopPressing(now)
+      is Stage.Waiting -> resetToResting(emitClose = true)
+      is Stage.Open -> if (!now.shown) now.overlay.close(null)
+      is Stage.Resting -> Unit
+    }
+  }
+
   private fun resetToResting(emitClose: Boolean) {
-    clearImeListener()
     setSourceHidden(false)
     stage = Stage.Resting
     releaseCoordinator()
@@ -352,8 +391,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     coordinatorToken = null
   }
 
+  /**
+   * A hold starts only in a window that's the user's: attached, visible, on a screen that's on, and, unless a touch on
+   * it is what started the hold (a long press, or a secondary click in a split-screen pane not yet focused), focused.
+   * Otherwise, an `open()` or a screen reader's long press that arrives once Home, the power key, the notification
+   * shade, a dialog or a `<Modal>` has taken the window would open a menu behind them: no focus or screen change would
+   * come after it to end the hold.
+   */
   private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?): Boolean {
-    if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow) {
+    if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow || windowVisibility != View.VISIBLE ||
+      display?.state == Display.STATE_OFF || (grabEvent == null && !hasWindowFocus())
+    ) {
       return false
     }
     val token = HoldMenuCoordinator.acquire(this)
@@ -366,45 +414,139 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       val current = stage as? Stage.Waiting ?: return@Runnable
       if (current.holdToken != token) return@Runnable
       // Content that's only waiting on icons opens without them rather than not at all.
-      if (current.content != null && current.keyboardReady) {
+      if (current.content != null && current.keyboardReady && !current.backDown) {
         presentIfReady(token, waitForIcons = false)
       } else {
         resetToResting(emitClose = true)
       }
     }
 
-    var keyboardReady = true
-    var keyboardCap: Runnable? = null
-    if (isImeVisible()) {
-      keyboardReady = false
-      // The view's own window (the activity's or a `<Modal>`'s), through its insets controller where it has one.
-      SoftwareKeyboardControllerCompat(this).hide()
-      val cap = Runnable { markKeyboardReady(token) }
-      keyboardCap = cap
-      postDelayed(cap, KEYBOARD_DISMISS_CAP_MS)
-
-      val rv = rootView
-      val listener = ViewTreeObserver.OnGlobalLayoutListener {
-        if (!isImeVisible()) {
-          markKeyboardReady(token)
-        }
-      }
-      imeRootView = rv
-      imeLayoutListener = listener
-      rv.viewTreeObserver.addOnGlobalLayoutListener(listener)
-    }
-
-    stage = Stage.Waiting(
+    val host = resolveHost()
+    val keyboardUp = isImeVisible()
+    val waiting = Stage.Waiting(
       holdToken = token,
       finger = finger,
       content = null,
-      keyboardReady = keyboardReady,
-      keyboardCap = keyboardCap,
+      keyboardReady = !keyboardUp,
+      keyboardCap = null,
       hardTimeout = hardTimeout,
+      // Before the shield takes the focus.
+      focusBefore = FocusBefore(
+        a11y = host?.let { findAccessibilityFocusedView(it.container) },
+        input = rootView.findFocus(),
+        byKeyboard = !isInTouchMode,
+      ),
     )
+    stage = waiting
     postDelayed(hardTimeout, PRESENT_TIMEOUT_MS)
+    if (host != null) {
+      val shield = WaitShield(token)
+      host.container.addView(shield, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+      // Laid out now, so a touch before the next frame already lands on it, and focused, so Back and Escape do.
+      shield.measure(
+        MeasureSpec.makeMeasureSpec(host.container.width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(host.container.height, MeasureSpec.EXACTLY),
+      )
+      shield.layout(0, 0, host.container.width, host.container.height)
+      shield.requestFocus()
+      waiting.shield = shield
+      // Back as a gesture, which sends no key, through the window's own dispatcher (the activity's, or a `<Modal>`'s).
+      val backOwner = host.container.findViewTreeOnBackPressedDispatcherOwner() ?: (host.activity as? OnBackPressedDispatcherOwner)
+      waiting.backCallback = backOwner?.let { owner ->
+        object : OnBackPressedCallback(true) {
+          override fun handleOnBackPressed() = endWait(token)
+        }.also { owner.onBackPressedDispatcher.addCallback(it) }
+      }
+    }
+    // After the shield is in the window: the hide reports its animation's start to the views there as it's asked.
+    if (keyboardUp) {
+      // The view's own window (the activity's or a `<Modal>`'s), through its insets controller where it has one.
+      SoftwareKeyboardControllerCompat(this).hide()
+      val cap = Runnable { markKeyboardReady(token) }
+      waiting.keyboardCap = cap
+      postDelayed(cap, KEYBOARD_DISMISS_CAP_MS)
+    }
     onHoldStart(mapOf("token" to token.toDouble()))
     return true
+  }
+
+  /**
+   * Covers the hold's window while it waits for its menu (Content mounting, the keyboard going down), as UIKit's menu
+   * owns the screen from the start of its lift: a touch there ends the hold, without a menu, and doesn't reach the app.
+   * The holding finger's touches keep going to the trigger, which took them first.
+   *
+   * It also says when the keyboard is down: once it's hidden and its animation, where the window plays one, has ended.
+   * A window that animates its content with the keyboard (react-native-keyboard-controller, Compose's `imePadding`) is
+   * told the keyboard is hidden as the animation starts, while the keyboard, and the list riding on it, still move;
+   * the animation's start is reported before that. As a direct child of the window's content, it hears the insets and
+   * their animation wherever the trigger sits: no ancestor of the trigger that consumes them or stops their animation
+   * (a `ComposeView`) is above it.
+   */
+  private inner class WaitShield(private val token: Long) : View(context) {
+    private var imeAnimating = false
+
+    init {
+      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+      isFocusable = true
+      isFocusableInTouchMode = true
+      outlineProvider = null
+      translationZ = ABOVE_WINDOW_Z
+      val ime = WindowInsetsCompat.Type.ime()
+      ViewCompat.setWindowInsetsAnimationCallback(
+        this,
+        object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+          override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+            if (animation.typeMask and ime != 0) imeAnimating = true
+          }
+
+          override fun onProgress(
+            insets: WindowInsetsCompat,
+            runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+          ): WindowInsetsCompat = insets
+
+          override fun onEnd(animation: WindowInsetsAnimationCompat) {
+            if (animation.typeMask and ime == 0) return
+            imeAnimating = false
+            keyboardMaybeDown()
+          }
+        },
+      )
+    }
+
+    private fun keyboardMaybeDown() {
+      if (!imeAnimating && !isImeVisible()) markKeyboardReady(token)
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+      keyboardMaybeDown()
+      return super.onApplyWindowInsets(insets)
+    }
+
+    // A window that resizes for the keyboard but gets no insets below its decor (not edge-to-edge).
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = keyboardMaybeDown()
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) endWait(token)
+      return true
+    }
+
+    // Taken before the window's own key handling (a `<Modal>` closes itself from a key listener that runs before its
+    // views' `dispatchKeyEvent`). Back and Escape end the hold once released, so their release doesn't reach the app
+    // either; other keys, save the system's (volume, media), go nowhere while the hold waits.
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+      val waiting = (stage as? Stage.Waiting)?.takeIf { it.holdToken == token } ?: return super.dispatchKeyEventPreIme(event)
+      if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+        if (event.action == KeyEvent.ACTION_DOWN) waiting.backDown = true
+        if (event.action == KeyEvent.ACTION_UP) endWait(token)
+        return true
+      }
+      return !event.isSystem || super.dispatchKeyEventPreIme(event)
+    }
+  }
+
+  /** The hold ends without a menu. */
+  private fun endWait(token: Long) {
+    if ((stage as? Stage.Waiting)?.holdToken == token) resetToResting(emitClose = true)
   }
 
   private fun markKeyboardReady(expectedToken: Long) {
@@ -413,7 +555,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     waiting.keyboardReady = true
     waiting.keyboardCap?.let { removeCallbacks(it) }
     waiting.keyboardCap = null
-    clearImeListener()
     if (waiting.content != null) {
       postOnAnimation { presentIfReady(expectedToken) }
     }
@@ -421,13 +562,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   private fun presentIfReady(expectedToken: Long, waitForIcons: Boolean = true) {
     val waiting = stage as? Stage.Waiting ?: return
-    if (waiting.holdToken != expectedToken || !waiting.keyboardReady) return
+    if (waiting.holdToken != expectedToken || !waiting.keyboardReady || waiting.backDown) return
     val menuContent = waiting.content ?: return
     // Its icons are being drawn (first use of a symbol); the last one to finish calls back here.
     if (waitForIcons && menuContent.drawingIcons) return
-    waiting.keyboardCap?.let { removeCallbacks(it) }
     removeCallbacks(waiting.hardTimeout)
-    clearImeListener()
 
     val host = resolveHost()
     if (host == null || !isAttachedToWindow) {
@@ -446,27 +585,20 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    val previousA11yFocus = findAccessibilityFocusedView(host.container)
-    val previousInputFocus = rootView.findFocus()
-    val openedByKeyboard = !isInTouchMode
-
     val frame = computeWindowFrame()
     val sourceTransform = computeWindowTransform()
     val sourceClip = computeSourceClipRect(host.container)
-    val windowHeightPx = host.container.height.coerceAtLeast(1)
-    val neededHeightPx = maxOf(
-      ceil(windowHeightPx / HoldMenuLayoutOptions.DEFAULT.minScale).toInt(),
-      maxOf(0, -frame.top) + windowHeightPx,
-    )
-    val hardCapPx = MAX_CAPTURE_PX
-    val maxCaptureHeightPx: Int? = if (frame.height() > hardCapPx) {
-      min(hardCapPx, maxOf(neededHeightPx, STRIP_PX))
+    // A trigger this tall is never shrunk (it would need a window over 0.55 of the cap tall to fit at the least
+    // scale), so its copy is cut at its own size: only what's in the window down from its top shows.
+    val maxCaptureHeightPx: Int? = if (frame.height() > MAX_CAPTURE_PX) {
+      val neededHeightPx = maxOf(0, -frame.top) + host.container.height.coerceAtLeast(1)
+      min(MAX_CAPTURE_PX, maxOf(neededHeightPx, STRIP_PX))
     } else {
       null
     }
 
     capturePicture(frame, maxCaptureHeightPx, host.window) { bitmaps, capturedTransformed ->
-      if (stage !== waiting) {
+      if (stage !== waiting || waiting.backDown) {
         bitmaps.forEach { it.recycle() }
         return@capturePicture
       }
@@ -492,13 +624,15 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         restingFrame = { if (isAttachedToWindow) computeWindowFrame() else null },
         restingClip = { if (isAttachedToWindow) computeSourceClipRect(host.container) else null },
         ready = {
-          if ((stage as? Stage.Open)?.holdToken == expectedToken) {
+          val open = stage as? Stage.Open
+          if (open?.holdToken == expectedToken) {
+            open.shown = true
             setSourceHidden(true)
             onOpen(emptyMap())
           }
         },
         fading = { setSourceHidden(false) },
-        returnFocus = { returnFocus(previousA11yFocus, previousInputFocus, openedByKeyboard) },
+        returnFocus = { returnFocus(waiting.focusBefore) },
         closed = { picked -> overlayClosed(picked) },
       )
       dropPendingPick = false
@@ -543,21 +677,25 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     onClose(emptyMap())
   }
 
+  /** Where focus was when the hold started, before its shield or menu took it. */
+  private class FocusBefore(val a11y: View?, val input: View?, val byKeyboard: Boolean)
+
   /**
-   * Called by the closing menu just before it hides, and before the pick runs, so `onSelect` can move focus on from
-   * here. A screen reader's focus goes back where it was when the menu opened, else to the trigger. A keyboard's goes
-   * back to what in the trigger had it, else to what the screen reader was on (never a different control from the
-   * screen reader's), else, for a menu opened from the keyboard, to what had it then (a button that opened it), else
-   * to the trigger; only if none of those can take it does the window give it to its first view.
+   * Called when a hold ends without a menu, and by a closing menu just before it hides and before the pick runs, so
+   * `onSelect` can move focus on from here. A screen reader's focus goes back where it was when the hold started, else
+   * to the trigger. A keyboard's goes back to what in the trigger had it, else to what the screen reader was on (never
+   * a different control from the screen reader's), else, for a hold started from the keyboard, to what had it then (a
+   * button that opened it), else to the trigger; only if none of those can take it does the window give it to its
+   * first view.
    */
-  private fun returnFocus(a11yBefore: View?, inputBefore: View?, openedByKeyboard: Boolean) {
+  private fun returnFocus(before: FocusBefore) {
     if (!isAttachedToWindow) return
-    val a11y = a11yBefore?.takeIf { it.isAttachedToWindow } ?: this
+    val a11y = before.a11y?.takeIf { it.isAttachedToWindow } ?: this
     if (!isInTouchMode) {
       listOfNotNull(
-        inputBefore?.takeIf { isSelfOrDescendant(it) },
-        a11yBefore,
-        inputBefore?.takeIf { openedByKeyboard },
+        before.input?.takeIf { isSelfOrDescendant(it) },
+        before.a11y,
+        before.input?.takeIf { before.byKeyboard },
         this,
       ).firstOrNull { it.isAttachedToWindow && it.requestFocus() }
     }
@@ -831,5 +969,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     private const val PRESENT_TIMEOUT_MS = 1000L
     private const val STRIP_PX = 2048
     private const val MAX_CAPTURE_PX = 16384
+
+    /** Above any view an app raises in its window (`elevation`), for the menu and the shield before it. */
+    internal const val ABOVE_WINDOW_Z = 100_000f
   }
 }

@@ -35,6 +35,8 @@ import { QUICK_EMOJIS } from "./data";
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
  * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
  * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
+ * - An `open()` that lands 2 s after its button, maybe once the app has gone, the screen is off, the shade or a
+ *   <Modal> is over it, or a finger is pressing the trigger (whose own Pressable must not then take the tap)
  */
 function MenuButton(): ReactNode {
   const { open } = useHoldMenu();
@@ -101,9 +103,14 @@ function ReplacePair({ dark, delay, prefix = "" }: { dark: boolean; delay: numbe
   );
 }
 
+/** React Native stops its timers in the background, so this waits on native round trips instead. */
+async function nativeDelay(ms: number): Promise<void> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) await AccessibilityInfo.isReduceMotionEnabled();
+}
+
 /**
- * Calls `dismissHoldMenu()` 2 s after the app next goes to the background, as a server message might. React Native
- * stops its timers there, so this waits on native round trips instead.
+ * Calls `dismissHoldMenu()` 2 s after the app next goes to the background, as a server message might.
  */
 let pendingDismiss: { remove(): void } | null = null;
 
@@ -117,8 +124,7 @@ function dismissInBackground(note: (entry: string) => void): void {
   const sub = AppState.addEventListener("change", async (state) => {
     if (state !== "background") return;
     cancelDismissInBackground();
-    const until = Date.now() + 2000;
-    while (Date.now() < until) await AccessibilityInfo.isReduceMotionEnabled();
+    await nativeDelay(2000);
     note("dismissed");
     void dismissHoldMenu();
   });
@@ -133,6 +139,7 @@ export function LabScreen(): ReactNode {
   const [log, setLog] = useState("Ready");
   useEffect(() => cancelDismissInBackground, []);
   const programmaticRef = useRef<HoldMenuHandle>(null);
+  const laterRef = useRef<HoldMenuHandle>(null);
   // What a menu told the app, in order, each with the clock's time in ms.
   const [trail, setTrail] = useState<string[]>([]);
   const note = (entry: string) => setTrail((prev) => [...prev.slice(-11), `${entry}@${Date.now()}`]);
@@ -431,6 +438,52 @@ export function LabScreen(): ReactNode {
                 <HoldMenu.ItemIcon md="bookmark" sf="bookmark">
                   ★
                 </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>10. Opens by itself 2 s after a button</Text>
+        <View style={styles.btnRow}>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              void nativeDelay(2000).then(async () => note(`open() gave ${String(await laterRef.current?.open())}`));
+            }}
+            style={styles.button}
+            testID="later-open-btn"
+          >
+            <Text style={styles.buttonText}>Open in 2 s</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              setModalCardShown(true);
+              setModalOpen(true);
+              void nativeDelay(2000).then(async () => note(`open() gave ${String(await laterRef.current?.open())}`));
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="later-open-under-modal-btn"
+          >
+            <Text style={styles.buttonText}>Open in 2 s under the Modal</Text>
+          </Pressable>
+        </View>
+        <HoldMenu.Root onOpenChange={(open) => note(open ? "later open" : "later closed")} ref={laterRef}>
+          <HoldMenu.Trigger testID="later-trigger">
+            <Pressable
+              onPress={() => note("later tapped")}
+              style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}
+              testID="later-inner"
+            >
+              <Text style={{ color: textColor }}>I open by myself; tapping me is noted</Text>
+            </Pressable>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => note("later picked")}>
+                <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
               </HoldMenu.Item>
             </HoldMenu.Actions>
           </HoldMenu.Content>
