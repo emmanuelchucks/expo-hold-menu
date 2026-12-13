@@ -72,9 +72,7 @@ class HoldMenuContentView(context: Context, appContext: AppContext) : HoldMenuPa
   }
 }
 
-class HoldMenuReactionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
-  var label: String? = null
-}
+class HoldMenuReactionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext)
 
 class HoldMenuReactionView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
   val onSelect by EventDispatcher()
@@ -97,9 +95,7 @@ class HoldMenuMoreReactionsView(context: Context, appContext: AppContext) : Hold
   var rowTestID: String? = null
 }
 
-class HoldMenuActionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext) {
-  var label: String? = null
-}
+class HoldMenuActionsView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext)
 
 class HoldMenuGroupView(context: Context, appContext: AppContext) : HoldMenuPartView(context, appContext)
 
@@ -240,7 +236,6 @@ class HoldMenuSources(
         } else {
           HoldMenuOffer.Reactions(
             items = items,
-            accessibilityLabel = it.label,
             emojiPicker = emojiPicker?.let { view -> HoldMenuOffer.EmojiButton(view.label, view.rowTestID) },
             moreReactions = moreReactions?.let { view -> HoldMenuOffer.EmojiButton(view.label, view.rowTestID) },
           )
@@ -251,7 +246,6 @@ class HoldMenuSources(
         alignRight = (content.align == "end") != rtl,
         rtl = rtl,
         testID = content.rowTestID,
-        actionsAccessibilityLabel = actionsView?.label,
         groups = groups,
         reactions = reactions,
       )

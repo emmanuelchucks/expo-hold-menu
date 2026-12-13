@@ -155,10 +155,10 @@ final class OverlayTouchTest {
       actionsAccessibilityLabel: nil,
       groups: [
         .init(items: (["Reply", "Copy", "Pin", "Edit"] + (4..<test.rows).map { "Action \($0 + 1)" }).enumerated().map {
-          .init(index: $0.offset, title: $0.element, iosIcon: nil, destructive: false, disabled: false, testID: nil)
+          .init(index: $0.offset, title: $0.element, icon: nil, destructive: false, disabled: false, testID: nil)
         }),
         .init(items: [
-          .init(index: test.rows, title: "Delete", iosIcon: nil, destructive: true, disabled: false, testID: nil),
+          .init(index: test.rows, title: "Delete", icon: nil, destructive: true, disabled: false, testID: nil),
         ]),
       ],
       reactions: .init(

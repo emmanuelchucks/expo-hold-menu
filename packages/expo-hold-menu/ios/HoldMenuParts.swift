@@ -151,7 +151,7 @@ extension HoldMenuOffer {
       return Action(
         index: index,
         title: item.parts(HoldMenuItemTitleView.self).first?.text ?? "",
-        iosIcon: item.parts(HoldMenuItemIconView.self).first?.sfSymbol,
+        icon: item.parts(HoldMenuItemIconView.self).first?.sfSymbol,
         destructive: item.destructive,
         disabled: item.itemDisabled,
         testID: item.rowTestID

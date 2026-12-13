@@ -1,5 +1,6 @@
 package expo.modules.holdmenu
 
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -20,7 +21,7 @@ class HoldMenuModule : Module() {
         view.menuId = id
       }
       Prop("recyclingKey") { view: HoldMenuView, key: String? ->
-        view.recyclingKey = key ?: ""
+        view.recyclingKey = key
       }
       Prop("disabled") { view: HoldMenuView, disabled: Boolean ->
         view.disabled = disabled
@@ -31,8 +32,8 @@ class HoldMenuModule : Module() {
         view.isFocusable = accessible ?: false
       }
 
-      AsyncFunction("open") { view: HoldMenuView ->
-        view.openProgrammatically()
+      AsyncFunction("open") { view: HoldMenuView, promise: Promise ->
+        view.openProgrammatically { promise.resolve(it) }
       }.runOnQueue(Queues.MAIN)
 
       AsyncFunction("close") { view: HoldMenuView ->
@@ -50,7 +51,6 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuReactionsView::class) {
       Name("HoldMenuReactionsView")
-      Prop("label") { view: HoldMenuReactionsView, label: String? -> view.label = label }
     }
 
     View(HoldMenuReactionView::class) {
@@ -78,7 +78,6 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuActionsView::class) {
       Name("HoldMenuActionsView")
-      Prop("label") { view: HoldMenuActionsView, label: String? -> view.label = label }
     }
 
     View(HoldMenuGroupView::class) {

@@ -48,7 +48,7 @@ final class HoldMenuView: ExpoView {
     }
   }
 
-  var recyclingKey: String = "" {
+  var recyclingKey: String? {
     didSet {
       guard oldValue != recyclingKey else { return }
       handleRecycle()
@@ -88,17 +88,25 @@ final class HoldMenuView: ExpoView {
     HoldMenuShadow.casters([content.layer, shade.layer])
   }
 
+  /// A hold between its start and its menu: its content mounting, the keyboard going down.
+  private struct Wait {
+    let token: UInt64
+    /// The holding finger, in the window, while it's down.
+    var finger: CGPoint?
+    var content: HoldMenuContentView?
+    var keyboardReady: Bool
+    var keyboardCap: DispatchWorkItem?
+    let hardTimeout: DispatchWorkItem
+    /// The window was the key window as the hold began, so another window taking that (an alert) ends it.
+    let keyWindow: Bool
+    /// `open()`'s answer: `true` once the menu is on screen, `false` when the hold ends without one.
+    let opened: ((Bool) -> Void)?
+  }
+
   private enum Stage {
     case resting
-    case waiting(
-      holdToken: UInt64,
-      finger: CGPoint?,
-      content: HoldMenuContentView?,
-      keyboardReady: Bool,
-      keyboardCap: DispatchWorkItem?,
-      hardTimeout: DispatchWorkItem
-    )
-    case open(holdToken: UInt64, overlay: HoldMenuOverlay, sources: HoldMenuSources)
+    case waiting(Wait)
+    case open(overlay: HoldMenuOverlay, sources: HoldMenuSources)
   }
 
   /// Set when the row is recycled to another item while its menu is closing, so a pick made for
@@ -199,13 +207,11 @@ final class HoldMenuView: ExpoView {
       cancelActiveRecognizers()
       dropPress()
       content.isHidden = false
-    case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
+    case .waiting:
       cancelActiveRecognizers()
-      keyboardCap?.cancel()
-      hardTimeout.cancel()
       resetToResting()
       dropPress()
-    case .open(_, let overlay, _):
+    case .open(let overlay, _):
       cancelActiveRecognizers()
       dropPendingPick = true
       // The row now shows another item: show it at once, and the old item's copy no longer lands on it.
@@ -220,11 +226,9 @@ final class HoldMenuView: ExpoView {
       cancelActiveRecognizers()
       clearKeyboardObserver()
       releaseCoordinator()
-    case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
-      keyboardCap?.cancel()
-      hardTimeout.cancel()
+    case .waiting:
       resetToResting()
-    case .open(_, let overlay, _):
+    case .open(let overlay, _):
       overlay.removeNow()
       resetToResting()
     }
@@ -233,11 +237,15 @@ final class HoldMenuView: ExpoView {
 
   /// Ends a hold whose menu never opened (or isn't open yet) and reports the close.
   private func resetToResting() {
+    let wait: Wait? = if case .waiting(let wait) = stage { wait } else { nil }
+    wait?.keyboardCap?.cancel()
+    wait?.hardTimeout.cancel()
     clearKeyboardObserver()
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
     onClose([:])
+    wait?.opened?(false)
   }
 
   /// A hold that ended before its menu opened: a grown trigger goes back as it does when the
@@ -370,23 +378,18 @@ final class HoldMenuView: ExpoView {
     let point = recognizer.location(in: nil)
     switch (recognizer.state, stage) {
     case (.began, _):
-      _ = begin(finger: point, touchRecognizers: hold.activeTouchRecognizers)
-    case (.changed, .waiting(let token, .some(_), let menuContent, let keyboardReady, let cap, let timeout)):
-      stage = .waiting(
-        holdToken: token, finger: point, content: menuContent,
-        keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
-      )
-    case (.changed, .open(_, let overlay, _)):
+      _ = begin(finger: point, touched: true, touchRecognizers: hold.activeTouchRecognizers)
+    case (.changed, .waiting(var wait)) where wait.finger != nil:
+      wait.finger = point
+      stage = .waiting(wait)
+    case (.changed, .open(let overlay, _)):
       overlay.track(recognizer.location(in: overlay))
-    case (.ended, .waiting(let token, _, let menuContent, let keyboardReady, let cap, let timeout)),
-      (.cancelled, .waiting(let token, _, let menuContent, let keyboardReady, let cap, let timeout)):
-      stage = .waiting(
-        holdToken: token, finger: nil, content: menuContent,
-        keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
-      )
-    case (.ended, .open(_, let overlay, _)):
+    case (.ended, .waiting(var wait)), (.cancelled, .waiting(var wait)):
+      wait.finger = nil
+      stage = .waiting(wait)
+    case (.ended, .open(let overlay, _)):
       overlay.letGo(at: recognizer.location(in: overlay))
-    case (.cancelled, .open(_, let overlay, _)), (.failed, .open(_, let overlay, _)):
+    case (.cancelled, .open(let overlay, _)), (.failed, .open(let overlay, _)):
       overlay.letGo(at: nil)
     default:
       break
@@ -394,13 +397,16 @@ final class HoldMenuView: ExpoView {
   }
 
   @objc private func clicked() {
-    _ = begin(finger: nil, touchRecognizers: secondaryClick.activeTouchRecognizers)
+    _ = begin(finger: nil, touched: true, touchRecognizers: secondaryClick.activeTouchRecognizers)
   }
 
   // MARK: - Public Imperative Entrypoints
 
-  func openProgrammatically() -> Bool {
-    begin(finger: nil, touchRecognizers: [])
+  /// `opened` is called once: `true` as the menu shows (with `onOpen`), `false` if no menu opens.
+  func openProgrammatically(_ opened: @escaping (Bool) -> Void) {
+    if !begin(finger: nil, touched: false, touchRecognizers: [], opened: opened) {
+      opened(false)
+    }
   }
 
   /// Not animated, the menu is gone and its close reported (after a pick already made) on return.
@@ -410,16 +416,14 @@ final class HoldMenuView: ExpoView {
       guard hold.isHolding else { return false }
       cancelActiveRecognizers()
       return true
-    case .waiting(_, _, _, _, let cap, let timeout):
-      cap?.cancel()
-      timeout.cancel()
+    case .waiting:
       abandonHold()
       return true
-    case .open(_, let overlay, _):
+    case .open(let overlay, _):
       if animated {
         overlay.close(picked: nil)
       } else {
-        overlay.finishNow()
+        overlay.finish()
       }
       return true
     }
@@ -427,22 +431,26 @@ final class HoldMenuView: ExpoView {
 
   /// Called when the `<HoldMenu.Content>` mounted for this hold reaches the window.
   func contentArrived(_ view: HoldMenuContentView) {
-    guard case .waiting(let token, let finger, _, let keyboardReady, let cap, let timeout) = stage,
-      view.token == Double(token)
-    else { return }
-    stage = .waiting(
-      holdToken: token, finger: finger, content: view,
-      keyboardReady: keyboardReady, keyboardCap: cap, hardTimeout: timeout
-    )
-    if keyboardReady {
-      presentIfReady(expectedToken: token)
+    guard case .waiting(var wait) = stage, view.token == Double(wait.token) else { return }
+    wait.content = view
+    stage = .waiting(wait)
+    if wait.keyboardReady {
+      presentIfReady(expectedToken: wait.token)
     }
   }
 
   // MARK: - Hold Lifecycle
 
-  private func begin(finger: CGPoint?, touchRecognizers: [UIGestureRecognizer]) -> Bool {
-    guard case .resting = stage, let window else { return false }
+  /// A hold starts only where its menu would be seen (`showsToUser(in:)`), and, unless a touch on the trigger started it,
+  /// in the key window: an `open()` or a screen reader's action once an alert, which has a window of its own, is up
+  /// would otherwise open a menu under it.
+  private func begin(
+    finger: CGPoint?,
+    touched: Bool,
+    touchRecognizers: [UIGestureRecognizer],
+    opened: ((Bool) -> Void)? = nil
+  ) -> Bool {
+    guard case .resting = stage, let window, showsToUser(in: window), touched || window.isKeyWindow else { return false }
     let token = HoldMenuCoordinator.shared.acquire(owner: self)
     coordinatorToken = token
 
@@ -450,9 +458,7 @@ final class HoldMenuView: ExpoView {
     cancelCompetingRecognizers(touchRecognizers: touchRecognizers, stopAt: hostView)
 
     let hardTimeout = DispatchWorkItem { [weak self] in
-      guard let self, case .waiting(let activeToken, _, _, _, _, _) = self.stage, activeToken == token else {
-        return
-      }
+      guard let self, case .waiting(let wait) = self.stage, wait.token == token else { return }
       self.abandonHold()
     }
 
@@ -478,12 +484,16 @@ final class HoldMenuView: ExpoView {
     }
 
     stage = .waiting(
-      holdToken: token,
-      finger: finger,
-      content: nil,
-      keyboardReady: keyboardReady,
-      keyboardCap: keyboardCap,
-      hardTimeout: hardTimeout
+      Wait(
+        token: token,
+        finger: finger,
+        content: nil,
+        keyboardReady: keyboardReady,
+        keyboardCap: keyboardCap,
+        hardTimeout: hardTimeout,
+        keyWindow: window.isKeyWindow,
+        opened: opened
+      )
     )
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.presentTimeout, execute: hardTimeout)
     let shield = UIControl(frame: hostView.bounds)
@@ -501,9 +511,7 @@ final class HoldMenuView: ExpoView {
     // before the JS present() commit snapshots the bubble.
     if finger != nil {
       DispatchQueue.main.async { [weak self] in
-        guard let self, case .waiting(let activeToken, _, _, _, _, _) = self.stage, activeToken == token else {
-          return
-        }
+        guard let self, case .waiting(let wait) = self.stage, wait.token == token else { return }
         self.onHoldStart(["token": Double(token)])
       }
     } else {
@@ -513,18 +521,32 @@ final class HoldMenuView: ExpoView {
   }
 
   private func markKeyboardReady(expectedToken: UInt64) {
-    guard case .waiting(let token, let finger, let menuContent, false, let cap, let timeout) = stage,
-      token == expectedToken
-    else { return }
-    cap?.cancel()
+    guard case .waiting(var wait) = stage, wait.token == expectedToken, !wait.keyboardReady else { return }
+    wait.keyboardCap?.cancel()
     clearKeyboardObserver()
-    stage = .waiting(
-      holdToken: token, finger: finger, content: menuContent,
-      keyboardReady: true, keyboardCap: nil, hardTimeout: timeout
-    )
-    if menuContent != nil {
-      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: token) }
+    wait.keyboardReady = true
+    wait.keyboardCap = nil
+    stage = .waiting(wait)
+    if wait.content != nil {
+      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: expectedToken) }
     }
+  }
+
+  /// The trigger is on the screen the user sees, as Android's hold asks of its window: its scene in the foreground and
+  /// active, the trigger and every view it's in shown (by UIKit's hit-testing rule), and no view controller presented
+  /// over it (a `<Modal>`). Otherwise the menu would draw over what covers it, or open unseen in the background to be
+  /// found open when the app comes back.
+  private func showsToUser(in window: UIWindow) -> Bool {
+    guard window.windowScene?.activationState == .foregroundActive else { return false }
+    var view: UIView? = self
+    while let shown = view {
+      if shown.isHidden || shown.alpha < 0.01 { return false }
+      view = shown.superview
+    }
+    var top = window.rootViewController
+    while let presented = top?.presentedViewController { top = presented }
+    guard let top, top !== window.rootViewController else { return true }
+    return top.viewIfLoaded.map { isDescendant(of: $0) } ?? false
   }
 
   private func resolveHostView(in window: UIWindow) -> UIView {
@@ -543,14 +565,16 @@ final class HoldMenuView: ExpoView {
   }
 
   private func presentIfReady(expectedToken: UInt64) {
-    guard case .waiting(let token, let finger, let menuContent?, true, let cap, let timeout) = stage,
-      token == expectedToken
+    guard case .waiting(let wait) = stage, wait.token == expectedToken, wait.keyboardReady,
+      let menuContent = wait.content
     else { return }
-    cap?.cancel()
-    timeout.cancel()
+    let finger = wait.finger
+    wait.keyboardCap?.cancel()
+    wait.hardTimeout.cancel()
     clearKeyboardObserver()
 
-    guard let window else {
+    // What took the screen while the hold waited (the app went to the background, a `<Modal>` or an alert came up).
+    guard let window, showsToUser(in: window), !wait.keyWindow || window.isKeyWindow else {
       resetToResting()
       dropPress()
       return
@@ -612,13 +636,14 @@ final class HoldMenuView: ExpoView {
     hostView.addSubview(overlay)
     content.isHidden = true
     dropPendingPick = false
-    stage = .open(holdToken: token, overlay: overlay, sources: sources)
+    stage = .open(overlay: overlay, sources: sources)
     overlay.open(pressed: pressed, shadow: pressShadow)
     onOpen([:])
+    wait.opened?(true)
   }
 
   private func overlayClosed(_ picked: HoldMenuPick?) {
-    let sources: HoldMenuSources? = if case .open(_, _, let sources) = stage { sources } else { nil }
+    let sources: HoldMenuSources? = if case .open(_, let sources) = stage { sources } else { nil }
     let deliver = !dropPendingPick
     dropPendingPick = false
     content.isHidden = false

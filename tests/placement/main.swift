@@ -27,7 +27,7 @@ func runPlacement(_ parts: [Substring]) -> String {
   )
 
   let p = HoldMenuLayout.place(
-    window: window, safe: safe, copy: copy, bar: bar, actions: actions,
+    window: window, safe: safe, trigger: copy, bar: bar, actions: actions,
     alignRight: alignRight, options: options
   )
   return [

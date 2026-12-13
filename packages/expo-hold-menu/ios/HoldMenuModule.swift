@@ -22,14 +22,14 @@ public class HoldMenuModule: Module {
         view.menuId = id
       }
       Prop("recyclingKey") { (view, key: String?) in
-        view.recyclingKey = key ?? ""
+        view.recyclingKey = key
       }
       Prop("disabled") { (view, disabled: Bool) in
         view.disabled = disabled
       }
 
-      AsyncFunction("open") { (view: HoldMenuView) -> Bool in
-        MainActor.assumeIsolated { view.openProgrammatically() }
+      AsyncFunction("open") { (view: HoldMenuView, promise: Promise) in
+        MainActor.assumeIsolated { view.openProgrammatically { promise.resolve($0) } }
       }.runOnQueue(.main)
 
       AsyncFunction("close") { (view: HoldMenuView) -> Bool in
