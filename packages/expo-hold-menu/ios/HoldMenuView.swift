@@ -197,8 +197,7 @@ final class HoldMenuView: ExpoView {
     switch stage {
     case .resting:
       cancelActiveRecognizers()
-      dropPress()
-      content.isHidden = false
+      showContent()
     case .waiting(_, _, _, _, let keyboardCap, let hardTimeout):
       cancelActiveRecognizers()
       keyboardCap?.cancel()
@@ -210,7 +209,7 @@ final class HoldMenuView: ExpoView {
       dropPendingPick = true
       // The row now shows another item: show it at once rather than when the old item's
       // menu finishes closing (which may already be flying back and ignore the fade).
-      content.isHidden = false
+      showContent()
       overlay.close(picked: nil, fade: true)
     }
   }
@@ -235,6 +234,7 @@ final class HoldMenuView: ExpoView {
   /// Ends a hold whose menu never opened (or isn't open yet) and reports the close.
   private func resetToResting() {
     clearKeyboardObserver()
+    content.alpha = 1
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
@@ -248,8 +248,26 @@ final class HoldMenuView: ExpoView {
     animatePress(false)
   }
 
-  /// Back to size at once, for a trigger that left the window, shows another item or changed size, or whose press the
-  /// lifted copy has taken over.
+  /// The content at rest, as the list shows it: given back by the overlay, or at once for a recycled row.
+  private func showContent() {
+    dropPress()
+    content.alpha = 1
+    content.isHidden = false
+  }
+
+  /// Stops the press where it is on screen, so the overlay takes the content over from there.
+  private func freezePress() {
+    content.layer.transform = content.layer.presentation()?.transform ?? content.layer.transform
+    content.layer.removeAnimation(forKey: "press")
+    for (layer, _) in shadowCasters {
+      layer.shadowOpacity = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
+      layer.removeAnimation(forKey: "pressShadow")
+    }
+    pressStarted = nil
+  }
+
+  /// Back to size at once, for a trigger that left the window, shows another item or changed size, or that the overlay
+  /// gives back.
   private func dropPress() {
     content.layer.removeAllAnimations()
     content.transform = .identity
@@ -584,6 +602,8 @@ final class HoldMenuView: ExpoView {
       window: window,
       sourceTraitCollection: traitCollection,
       picture: picture,
+      source: content,
+      sourceShadows: shadowCasters.map(\.layer),
       from: frame,
       sourceClip: sourceClip,
       sourceTransform: sourceTransform,
@@ -600,16 +620,15 @@ final class HoldMenuView: ExpoView {
       guard let self, let hostView else { return nil }
       return self.computeSourceClipRect(in: hostView)
     }
-    overlay.onRevealSource = { [weak self] in self?.content.isHidden = false }
+    overlay.onRevealSource = { [weak self] in self?.showContent() }
     overlay.onClosed = { [weak self] picked in self?.overlayClosed(picked) }
 
     // The press grows on while the capture and the overlay are made (the render server runs it), so it's read
     // only now, as the overlay takes over in this same commit, and the lift carries on from it.
-    let pressed = content.layer.presentation()?.affineTransform() ?? content.transform
-    let pressShadow = content.layer.presentation()?.shadowOpacity ?? content.layer.shadowOpacity
-    dropPress()
+    freezePress()
+    let pressed = content.transform
+    let pressShadow = content.layer.shadowOpacity
     hostView.addSubview(overlay)
-    content.isHidden = true
     dropPendingPick = false
     stage = .open(holdToken: token, overlay: overlay, sources: sources)
     overlay.open(pressed: pressed, shadow: pressShadow)
@@ -620,7 +639,7 @@ final class HoldMenuView: ExpoView {
     let sources: HoldMenuSources? = if case .open(_, _, let sources) = stage { sources } else { nil }
     let deliver = !dropPendingPick
     dropPendingPick = false
-    content.isHidden = false
+    showContent()
     stage = .resting
     releaseCoordinator()
     if deliver, let picked {

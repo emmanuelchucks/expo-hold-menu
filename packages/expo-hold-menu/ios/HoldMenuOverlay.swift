@@ -28,6 +28,14 @@ final class HoldMenuOverlay: UIView {
   private let offer: HoldMenuOffer
   private let isDark: Bool
   private let picture: UIView
+  /// The trigger's own content, in the list. UIKit moves its preview into the source's container for the return
+  /// (and on 26+ for the lift too), so the list clips it and whatever the app draws over the list covers it; here
+  /// the source itself moves with the copy there, and the copy above everything shows only what the list hides,
+  /// fading as UIKit's does. Between `open` and `onRevealSource` the overlay moves and fades it; `onRevealSource`
+  /// gives it back at rest.
+  private weak var source: UIView?
+  /// The source's press shadow casters, which fade with the copy's.
+  private let sourceShadows: [CALayer]
   private let from: CGRect
   private let sourceClip: CGRect
   /// The press grow the copy starts from, read as the overlay takes over (`open`).
@@ -61,9 +69,10 @@ final class HoldMenuOverlay: UIView {
   private let panelMaterial = UIVisualEffectView(effect: nil)
   private let rowList = UIScrollView()
   private let copyClipHost = PassThroughView()
-  /// With `follows`, casts the copy's shadow from what its window shows (iOS 18's second layer).
+  /// With `follows`, casts the copy's shadow (iOS 18's second layer).
   private let copyShade = PassThroughView()
-  /// The copy shows only through this: the list's window onto it at either end, the whole copy while open.
+  /// While the root shield stands in for the frozen screen, the returning copy shows only through the list's window
+  /// as the shield shows it.
   private let windowMask = UIView()
   private let anyEmoji = EmojiField(frame: .zero)
 
@@ -131,6 +140,8 @@ final class HoldMenuOverlay: UIView {
     window: UIWindow,
     sourceTraitCollection: UITraitCollection,
     picture: UIView,
+    source: UIView,
+    sourceShadows: [CALayer],
     from: CGRect,
     sourceClip: CGRect,
     sourceTransform: CGAffineTransform = .identity,
@@ -142,6 +153,8 @@ final class HoldMenuOverlay: UIView {
     self.hostView = hostView
     self.hostWindow = window
     self.picture = picture
+    self.source = source
+    self.sourceShadows = sourceShadows
     self.from = from
     self.sourceClip = sourceClip
     self.sourceTransform = sourceTransform
@@ -243,7 +256,6 @@ final class HoldMenuOverlay: UIView {
     picture.bounds = CGRect(origin: .zero, size: picture.bounds.size)
     copyClipHost.addSubview(picture)
     windowMask.backgroundColor = .black
-    copyClipHost.mask = windowMask
 
     if let placedBar = placement.bar {
       let barSpace = cgRect(placedBar)
@@ -700,6 +712,7 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
+  /// The band of the stage the list shows of `frame` through `clipRect`, or nil where it shows none of it.
   private func listWindow(frame: CGRect, clip clipRect: CGRect) -> CGRect? {
     let visible = frame.intersection(clipRect)
     guard !visible.isNull, !visible.isEmpty else { return nil }
@@ -708,20 +721,35 @@ final class HoldMenuOverlay: UIView {
     return CGRect(x: clipRect.minX, y: top, width: clipRect.width, height: max(0, bottom - top))
   }
 
-  private var restWindow: CGRect {
-    CGRect(x: stage.bounds.minX, y: target.minY - 2, width: stage.bounds.width, height: target.height + 4)
-  }
-
-  /// Shows the copy through `window` (stage coordinates) and fits the copy's holders, which cast its shadow, to the
-  /// copy's part of it, so the shadow's offscreen passes cover the copy rather than the screen. Each holder keeps
-  /// the stage's coordinates inside it.
-  private func show(_ window: CGRect, copy: CGRect) {
-    windowMask.frame = window
-    let span = CGRect(x: copy.minX - 2, y: window.minY, width: copy.width + 4, height: window.height)
+  /// Fits the copy's holders, which cast its shadow, to `copy` (stage coordinates), so the shadow's offscreen passes
+  /// cover the copy rather than the screen. Each holder keeps the stage's coordinates inside it.
+  private func fit(to copy: CGRect) {
+    let span = copy.insetBy(dx: -2, dy: -2)
     for holder in [follows, copyShade, copyClipHost] {
       holder.bounds = span
       holder.center = CGPoint(x: span.midX, y: span.midY)
     }
+  }
+
+  /// The source's transform that draws it in the list as the copy centred on `center` (stage coordinates), at
+  /// `scale` times the source's own size. The copy's transform is the source's (`sourceTransform`) times its scale,
+  /// so in the source's own coordinates that's the scale alone, moved to where the copy is.
+  private func sourcePlacement(center: CGPoint, scale: CGFloat) -> CGAffineTransform? {
+    guard let source, let home = source.superview else { return nil }
+    let at = home.convert(stage.convert(center, to: self), from: self)
+    return CGAffineTransform(translationX: at.x - source.center.x, y: at.y - source.center.y)
+      .scaledBy(x: scale, y: scale)
+  }
+
+  /// Where the copy is on screen now, mid-animation or stretched: its centre in stage coordinates and its scale
+  /// relative to the source.
+  private var copyShown: (center: CGPoint, scale: CGFloat) {
+    let shown = picture.layer.presentation() ?? picture.layer
+    let stageShown = stage.layer.presentation() ?? stage.layer
+    let center = shown.convert(CGPoint(x: shown.bounds.midX, y: shown.bounds.midY), to: stageShown)
+    let drawn = shown.affineTransform()
+    let own = hypot(sourceTransform.a, sourceTransform.b)
+    return (center, own > 0 ? hypot(drawn.a, drawn.b) / own : 1)
   }
 
   private func visibleEdgeRect(of copy: CGRect, clip clipRect: CGRect) -> CGRect {
@@ -868,15 +896,27 @@ final class HoldMenuOverlay: UIView {
     pressGrow = CGAffineTransform(a: pressed.a, b: pressed.b, c: pressed.c, d: pressed.d, tx: 0, ty: 0)
     let start = startFrame
     let initialClip = convert(sourceClip, to: stage)
-    // The press's shadow carries on under the copy, cast from the pixels its window shows.
+    // The press's shadow carries on under the copy.
     for (layer, _) in shadowCasters { layer.shadowOpacity = shadow }
     picture.transform = startTransform
     picture.center = CGPoint(x: start.midX, y: start.midY)
-    show(listWindow(frame: start, clip: initialClip) ?? start, copy: start)
+    fit(to: start)
 
     // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
     // fades in rather than growing.
     let glass = Self.hasGlass
+    // Where the list hides part of the source (its clip, or a bar the app draws over it), UIKit 18.5 shows the whole
+    // preview over it from the lift's first frame; 27.2 lifts a copy in the list with the one above everything and
+    // cross-fades them over ~0.24 s (ω ≈ 27), so what the list hides fades in (ios-clip, 12-13).
+    if glass, source != nil {
+      follows.alpha = 0
+      glassSpring(duration: 0.24, bounce: 0) {
+        self.follows.alpha = 1
+        self.source?.alpha = 0
+      }
+    } else {
+      source?.isHidden = true
+    }
     if still {
       bar.alpha = 0
       panel.alpha = 0
@@ -936,7 +976,10 @@ final class HoldMenuOverlay: UIView {
     let copyChanges: () -> Void = {
       self.picture.transform = self.restTransform
       self.picture.center = CGPoint(x: self.target.midX, y: self.target.midY)
-      self.show(self.restWindow, copy: self.target)
+      self.fit(to: self.target)
+      if glass, let lifted = self.sourcePlacement(center: CGPoint(x: self.target.midX, y: self.target.midY), scale: self.restScale) {
+        self.source?.transform = lifted
+      }
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
@@ -1020,6 +1063,33 @@ final class HoldMenuOverlay: UIView {
     if !canFlyBack && rootShield == nil { onRevealSource?() }
 
     let glass = Self.hasGlass
+    // UIKit returns its preview inside the source's container, so the list clips it from the first frame and the
+    // app's bars cover it, while a copy above everything shows what the list hides: on 18.5 whole until the return
+    // is halfway (opacity 2 × what's left of it), on 27.2 cross-faded with the one in the list along the return
+    // (ios-clip, 12-13). The source plays the copy in the list; the overlay's copy is the one above everything.
+    // While the root shield stands in for the frozen screen, the copy shows only through the list's window there.
+    let shown = copyShown
+    let placed = canFlyBack && rootShield == nil ? sourcePlacement(center: shown.center, scale: shown.scale) : nil
+    let home = placed == nil ? nil : source
+    if let home, let placed {
+      let shownAlpha = CGFloat(home.layer.presentation()?.opacity ?? Float(home.alpha))
+      home.layer.removeAllAnimations()
+      home.transform = placed
+      home.alpha = glass ? shownAlpha : 1
+      home.isHidden = false
+      for layer in sourceShadows {
+        let fade = CABasicAnimation(keyPath: "shadowOpacity")
+        fade.fromValue = layer.shadowOpacity
+        fade.toValue = 0
+        fade.duration = glass ? 0.25 : Self.closeDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.shadowOpacity = 0
+        layer.add(fade, forKey: "shadowOpacity")
+      }
+    } else if canFlyBack, let backWindow {
+      windowMask.frame = backWindow
+      copyClipHost.mask = windowMask
+    }
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
       self.rides.transform = .identity
@@ -1039,13 +1109,17 @@ final class HoldMenuOverlay: UIView {
         self.barMaterial.effect = nil
         self.bar.alpha = 0
       }
-      self.blur.effect = nil
       self.scrim.alpha = 0
 
-      if let back, let backWindow, canFlyBack {
+      if let back, canFlyBack {
         self.picture.transform = self.sourceTransform
         self.picture.center = CGPoint(x: back.midX, y: back.midY)
-        self.show(backWindow, copy: back)
+        self.fit(to: back)
+        if let home {
+          home.transform = .identity
+          home.alpha = 1
+          self.follows.alpha = 0
+        }
       } else {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
@@ -1080,7 +1154,44 @@ final class HoldMenuOverlay: UIView {
         closeChanges()
         self.panel.alpha = 0
       }, completion: closeCompletion)
+      // 18.5's blur is gone by the time its preview is halfway home, before the copy above everything fades, so the
+      // copy in the list never shows through it blurred (ios-clip, 12-13).
+      let motion = picture.layer.animationKeys()?.lazy
+        .compactMap { self.picture.layer.animation(forKey: $0) as? CASpringAnimation }.first
+      UIView.animate(
+        withDuration: motion.map(Self.halfway) ?? Self.closeDuration / 2,
+        delay: 0,
+        options: [.beginFromCurrentState, .curveEaseOut]
+      ) { self.blur.effect = nil }
+      if home != nil { holdGhostToHalfway(along: motion) }
     }
+  }
+
+  /// When `spring`, run from 0 to 1, first reaches one half.
+  private static func halfway(_ spring: CASpringAnimation) -> TimeInterval {
+    var x = 0.0, v = Double(spring.initialVelocity), t = 0.0
+    let k = Double(spring.stiffness), c = Double(spring.damping), m = Double(max(spring.mass, 0.001))
+    while x < 0.5 && t < 1 {
+      v += (-k * (x - 1) - c * v) / m * 0.0005
+      x += v * 0.0005
+      t += 0.0005
+    }
+    return t / Double(spring.speed > 0 ? spring.speed : 1)
+  }
+
+  /// iOS 18: the copy above everything stays whole until the return is halfway home, then fades by its landing
+  /// (opacity 2 × what's left of the return, as 18.5's measured). Core Animation clamps opacity only as it draws, so
+  /// the copy's own spring run from 2 to 0 gives exactly that.
+  private func holdGhostToHalfway(along motion: CASpringAnimation?) {
+    let fade = (motion?.copy() as? CABasicAnimation) ?? CABasicAnimation()
+    fade.keyPath = "opacity"
+    fade.fromValue = 2
+    fade.toValue = 0
+    fade.byValue = nil
+    fade.isAdditive = false
+    if motion == nil { fade.duration = Self.closeDuration }
+    follows.layer.opacity = 0
+    follows.layer.add(fade, forKey: "opacity")
   }
 
   private func handBackIfReady() {

@@ -116,6 +116,8 @@ final class OverlayTouchTest {
       window: window,
       sourceTraitCollection: host.traitCollection,
       picture: picture,
+      source: source,
+      sourceShadows: [],
       from: frame,
       sourceClip: bounds,
       offer: offer,
