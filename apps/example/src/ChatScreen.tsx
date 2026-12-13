@@ -13,6 +13,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useDark } from "./appearance";
 import { HoldMenu, useHoldMenu } from "expo-hold-menu";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
+import Animated, { FadeIn, LayoutAnimationConfig, LinearTransition } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ChatMessage } from "./data";
 import { INITIAL_MESSAGES, SHOWCASE_MESSAGES } from "./data";
@@ -21,6 +22,19 @@ import { EmojiSheet } from "./EmojiSheet";
 import { useCopy } from "./i18n";
 
 const HOVER_PILL_STYLE_ID = "example-chat-hover-pill";
+
+/**
+ * Showcase mode (the README clips) animates what a pick or Read more changes, so a reaction or
+ * "Pinned" doesn't pop in and jolt the chat: the changed bubble grows, clipped, on the same
+ * transition as the rows below glide to their new places (the list's item transition), and what's
+ * new fades in. The harness keeps instant updates, which its drivers time against.
+ */
+const GROW_MS = 240;
+const GLIDE = LinearTransition.duration(GROW_MS);
+// The list moves the rows below one frame after a row's size changes, so the bubble starts a frame
+// later too, or its growing end slides under the next bubble.
+const GROW = LinearTransition.duration(GROW_MS).delay(17);
+const APPEAR = FadeIn.duration(GROW_MS).delay(17);
 
 function ensureHoverPillStyles(): void {
   if (Platform.OS !== "web" || typeof document === "undefined") return;
@@ -85,6 +99,7 @@ interface MessageRowProps {
   onEdit: (message: ChatMessage) => void;
   onDelete: (messageId: string) => void;
   onInnerTap: () => void;
+  showcase: boolean;
 }
 
 function MessageRow({
@@ -97,10 +112,14 @@ function MessageRow({
   onEdit,
   onDelete,
   onInnerTap,
+  showcase,
 }: MessageRowProps): ReactNode {
   const dark = useDark();
   const t = useCopy();
   const [expanded, setExpanded] = useState(false);
+  const toggleExpanded = () => setExpanded((prev) => !prev);
+  const glide = showcase ? { layout: GROW } : {};
+  const appear = showcase ? { entering: APPEAR } : {};
 
   const reactions = Object.entries(message.reactions)
     .filter(([, active]) => active)
@@ -137,66 +156,75 @@ function MessageRow({
             ]}
             accessible
             onAccessibilityAction={(event) => {
-              if (event.nativeEvent.actionName === "expand") setExpanded((prev) => !prev);
+              if (event.nativeEvent.actionName === "expand") toggleExpanded();
               if (event.nativeEvent.actionName === "openLink") onInnerTap();
             }}
             style={styles.trigger}
             tabIndex={0}
             testID={`bubble-${message.id}`}
           >
-            <View style={[styles.bubble, { backgroundColor: bubbleBg }]}>
-              {message.pinned && (
-                <Text style={[styles.badge, { color: metaColor }]}>Pinned</Text>
-              )}
-              <Text
-                numberOfLines={message.collapsible && !expanded ? 14 : undefined}
-                style={[styles.body, { color: textColor }]}
-              >
-                {message.text}
-              </Text>
-              <View style={styles.footer}>
-                {message.collapsible && (
-                  <Pressable
-                    onPress={() => setExpanded((prev) => !prev)}
-                    style={({ pressed }) => [
-                      styles.chipBtn,
-                      pressed && styles.chipBtnPressed,
-                    ]}
+            <Animated.View {...glide} style={[styles.bubble, { backgroundColor: bubbleBg }]}>
+              <LayoutAnimationConfig skipEntering>
+                <Animated.View {...glide} style={showcase && styles.bubbleClip}>
+                  {message.pinned && (
+                    <Animated.Text {...appear} style={[styles.badge, { color: metaColor }]}>
+                      Pinned
+                    </Animated.Text>
+                  )}
+                  <Animated.Text
+                    {...glide}
+                    numberOfLines={message.collapsible && !expanded ? 14 : undefined}
+                    style={[styles.body, { color: textColor }]}
                   >
-                    <Text style={[styles.chipText, { color: textColor }]}>
-                      {expanded ? "Show less" : "Read more"}
-                    </Text>
-                  </Pressable>
-                )}
-                {message.id === "msg-1" && (
-                  <Pressable
-                    onPress={onInnerTap}
-                    style={({ pressed }) => [pressed && styles.chipBtnPressed]}
-                    testID="inner-pressable"
-                  >
-                    <Text style={[styles.inlineLink, { color: linkColor }]}>
-                      osu-dinner.example
-                    </Text>
-                  </Pressable>
-                )}
-                <Text style={[styles.time, { color: metaColor }]}>{message.time}</Text>
-              </View>
-              {reactions.length > 0 && (
-                <View style={styles.reactionsRow}>
-                  {reactions.map((emoji) => (
-                    <View
-                      key={emoji}
-                      style={[
-                        styles.reactionChip,
-                        { backgroundColor: dark ? "#1C1E22" : "#F3F4F6" },
-                      ]}
-                    >
-                      <Text style={styles.reactionEmoji}>{emoji}</Text>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
+                    {message.text}
+                  </Animated.Text>
+                  <Animated.View {...glide} style={styles.footer}>
+                    {message.collapsible && (
+                      <Pressable
+                        onPress={toggleExpanded}
+                        style={({ pressed }) => [
+                          styles.chipBtn,
+                          pressed && styles.chipBtnPressed,
+                        ]}
+                      >
+                        <Text style={[styles.chipText, { color: textColor }]}>
+                          {expanded ? "Show less" : "Read more"}
+                        </Text>
+                      </Pressable>
+                    )}
+                    {message.id === "msg-1" && (
+                      <Pressable
+                        onPress={onInnerTap}
+                        style={({ pressed }) => [pressed && styles.chipBtnPressed]}
+                        testID="inner-pressable"
+                      >
+                        <Text style={[styles.inlineLink, { color: linkColor }]}>
+                          osu-dinner.example
+                        </Text>
+                      </Pressable>
+                    )}
+                    <Text style={[styles.time, { color: metaColor }]}>{message.time}</Text>
+                  </Animated.View>
+                  {reactions.length > 0 && (
+                    <Animated.View {...glide} style={styles.reactionsRow}>
+                      {reactions.map((emoji) => (
+                        <Animated.View
+                          key={emoji}
+                          {...appear}
+                          {...glide}
+                          style={[
+                            styles.reactionChip,
+                            { backgroundColor: dark ? "#1C1E22" : "#F3F4F6" },
+                          ]}
+                        >
+                          <Text style={styles.reactionEmoji}>{emoji}</Text>
+                        </Animated.View>
+                      ))}
+                    </Animated.View>
+                  )}
+                </Animated.View>
+              </LayoutAnimationConfig>
+            </Animated.View>
           </HoldMenu.Trigger>
           <WebHoverPill dark={dark} mine={message.mine} />
         </View>
@@ -322,7 +350,8 @@ export function ChatScreen({ showcase = false }: { showcase?: boolean }): ReactN
         estimatedItemSize={96}
         extraData={dark}
         keyExtractor={(item) => item.id}
-        recycleItems
+        // Showcase rows don't recycle: a recycled bubble would grow on the showcase's transition.
+        recycleItems={!showcase}
         renderItem={({ item }) => (
           <MessageRow
             message={item}
@@ -334,8 +363,10 @@ export function ChatScreen({ showcase = false }: { showcase?: boolean }): ReactN
             onReact={handleReact}
             onReply={handleReply}
             onTogglePin={handleTogglePin}
+            showcase={showcase}
           />
         )}
+        {...(showcase && Platform.OS !== "web" ? { itemLayoutAnimation: GLIDE } : {})}
       />
 
       <KeyboardStickyView>
@@ -395,6 +426,7 @@ const styles = StyleSheet.create({
   rowInnerMine: { justifyContent: "flex-end" },
   rowInnerOther: { justifyContent: "flex-start" },
   trigger: { flexShrink: 1, borderRadius: 18 },
+  bubbleClip: { overflow: "hidden" },
   bubble: {
     borderRadius: 18,
     paddingHorizontal: 13,
