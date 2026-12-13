@@ -563,7 +563,7 @@ describe("HoldMenu (web)", () => {
       expect(events).toEqual(["open true", "answer true"]);
     });
 
-    it("false when no menu shows: empty Content, a close before it shows, a newer open, a hidden tab", async () => {
+    it("false when no menu shows: empty Content, a close before it shows, a newer open, a modal over it, a hidden tab", async () => {
       const onOpenChange = vi.fn();
       const empty = createRef<HoldMenuHandle>();
       const slow = createRef<HoldMenuHandle>();
@@ -598,6 +598,15 @@ describe("HoldMenu (web)", () => {
       });
       expect(onOpenChange).not.toHaveBeenCalled();
 
+      const modal = document.body.appendChild(document.createElement("div"));
+      modal.setAttribute("aria-modal", "true");
+      try {
+        expect(await opened(other)).toBe(false);
+        expect(screen.queryByTestId("menu-other")).toBeNull();
+      } finally {
+        modal.remove();
+      }
+
       const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
       try {
         expect(await opened(other)).toBe(false);
@@ -605,6 +614,19 @@ describe("HoldMenu (web)", () => {
       } finally {
         visibility.mockRestore();
       }
+    });
+
+    it("true for a trigger inside the topmost modal dialog", async () => {
+      const ref = createRef<HoldMenuHandle>();
+      render(
+        <>
+          <div aria-modal="true" />
+          <div aria-modal="true">
+            <Row menuRef={ref} name="A" />
+          </div>
+        </>,
+      );
+      expect(await opened(ref)).toBe(true);
     });
 
     it("false after native's 1 s when Content is still suspended or every action is absent, and the open ends", async () => {

@@ -189,6 +189,15 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
   });
 
+  test("open() under React Native's <Modal> opens no menu over it and says false", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("later-open-under-modal-btn").click();
+    await expect(page.getByTestId("modal-trail")).toHaveText(/open\(\) gave false@\d+$/, { timeout: 6000 });
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+    await expect(page.getByTestId("modal-hold-trigger")).toBeVisible();
+  });
+
   test("a menu whose every action is absent ends after native's second, so it can't take the next click", async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.getByTestId("tab-lab").click();

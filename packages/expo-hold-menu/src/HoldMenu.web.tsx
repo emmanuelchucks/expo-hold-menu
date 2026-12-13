@@ -204,6 +204,14 @@ function anchorRect(el: Element): DOMRect | undefined {
   return new DOMRect(shown.x, shown.y, shown.width, Math.min(LEAST_SHOWN_PX, shown.height));
 }
 
+// Whether a modal dialog the element isn't in is over it: the topmost `aria-modal` one, as assistive tech reads the
+// page (React Native Web's `<Modal>` marks itself so).
+function underModal(el: Element): boolean {
+  const modals = document.querySelectorAll('[aria-modal="true"]');
+  const top = modals[modals.length - 1];
+  return top !== undefined && !top.contains(el);
+}
+
 interface WebRootStore {
   getState: () => WebOpenState;
   getIsOpen: () => boolean;
@@ -584,10 +592,11 @@ function createWebRootStore(): WebRootStore {
       if (previous !== null && previous !== store) previous.closeSync();
       emit();
     },
-    // As native: no menu opens over one already opening or open, in a tab the user can't see, or with no trigger.
+    // As native, no menu opens where the user can't see it (a hidden tab, under a modal), over one already opening or
+    // open, or with nothing to anchor to.
     open: (options) => {
       const ref = options?.anchorRef?.current ? options.anchorRef : { current: triggerElement };
-      if (state.isOpen || ref.current === null || document.visibilityState === "hidden") {
+      if (state.isOpen || ref.current === null || document.visibilityState === "hidden" || underModal(ref.current)) {
         return Promise.resolve(false);
       }
       return new Promise((resolve) => store.openAt({ ref, point: null }, "programmatic", resolve));
