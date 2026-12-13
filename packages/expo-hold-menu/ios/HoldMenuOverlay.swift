@@ -826,6 +826,14 @@ final class HoldMenuOverlay: UIView {
     )
   }
 
+  /// The bar is the message's: on a close it moves as the copy's top corner on its side does, from where the copy
+  /// rests open to `copy` as the list shows it through `clipRect`. Run on the copy's own spring, it keeps its gap.
+  private func barCarried(to copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
+    let rest = anchor(of: resting(bar), on: target)
+    let end = anchor(of: resting(bar), on: visibleEdgeRect(of: copy, clip: clipRect))
+    return CGAffineTransform(translationX: end.x - rest.x, y: end.y - rest.y)
+  }
+
   /// The x of the copy's top corner nearest the screen's middle, `inset` in from it.
   private func innerCorner(of copy: CGRect, inset: CGFloat) -> CGFloat {
     offer.alignRight ? copy.minX + inset : copy.maxX - inset
@@ -1106,9 +1114,10 @@ final class HoldMenuOverlay: UIView {
     } else {
       listCopy.alpha = 0
     }
+    let barCarried = barCarried(to: copyEnd, clip: endClip)
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
-      self.rides.transform = .identity
+      self.rides.transform = barCarried
       self.lifted.transform = .identity
       self.stays.transform = .identity
       if !self.still {
@@ -1117,7 +1126,7 @@ final class HoldMenuOverlay: UIView {
           self.panel.transform = self.shrunk(self.panel, scale: scale, copy: copyEnd, clip: endClip)
         }
         if self.offer.hasReactions && !glass {
-          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: endClip)
+          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: self.target, clip: self.target)
         }
       }
       self.panelMaterial.effect = nil
@@ -1159,7 +1168,8 @@ final class HoldMenuOverlay: UIView {
       }
       if offer.hasReactions, barGlass != nil, !still {
         glassPlan = []
-        glassAim = (barBead(on: copyEnd, clip: endClip), Self.springOmega(duration: 0.25))
+        let bead = barBead(on: copyEnd, clip: endClip).offsetBy(dx: -barCarried.tx, dy: -barCarried.ty)
+        glassAim = (bead, Self.springOmega(duration: 0.25))
         runFrames()
       }
       glassSpring(duration: 0.25, bounce: 0, closeChanges, completion: closeCompletion)
