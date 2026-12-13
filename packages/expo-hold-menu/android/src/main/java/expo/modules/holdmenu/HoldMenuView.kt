@@ -171,12 +171,22 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   /** React Native places the children; `LinearLayout`'s own layout pass would move them. */
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
+  /**
+   * Follows the touch while the trigger takes it. A down it doesn't take (its long press off, and nothing in it takes
+   * touches) makes it no touch target, so it hears nothing more of that touch, not even its lift.
+   */
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    val taken = takeTouch(event)
     fingerOnTrigger?.recycle()
-    fingerOnTrigger = when (event.actionMasked) {
-      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> null
+    fingerOnTrigger = when {
+      event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL -> null
+      event.actionMasked == MotionEvent.ACTION_DOWN && !taken -> null
       else -> MotionEvent.obtain(event)
     }
+    return taken
+  }
+
+  private fun takeTouch(event: MotionEvent): Boolean {
     if (disabled && stage is Stage.Resting) {
       return super.dispatchTouchEvent(event)
     }
@@ -332,6 +342,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     HoldMenuRegistry.unregister(this, menuId)
+    fingerOnTrigger?.recycle()
+    fingerOnTrigger = null
     when (val now = stage) {
       is Stage.Resting -> {
         releaseCoordinator()
@@ -496,7 +508,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * their animation wherever the trigger sits: no ancestor of the trigger that consumes them or stops their animation
    * (a `ComposeView`) is above it.
    */
-  private inner class WaitShield(private val token: Long) : View(context) {
+  private inner class WaitShield(private val token: Long) : View(context), HoldFrame {
     private var imeAnimating = false
 
     init {
@@ -610,7 +622,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     removeCallbacks(waiting.hardTimeout)
 
     val host = resolveHost()
-    if (host == null || !isAttachedToWindow) {
+    // A screen gone off since the hold started (the window hears of it only once the power key's fade has ended).
+    if (host == null || !isAttachedToWindow || !screenOn()) {
       resetToResting(emitClose = true)
       return
     }
@@ -620,10 +633,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     if (offer.isEmpty) {
       resetToResting(emitClose = true)
       return
-    }
-
-    if (waiting.finger != null) {
-      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
     val frame = computeWindowFrame()
@@ -646,11 +655,12 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           stage !== waiting -> Unit
           // What interrupted it ends the hold or gives way, and presents again; meanwhile the wait's time runs again.
           waiting.interrupted -> postDelayed(waiting.hardTimeout, PRESENT_TIMEOUT_MS)
-          // Nothing to show, or, at the last moment before the menu is built, a screen gone off since the hold started.
+          // Nothing to show, or a screen gone off while SurfaceViews were being copied.
           else -> resetToResting(emitClose = true)
         }
         return@capturePicture
       }
+      if (waiting.finger != null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
       val themeContext = host.activity ?: host.container.context
       val overlay = HoldMenuOverlay(
         context = context,
