@@ -211,7 +211,7 @@ public enum HoldMenuLayout {
   public static func place(
     window: HoldMenuSize,
     safe: HoldMenuInsets,
-    copy trigger: HoldMenuRect,
+    trigger: HoldMenuRect,
     bar barSize: HoldMenuSize?,
     actions actionsSize: HoldMenuSize?,
     alignRight: Bool,

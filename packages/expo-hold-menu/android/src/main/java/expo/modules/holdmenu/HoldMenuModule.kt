@@ -20,7 +20,7 @@ class HoldMenuModule : Module() {
         view.menuId = id
       }
       Prop("recyclingKey") { view: HoldMenuView, key: String? ->
-        view.recyclingKey = key ?: ""
+        view.recyclingKey = key
       }
       Prop("disabled") { view: HoldMenuView, disabled: Boolean ->
         view.disabled = disabled

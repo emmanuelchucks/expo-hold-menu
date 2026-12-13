@@ -66,7 +66,7 @@ final class HoldMenuOverlay: UIView {
   private let blur = UIVisualEffectView(effect: nil)
   private let scrim = UIView()
   private let dismiss = UIControl()
-  private let clip = ClipView()
+  private let clip = PassThroughView()
   private let bar = ShownView()
   private let barMaterial = UIVisualEffectView(effect: nil)
   private let barGlyphs = PassThroughView()
@@ -214,7 +214,7 @@ final class HoldMenuOverlay: UIView {
     placement = HoldMenuLayout.place(
       window: menuSize(hostView.bounds.size),
       safe: menuInsets(hostView.safeAreaInsets),
-      copy: menuRect(from),
+      trigger: menuRect(from),
       bar: barSize.map(menuSize),
       actions: panelSize.map { menuSize(CGSize(width: $0.width, height: min($0.height, Self.panelMost))) },
       alignRight: offer.alignRight,
@@ -619,7 +619,7 @@ final class HoldMenuOverlay: UIView {
         title.frame = CGRect(x: titleX, y: (height - titleH) / 2, width: textWidth, height: titleH)
         control.addSubview(title)
 
-        if let symbolName = action.iosIcon, !symbolName.isEmpty, let image = UIImage(systemName: symbolName) {
+        if let symbolName = action.icon, !symbolName.isEmpty, let image = UIImage(systemName: symbolName) {
           let icon = UIImageView(image: image)
           icon.tintColor = tint
           icon.contentMode = .scaleAspectFit
@@ -1248,7 +1248,7 @@ final class HoldMenuOverlay: UIView {
 
   /// Ends at once, skipping what's left of the close: the source shows again and a pick already
   /// made is handed back, as at the end of a normal close.
-  func finishNow() {
+  func finish() {
     let picked: HoldMenuPick?
     switch phase {
     case .closed: return
@@ -1792,13 +1792,6 @@ private final class ReactionTarget: UIControl {
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     guard super.point(inside: point, with: event), let glyph else { return false }
     return (glyph.layer.presentation()?.opacity ?? Float(glyph.alpha)) > 0.01
-  }
-}
-
-private final class ClipView: UIView {
-  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    let hit = super.hitTest(point, with: event)
-    return hit === self ? nil : hit
   }
 }
 

@@ -56,7 +56,7 @@ import kotlin.math.roundToInt
  * never touched), and overlay lifecycle.
  */
 class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
-  var recyclingKey: String = ""
+  var recyclingKey: String? = null
     set(value) {
       if (field != value) handleRecycle()
       field = value

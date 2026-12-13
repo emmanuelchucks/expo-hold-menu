@@ -7,7 +7,8 @@ struct HoldMenuOffer {
   struct Action {
     let index: Int
     let title: String
-    let iosIcon: String?
+    /// An SF Symbol name.
+    let icon: String?
     let destructive: Bool
     let disabled: Bool
     let testID: String?

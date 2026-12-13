@@ -22,7 +22,7 @@ public class HoldMenuModule: Module {
         view.menuId = id
       }
       Prop("recyclingKey") { (view, key: String?) in
-        view.recyclingKey = key ?? ""
+        view.recyclingKey = key
       }
       Prop("disabled") { (view, disabled: Bool) in
         view.disabled = disabled

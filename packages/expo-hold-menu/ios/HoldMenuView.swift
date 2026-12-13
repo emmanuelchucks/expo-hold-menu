@@ -48,7 +48,7 @@ final class HoldMenuView: ExpoView {
     }
   }
 
-  var recyclingKey: String = "" {
+  var recyclingKey: String? {
     didSet {
       guard oldValue != recyclingKey else { return }
       handleRecycle()
@@ -419,7 +419,7 @@ final class HoldMenuView: ExpoView {
       if animated {
         overlay.close(picked: nil)
       } else {
-        overlay.finishNow()
+        overlay.finish()
       }
       return true
     }
