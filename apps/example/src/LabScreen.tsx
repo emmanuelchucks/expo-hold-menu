@@ -36,7 +36,8 @@ import { QUICK_EMOJIS } from "./data";
  * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
  * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
  * - An `open()` that lands 2 s after its button, maybe once the app has gone, the screen is off, the shade or a
- *   <Modal> is over it, or a finger is pressing the trigger (whose own Pressable must not then take the tap)
+ *   <Modal> is over it, or a finger is pressing the trigger, its long press off or not (whose own Pressable must not
+ *   then take the tap)
  */
 function MenuButton(): ReactNode {
   const { open } = useHoldMenu();
@@ -144,6 +145,7 @@ export function LabScreen(): ReactNode {
   const [trail, setTrail] = useState<string[]>([]);
   const note = (entry: string) => setTrail((prev) => [...prev.slice(-11), `${entry}@${Date.now()}`]);
   const [turnedOff, setTurnedOff] = useState(false);
+  const [laterDisabled, setLaterDisabled] = useState(false);
   const [liveReacted, setLiveReacted] = useState(false);
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -469,9 +471,16 @@ export function LabScreen(): ReactNode {
           >
             <Text style={styles.buttonText}>Open in 2 s under the Modal</Text>
           </Pressable>
+          <Pressable
+            onPress={() => setLaterDisabled((value) => !value)}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="later-disabled-btn"
+          >
+            <Text style={styles.buttonText}>{laterDisabled ? "Hold: off" : "Hold: on"}</Text>
+          </Pressable>
         </View>
         <HoldMenu.Root onOpenChange={(open) => note(open ? "later open" : "later closed")} ref={laterRef}>
-          <HoldMenu.Trigger testID="later-trigger">
+          <HoldMenu.Trigger disabled={laterDisabled} testID="later-trigger">
             <Pressable
               onPress={() => note("later tapped")}
               style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}
