@@ -2,6 +2,7 @@ import type { ComponentRef, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  Alert,
   AppState,
   Modal,
   Platform,
@@ -135,6 +136,8 @@ function dismissInBackground(note: (entry: string) => void): void {
 export function LabScreen(): ReactNode {
   const dark = useDark();
   const [modalOpen, setModalOpen] = useState(false);
+  // A page sheet leaves the screen under it in the window (dimmed on iOS); a full-screen Modal takes it out.
+  const [modalSheet, setModalSheet] = useState(false);
   const [modalCardShown, setModalCardShown] = useState(true);
   const modalComposerRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [log, setLog] = useState("Ready");
@@ -176,6 +179,7 @@ export function LabScreen(): ReactNode {
           onPress={() => {
             setModalCardShown(true);
             setTrail([]);
+            setModalSheet(false);
             setModalOpen(true);
           }}
           style={styles.button}
@@ -250,11 +254,11 @@ export function LabScreen(): ReactNode {
             )}
           </HoldMenu.Trigger>
           <HoldMenu.Content>
-            <HoldMenu.Reactions>
+            <HoldMenu.Reactions accessibilityLabel="Reactions">
               <HoldMenu.Reaction emoji="🚀" onSelect={() => setLog("Picked 🚀")} />
               <HoldMenu.Reaction emoji="🔥" onSelect={() => setLog("Picked 🔥")} />
             </HoldMenu.Reactions>
-            <HoldMenu.Actions>
+            <HoldMenu.Actions accessibilityLabel="Message actions">
               <HoldMenu.Item onSelect={() => setLog("Picked Action")}>
                 <HoldMenu.ItemTitle>Run action</HoldMenu.ItemTitle>
                 <HoldMenu.ItemIcon
@@ -464,6 +468,7 @@ export function LabScreen(): ReactNode {
             onPress={() => {
               setTrail([]);
               setModalCardShown(true);
+              setModalSheet(false);
               setModalOpen(true);
               void nativeDelay(2000).then(async () => note(`open() gave ${String(await laterRef.current?.open())}`));
             }}
@@ -471,6 +476,30 @@ export function LabScreen(): ReactNode {
             testID="later-open-under-modal-btn"
           >
             <Text style={styles.buttonText}>Open in 2 s under the Modal</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              setModalCardShown(true);
+              setModalSheet(true);
+              setModalOpen(true);
+              void nativeDelay(2000).then(async () => note(`open() gave ${String(await laterRef.current?.open())}`));
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="later-open-under-sheet-btn"
+          >
+            <Text style={styles.buttonText}>Open in 2 s under a sheet Modal</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              Alert.alert("Over the Lab", undefined, [{ text: "OK", onPress: () => note("alert gone") }]);
+              void nativeDelay(2000).then(async () => note(`open() gave ${String(await laterRef.current?.open())}`));
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="later-open-under-alert-btn"
+          >
+            <Text style={styles.buttonText}>Open in 2 s under an alert</Text>
           </Pressable>
           <Pressable
             onPress={() => setLaterDisabled((value) => !value)}
@@ -524,6 +553,7 @@ export function LabScreen(): ReactNode {
       <Modal
         animationType="slide"
         onRequestClose={() => setModalOpen(false)}
+        presentationStyle={modalSheet ? "pageSheet" : "fullScreen"}
         visible={modalOpen}
       >
         <View style={[styles.modalBody, { backgroundColor: dark ? "#111317" : "#F9FAFB" }]}>
