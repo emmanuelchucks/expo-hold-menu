@@ -22,6 +22,7 @@ interface PartProps extends Pick<ViewProps, "style"> {
   children?: ReactNode;
 }
 
+// `rowTestID`, not `testID`: React Native would put `testID` on the hidden part view; this one tags the row the menu draws.
 interface NativeParts {
   Trigger: ComponentType<NativeHoldMenuViewProps>;
   Content: ComponentType<
