@@ -11,12 +11,19 @@ type ExpoSymbols = {
 
 /**
  * expo-symbols' Material Symbol renderer, or why there's none. It's an optional peer, as for Expo Router's
- * `md` icons, so only apps that use `md` need it; Metro bundles an `import()` with a rejection handler as optional.
+ * `md` icons, so only apps that use `md` need it; Metro bundles an `import()` inside `try` as optional.
  */
 export function loadSymbolRenderer(): Promise<SymbolLoader | string> {
-  return import("expo-symbols").then(
+  let imported: Promise<unknown>;
+  try {
+    imported = import("expo-symbols");
+  } catch (error) {
+    // Expo's native `import()` throws at once, rather than rejecting, for a module that isn't in the bundle.
+    imported = Promise.reject(error);
+  }
+  return imported.then(
     (module) => {
-      const symbols = module as unknown as ExpoSymbols;
+      const symbols = module as ExpoSymbols;
       return (
         symbols.getMaterialSymbolSourceAsync ??
         symbols.unstable_getMaterialSymbolSourceAsync ??
