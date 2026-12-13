@@ -86,8 +86,12 @@ final class HoldMenuOverlay: UIView {
 
   private var cells: [
     (item: HoldMenuItem, view: ReactionTarget, glyphHolder: UIView, glyph: UIView, room: UIView, selected: Bool)
-  ] = []
-  private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = []
+  ] = [] {
+    didSet { cellRow.accessibilityElements = cells.map { $0.view } }
+  }
+  private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = [] {
+    didSet { rowList.accessibilityElements = rows.map { $0.view } }
+  }
   private var placement = HoldMenuPlacement.unplaced
   private var slide: HoldMenuSlide?
 
@@ -180,6 +184,12 @@ final class HoldMenuOverlay: UIView {
     semanticContentAttribute = offer.rtl ? .forceRightToLeft : .forceLeftToRight
     accessibilityViewIsModal = true
     accessibilityIdentifier = offer.testID
+    // The bar and the list are each a group, named by the app's `accessibilityLabel`, which VoiceOver reads as it
+    // enters them.
+    for (group, label) in [(cellRow, offer.reactions?.accessibilityLabel), (rowList, offer.actionsAccessibilityLabel)] {
+      group.accessibilityContainerType = .semanticGroup
+      group.accessibilityLabel = label
+    }
 
     blur.frame = bounds
     blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1562,9 +1572,9 @@ final class HoldMenuOverlay: UIView {
 
   override var accessibilityElements: [Any]? {
     get {
-      var elements: [Any] = cells.map { $0.view }
-      if !phase.isTypingEmoji {
-        elements.append(contentsOf: rows.map { $0.view })
+      var elements: [Any] = offer.hasReactions ? [cellRow] : []
+      if offer.hasActions, !phase.isTypingEmoji {
+        elements.append(rowList)
       }
       return elements
     }
