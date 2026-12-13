@@ -2,7 +2,10 @@
 // grid over the screen. Every touch must land on something that acts (an emoji, a row, the dismiss behind) or on a
 // drawn surface (the glass or the panel's material), never on a view that swallows it and leaves the menu open.
 // An emoji or a row must be where the touch is on screen (mid-spring, not where it will rest), and an emoji only
-// once it's drawn. Then the `+` emoji keyboard is put away without a pick and Reply picked while it goes down: the
+// once it's drawn. Then each close is followed frame by frame: the reaction bar is the message's, so it must move
+// with the copy (its corner on the copy's aligned top corner, shrinking about it on iOS 18) and nothing of it may be
+// drawn over the copy, whether the list clips the copy's top, the copy rests at the top of the screen, the actions sit
+// beside it (landscape), or its row is recycled mid-close. Then the `+` emoji keyboard is put away without a pick and Reply picked while it goes down: the
 // pick must be handed back only once the keyboard is down. Prints one line per check and "PASS" or "FAIL", then
 // exits 0 or 1. Built and run by `run.sh`.
 import UIKit
@@ -77,7 +80,7 @@ final class OverlayTouchTest {
 
   private func runCase(_ index: Int) {
     guard index < cases.count else {
-      runKeyboardCase()
+      runCloseCase(0)
       return
     }
     let test = cases[index]
@@ -96,6 +99,96 @@ final class OverlayTouchTest {
       source.removeFromSuperview()
       runCase(index + 1)
     }
+  }
+
+  private enum Ending { case pick, outside, recycled }
+
+  /// Closes from rest, each by a pick, a tap outside, or a tap outside whose row is recycled 60 ms into the return.
+  /// "top-clipped" rests with its top 50 pt under the list's edge, "top row" within 30 pt of the screen's top (it moves
+  /// down for its bar and back up), and "beside" is a landscape screen whose actions go beside the copy.
+  private lazy var closes: [(name: String, test: Int, ending: Ending, landscape: Bool, y: CGFloat?, clipTop: CGFloat?)] = {
+    let top = host.safeAreaInsets.top
+    return [
+      ("shifted, picked", 0, .pick, false, nil, nil),
+      ("shifted, outside", 0, .outside, false, nil, nil),
+      ("top-clipped", 1, .outside, false, top + 80, top + 130),
+      ("top row", 1, .outside, false, top + 10, nil),
+      ("beside", 0, .pick, true, nil, nil),
+      ("recycled mid-close", 0, .recycled, false, nil, nil),
+    ]
+  }()
+
+  private func runCloseCase(_ index: Int) {
+    guard index < closes.count else {
+      runKeyboardCase()
+      return
+    }
+    let close = closes[index]
+    let landscape = close.landscape ? LandscapeHost(frame: CGRect(x: 0, y: 0, width: 874, height: 402)) : nil
+    if let landscape { host.addSubview(landscape) }
+    let (overlay, source) = present(
+      cases[close.test], moreEmoji: .moreReactions(.init(accessibilityLabel: "More", testID: nil)),
+      in: landscape, y: close.y, clipTop: close.clipTop
+    )
+    let picture = find("copy", in: overlay)
+    let bar = emojiGlyphs(in: overlay)[emojis[0]]?.superview?.superview?.superview?.superview
+    let glass = bar?.subviews.first { $0 is UIVisualEffectView }
+    var follower: CloseFollower?
+    overlay.onClosed = { [self] _ in
+      follower?.stop()
+      if let follower { report(close.name, follower) }
+      source.removeFromSuperview()
+      landscape?.removeFromSuperview()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.runCloseCase(index + 1) }
+    }
+    overlay.open(pressed: .identity, shadow: 0)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+      guard let picture, let bar, let glass else {
+        failed = true
+        say("close \(close.name): the copy or the bar wasn't found")
+        overlay.removeNow()
+        return
+      }
+      if close.landscape, let reply = control("Reply", in: overlay) {
+        let rows = shown(reply, in: overlay), copy = shown(picture, in: overlay)
+        if rows.maxX > copy.minX && rows.minX < copy.maxX {
+          failed = true
+          say("close beside: the actions aren't beside the copy (\(NSCoder.string(for: rows)))")
+        }
+      }
+      follower = CloseFollower(
+        overlay: overlay, copy: picture, bar: bar, glass: glass, alignRight: cases[close.test].alignRight,
+        shown: { [self] in shown($0, in: overlay) }, opacity: { [self] in opacity($0, in: overlay) }
+      )
+      switch close.ending {
+      case .pick: control("Reply", in: overlay)?.sendActions(for: .touchUpInside)
+      case .outside: overlay.close(picked: nil)
+      case .recycled:
+        overlay.close(picked: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+          follower?.recycled = true
+          overlay.sourceGone()
+        }
+      }
+    }
+  }
+
+  private func report(_ name: String, _ follower: CloseFollower) {
+    if follower.wrong.isEmpty {
+      say(String(
+        format: "close %@: %d frames, the bar rode with the copy (off by at most %.2f pt) and never over it",
+        name, follower.frames, follower.worstDrift
+      ))
+    } else {
+      failed = true
+      say("close \(name): " + follower.wrong.prefix(3).joined(separator: "; ")
+        + (follower.wrong.count > 3 ? "; and \(follower.wrong.count - 3) more frames" : ""))
+    }
+  }
+
+  private func find(_ identifier: String, in view: UIView) -> UIView? {
+    if view.accessibilityIdentifier == identifier { return view }
+    return view.subviews.lazy.compactMap { self.find(identifier, in: $0) }.first
   }
 
   /// The `+` emoji keyboard put away without a pick (the iPad's keyboard key, a hardware keyboard, the responder taken
@@ -136,18 +229,24 @@ final class OverlayTouchTest {
     }
   }
 
+  /// Presents the overlay over `test`'s bubble in `host` (the window's view by default), at `y` if given, in a list
+  /// that shows only from `clipTop` down if given.
   private func present(
-    _ test: (name: String, frame: CGRect, alignRight: Bool, rows: Int), moreEmoji: HoldMenuOffer.MoreEmoji
+    _ test: (name: String, frame: CGRect, alignRight: Bool, rows: Int), moreEmoji: HoldMenuOffer.MoreEmoji,
+    in host: UIView? = nil, y: CGFloat? = nil, clipTop: CGFloat? = nil
   ) -> (HoldMenuOverlay, UIView) {
-    let bounds = host.bounds
+    let host = host ?? self.host
+    var bounds = host.bounds
     let safe = host.safeAreaInsets
     var frame = test.frame
-    frame.origin.x = test.alignRight ? bounds.width - frame.width - 12 : 12
-    frame.origin.y = test.alignRight ? bounds.height - safe.bottom - frame.height - 120 : safe.top + 80
+    frame.origin.x = test.alignRight ? bounds.width - safe.right - frame.width - 12 : safe.left + 12
+    frame.origin.y = y ?? (test.alignRight ? bounds.height - safe.bottom - frame.height - 120 : safe.top + 80)
+    if let clipTop { bounds = bounds.divided(atDistance: clipTop, from: .minYEdge).remainder }
 
     let picture = UIView(frame: CGRect(origin: .zero, size: frame.size))
     picture.backgroundColor = .systemBlue
     picture.layer.cornerRadius = 18
+    picture.accessibilityIdentifier = "copy"
     let offer = HoldMenuOffer(
       alignRight: test.alignRight,
       rtl: false,
@@ -281,5 +380,82 @@ final class OverlayTouchTest {
       view = current.superview
     }
     return false
+  }
+}
+
+/// A landscape phone's screen, inside the portrait test window.
+private final class LandscapeHost: UIView {
+  override var safeAreaInsets: UIEdgeInsets { UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62) }
+}
+
+/// Follows a close frame by frame from where it's drawn. The bar's bottom corner on the copy's aligned side must keep
+/// its place against the copy's aligned top corner, scaled by the bar's own shrink (iOS 18), and the bar's glass must
+/// never come lower than 2 pt into the copy's top (the iOS 26+ bead sits on its corner) while it shows.
+private final class CloseFollower {
+  var frames = 0
+  var worstDrift: CGFloat = 0
+  var wrong: [String] = []
+  /// The row was recycled: from the next frame the copy must stay where it is, and so the bar.
+  var recycled = false
+
+  private let copy: UIView, bar: UIView, glass: UIView, alignRight: Bool
+  private let shown: (UIView) -> CGRect
+  private let opacity: (UIView) -> Float
+  private let started = CACurrentMediaTime()
+  private var start: (offset: CGVector, width: CGFloat)?
+  private var stopped: CGRect?
+  private var link: CADisplayLink?
+
+  init(
+    overlay: UIView, copy: UIView, bar: UIView, glass: UIView, alignRight: Bool,
+    shown: @escaping (UIView) -> CGRect, opacity: @escaping (UIView) -> Float
+  ) {
+    self.copy = copy
+    self.bar = bar
+    self.glass = glass
+    self.alignRight = alignRight
+    self.shown = shown
+    self.opacity = opacity
+    let link = CADisplayLink(target: self, selector: #selector(step))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+    step()
+  }
+
+  func stop() {
+    link?.invalidate()
+    link = nil
+  }
+
+  @objc private func step() {
+    let copyRect = shown(copy), barRect = shown(bar), glassRect = shown(glass)
+    let corner = CGPoint(x: alignRight ? copyRect.maxX : copyRect.minX, y: copyRect.minY)
+    let barCorner = CGPoint(x: alignRight ? barRect.maxX : barRect.minX, y: barRect.maxY)
+    let offset = CGVector(dx: barCorner.x - corner.x, dy: barCorner.y - corner.y)
+    guard let start else {
+      start = (offset, barRect.width)
+      return
+    }
+    frames += 1
+    let at = String(format: "+%.0f ms", (CACurrentMediaTime() - started) * 1000)
+    let scale = barRect.width / start.width
+    let drift = hypot(offset.dx - start.offset.dx * scale, offset.dy - start.offset.dy * scale)
+    worstDrift = max(worstDrift, drift)
+    if drift > 1 {
+      wrong.append(String(format: "%@ the bar is %.1f pt off its place on the copy", at, drift))
+    }
+    let showing = opacity(glass) > 0.02 && glassRect.width > 0.5
+    let overlapsAcross = glassRect.maxX > copyRect.minX + 0.5 && glassRect.minX < copyRect.maxX - 0.5
+    if showing && overlapsAcross && glassRect.maxY > copyRect.minY + 2.5 {
+      wrong.append(String(format: "%@ the bar's glass is %.1f pt into the copy", at, glassRect.maxY - copyRect.minY))
+    }
+    if recycled {
+      if let stopped {
+        let moved = hypot(copyRect.midX - stopped.midX, copyRect.midY - stopped.midY)
+        if moved > 0.5 { wrong.append(String(format: "%@ recycled, but the copy still moves (%.1f pt)", at, moved)) }
+      } else {
+        stopped = copyRect
+      }
+    }
   }
 }
