@@ -1,19 +1,25 @@
-import { expoSymbolsLoader } from "./expoSymbols.js";
+import { loadSymbolRenderer } from "./expoSymbols.js";
 import type { SymbolLoader } from "./expoSymbols.js";
-
-let loader: SymbolLoader | null | undefined;
-
-function symbolLoader(): SymbolLoader | null {
-  if (loader === undefined) loader = expoSymbolsLoader();
-  return loader;
-}
 
 // Settled symbols (a file URI, or null when it can't be drawn) and symbols still being drawn.
 const drawn = new Map<string, string | null>();
 const drawing = new Set<string>();
 const failed = new Set<string>();
 const listeners = new Set<() => void>();
-let warnedMissing = false;
+let warnedUnavailable = false;
+
+// expo-symbols' renderer, or why there's none; looked up once, on first ask.
+let renderer: SymbolLoader | string | undefined;
+let lookup: Promise<SymbolLoader | string> | undefined;
+
+function lookUpRenderer(): Promise<SymbolLoader | string> {
+  lookup ??= loadSymbolRenderer().then((found) => {
+    renderer = found;
+    for (const listener of listeners) listener();
+    return found;
+  });
+  return lookup;
+}
 
 function settle(name: string, uri: string | null): void {
   drawn.set(name, uri);
@@ -21,7 +27,7 @@ function settle(name: string, uri: string | null): void {
   for (const listener of listeners) listener();
 }
 
-/** For `useSyncExternalStore`: calls back whenever a symbol finishes drawing. */
+/** For `useSyncExternalStore`: calls back once expo-symbols is looked up and whenever a symbol finishes drawing. */
 export function subscribeMaterialSymbols(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -50,18 +56,19 @@ function draw(load: SymbolLoader, name: string): void {
  */
 export function materialSymbol(name: string): string | null | undefined {
   if (drawn.has(name)) return drawn.get(name);
-  const load = symbolLoader();
-  if (load === null) {
-    if (__DEV__ && !warnedMissing) {
-      warnedMissing = true;
-      console.warn(
-        "[expo-hold-menu] <HoldMenu.ItemIcon md> needs expo-symbols on Android: npx expo install expo-symbols",
-      );
+  if (renderer === undefined) {
+    void lookUpRenderer();
+    return undefined;
+  }
+  if (typeof renderer === "string") {
+    if (__DEV__ && !warnedUnavailable) {
+      warnedUnavailable = true;
+      console.warn(`[expo-hold-menu] ${renderer}`);
     }
     drawn.set(name, null);
     return null;
   }
-  if (!drawing.has(name)) draw(load, name);
+  if (!drawing.has(name)) draw(renderer, name);
   return undefined;
 }
 
@@ -77,6 +84,7 @@ let warmed = false;
 export function warmMaterialSymbols(): void {
   if (warmed) return;
   warmed = true;
-  const load = symbolLoader();
-  if (load !== null && !drawn.has("more_horiz") && !drawing.has("more_horiz")) draw(load, "more_horiz");
+  void lookUpRenderer().then((found) => {
+    if (typeof found !== "string" && !drawn.has("more_horiz") && !drawing.has("more_horiz")) draw(found, "more_horiz");
+  });
 }

@@ -724,13 +724,7 @@ export function useHoldMenu(): HoldMenuContextValue {
 }
 
 const noop = () => {};
-const noopSubscribe = () => () => {};
 const returnFalse = () => false;
-const FALLBACK_CONTEXT_VALUE: HoldMenuContextValue = {
-  isOpen: false,
-  open: async () => false,
-  close: async () => false,
-};
 const closeStore = (store: WebRootStore) => () => store.close();
 
 export async function dismissHoldMenu(): Promise<boolean> {
@@ -801,8 +795,8 @@ function HoldMenuTrigger({
   const [pressedScale, setPressedScale] = useState<number | null>(null);
 
   const openState = useSyncExternalStore(
-    store ? store.subscribe : noopSubscribe,
-    store ? store.getState : returnClosedState,
+    store.subscribe,
+    store.getState,
     returnClosedState,
   );
   const isOpen = openState.isOpen;
@@ -817,7 +811,7 @@ function HoldMenuTrigger({
   };
 
   const { contextMenuProps } = useContextMenu(
-    disabled || store === null
+    disabled
       ? {}
       : {
           onContextMenu: (event) => {
@@ -849,15 +843,7 @@ function HoldMenuTrigger({
   const composedStyle = shrinkStyle !== undefined ? [style, shrinkStyle] : style;
 
   const content =
-    typeof children === "function" ? (
-      store ? (
-        <TriggerRenderChildren render={children} store={store} />
-      ) : (
-        children(FALLBACK_CONTEXT_VALUE)
-      )
-    ) : (
-      children
-    );
+    typeof children === "function" ? <TriggerRenderChildren render={children} store={store} /> : children;
 
   const userProps = rest as Record<string, unknown>;
   const userOnPointerDown = userProps.onPointerDown as
@@ -883,14 +869,14 @@ function HoldMenuTrigger({
     (node: unknown) => {
       const el = node instanceof Element ? node : null;
       triggerElRef.current = el;
-      store?.setTriggerElement(el);
+      store.setTriggerElement(el);
       return () => {
         if (shrinkTimerRef.current !== null) clearTimeout(shrinkTimerRef.current);
         shrinkTimerRef.current = null;
         touchStartRef.current = null;
         setPressedScale(null);
         triggerElRef.current = null;
-        store?.setTriggerElement(null);
+        store.setTriggerElement(null);
       };
     },
     [store],
@@ -913,7 +899,7 @@ function HoldMenuTrigger({
       window.addEventListener("pointerup", releasePressing, { once: true });
       userOnPointerDown?.(event);
       contextMenuProps.onPointerDown?.(event as never);
-      if (disabled || store === null || event.pointerType !== "touch") return;
+      if (disabled || event.pointerType !== "touch") return;
       touchStartRef.current = { x: event.clientX, y: event.clientY };
       if (shrinkTimerRef.current !== null) {
         clearTimeout(shrinkTimerRef.current);
@@ -950,7 +936,7 @@ function HoldMenuTrigger({
       pressingRef.current = null;
       userOnKeyDown?.(event);
       contextMenuProps.onKeyDown?.(event as never);
-      if (disabled || store === null) return;
+      if (disabled) return;
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
         store.openAt({ ref: triggerElRef, point: null }, "keyboard");
@@ -1075,12 +1061,12 @@ function HoldMenuContent({
 }: HoldMenuContentProps): ReactNode {
   const store = requireRoot(useContext(WebRootContext), "Content");
   const openState = useSyncExternalStore(
-    store ? store.subscribe : noopSubscribe,
-    store ? store.getState : returnClosedState,
+    store.subscribe,
+    store.getState,
     returnClosedState,
   );
 
-  if (store === null || !openState.isOpen) {
+  if (!openState.isOpen) {
     return null;
   }
 
@@ -1136,10 +1122,10 @@ function HoldMenuReaction({
   style,
 }: HoldMenuReactionProps): ReactNode {
   useScope("Reaction", "Reactions", "reactions");
-  const store = useContext(WebRootContext);
+  const { markRow, closeSync } = requireRoot(useContext(WebRootContext), "Reaction");
   return (
     <button
-      ref={store?.markRow}
+      ref={markRow}
       aria-label={accessibilityLabel ?? emoji}
       aria-pressed={selected}
       className={className}
@@ -1147,11 +1133,7 @@ function HoldMenuReaction({
       data-selected={selected ? "" : undefined}
       data-testid={testID}
       onClick={() => {
-        if (store !== null) {
-          store.closeSync(onSelect);
-        } else {
-          onSelect();
-        }
+        closeSync(onSelect);
       }}
       style={style}
       type="button"
@@ -1177,20 +1159,16 @@ function HoldMenuMoreReactions({
   style,
 }: HoldMenuMoreReactionsProps): ReactNode {
   useScope("MoreReactions", "Reactions", "reactions");
-  const store = useContext(WebRootContext);
+  const { markRow, closeSync } = requireRoot(useContext(WebRootContext), "MoreReactions");
   return (
     <button
-      ref={store?.markRow}
+      ref={markRow}
       aria-label={accessibilityLabel}
       className={className}
       data-hold-menu-more=""
       data-testid={testID}
       onClick={() => {
-        if (store !== null) {
-          store.closeSync(onSelect);
-        } else {
-          onSelect();
-        }
+        closeSync(onSelect);
       }}
       style={style}
       type="button"
@@ -1208,10 +1186,10 @@ function HoldMenuActions({
   children,
 }: HoldMenuActionsProps): ReactNode {
   useScope("Actions", "Content", "content");
-  const store = useContext(WebRootContext);
+  const store = requireRoot(useContext(WebRootContext), "Actions");
   const openState = useSyncExternalStore(
-    store ? store.subscribe : noopSubscribe,
-    store ? store.getState : returnClosedState,
+    store.subscribe,
+    store.getState,
     returnClosedState,
   );
   const triggerId = useContext(TriggerIdContext);
@@ -1255,10 +1233,10 @@ function HoldMenuItem({
   children,
 }: HoldMenuItemProps): ReactNode {
   useScope("Item", "Actions", "actions", "group");
-  const store = useContext(WebRootContext);
+  const { markRow, closeSync } = requireRoot(useContext(WebRootContext), "Item");
   return (
     <MenuItem
-      ref={store?.markRow}
+      ref={markRow}
       {...(className !== undefined ? { className } : {})}
       {...(style !== undefined ? { style } : {})}
       data-destructive={destructive ? "" : undefined}
@@ -1266,11 +1244,7 @@ function HoldMenuItem({
       data-testid={testID}
       isDisabled={disabled}
       onAction={() => {
-        if (store !== null) {
-          store.closeSync(onSelect);
-        } else {
-          onSelect();
-        }
+        closeSync(onSelect);
       }}
     >
       <ScopeContext value="item">{children}</ScopeContext>

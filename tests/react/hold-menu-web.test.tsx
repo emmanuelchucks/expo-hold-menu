@@ -399,7 +399,7 @@ describe("HoldMenu (web)", () => {
     vi.useRealTimers();
   });
 
-  it("dismisses when enclosed in React 19 <Activity mode='hidden'> and cancels when Content is empty", async () => {
+  it("dismisses when an enclosing React 19 <Activity> turns hidden", async () => {
     const onOpenChange = vi.fn();
 
     const { rerender, container } = render(
@@ -444,5 +444,63 @@ describe("HoldMenu (web)", () => {
 
     expect(screen.queryByTestId("act-menu")).toBeNull();
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("cancels an open whose Content renders nothing, without reporting it open", async () => {
+    const onOpenChange = vi.fn();
+    const { container } = render(
+      <HoldMenu.Root onOpenChange={onOpenChange}>
+        <HoldMenu.Trigger>
+          <span>Row</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="empty-menu">{null}</HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    await act(async () => {
+      rightClick(container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!, { clientX: 20, clientY: 20 });
+    });
+    expect(screen.queryByTestId("empty-menu")).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("closes an open menu when recyclingKey changes, and the next open is the new item's", async () => {
+    const onOpenChange = vi.fn();
+    const onSelect = vi.fn();
+    function Row({ id }: { id: string }) {
+      return (
+        <HoldMenu.Root onOpenChange={onOpenChange} recyclingKey={id}>
+          <HoldMenu.Trigger>
+            <span>Message {id}</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID="row-menu">
+            <HoldMenu.Actions>
+              <HoldMenu.Item onSelect={() => onSelect(id)}>
+                <HoldMenu.ItemTitle>Reply to {id}</HoldMenu.ItemTitle>
+              </HoldMenu.Item>
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      );
+    }
+    const { container, rerender } = render(<Row id="a" />);
+    const trigger = () => container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+    await act(async () => {
+      rightClick(trigger(), { clientX: 20, clientY: 20 });
+    });
+    expect(screen.getByText("Reply to a")).toBeTruthy();
+    expect(onOpenChange.mock.calls).toEqual([[true]]);
+
+    rerender(<Row id="b" />);
+    expect(screen.queryByTestId("row-menu")).toBeNull();
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+    expect(trigger().textContent).toBe("Message b");
+
+    await act(async () => {
+      rightClick(trigger(), { clientX: 20, clientY: 20 });
+    });
+    expect(screen.queryByText("Reply to a")).toBeNull();
+    fireEvent.click(screen.getByText("Reply to b"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
+    expect(onSelect).toHaveBeenCalledWith("b");
   });
 });

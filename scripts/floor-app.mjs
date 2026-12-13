@@ -10,44 +10,29 @@
  * the podspec needs iOS 16.4, the default from SDK 56; on SDK 55 (default 15.1) autolinking would leave the
  * pod out without a word unless the app raised its deployment target.
  */
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { floorSdk, packPackage, pkg, readJson, root, run, sdkPins } from "./sdk.mjs";
 
 const out = resolve(process.argv[2] ?? "");
 if (!process.argv[2]) throw new Error("usage: node scripts/floor-app.mjs <out dir>");
 
-const root = process.cwd();
-const pkgDir = join(root, "packages/expo-hold-menu");
 const exampleDir = join(root, "apps/example");
-const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
-const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ["ignore", "pipe", "inherit"] });
-
-const { version, peerDependencies: peers } = readJson(join(pkgDir, "package.json"));
-const sdk = /^>=(\d+)\./.exec(peers.expo)?.[1];
-if (!sdk) throw new Error(`peerDependencies.expo must be ">=<SDK>.0.0", got "${peers.expo}"`);
-
-// The SDK's pins.
-const scratch = mkdtempSync(join(tmpdir(), "floor-sdk-"));
-run("npm", ["pack", `expo@~${sdk}.0.0`, "--silent"], scratch);
-run("sh", ["-c", "tar -xzf expo-*.tgz package/bundledNativeModules.json package/package.json"], scratch);
-const pins = readJson(join(scratch, "package/bundledNativeModules.json"));
-const expoVersion = readJson(join(scratch, "package/package.json")).version;
-rmSync(scratch, { recursive: true, force: true });
+const sdk = floorSdk();
+const { pins, expo: expoVersion } = sdkPins(sdk);
 
 for (const name of ["react", "react-native"]) {
   const [major, minor] = pins[name].split(".");
   const floor = `>=${major}.${minor}.0`;
-  if (peers[name] !== floor) {
-    throw new Error(`peerDependencies.${name} is "${peers[name]}", but Expo SDK ${sdk} ships ${pins[name]} (expected "${floor}")`);
+  if (pkg.peerDependencies[name] !== floor) {
+    throw new Error(
+      `peerDependencies.${name} is "${pkg.peerDependencies[name]}", but Expo SDK ${sdk} ships ${pins[name]} (expected "${floor}")`,
+    );
   }
 }
 
-// The package as it would be published (its built dist/), not the workspace link.
 mkdirSync(out, { recursive: true });
-run("npm", ["pack", "--ignore-scripts", "--silent", "--pack-destination", out], pkgDir);
-const tarball = join(out, `expo-hold-menu-${version}.tgz`);
+const tarball = packPackage(out);
 
 const example = readJson(join(exampleDir, "package.json"));
 const dependencies = {};
@@ -61,5 +46,6 @@ mkdirSync(app, { recursive: true });
 for (const file of ["src", "index.ts"]) cpSync(join(exampleDir, file), join(app, file), { recursive: true });
 cpSync(join(exampleDir, "app.json"), join(app, "app.json"));
 writeFileSync(join(app, "package.json"), JSON.stringify({ name: `example-sdk${sdk}`, private: true, main: "index.ts", dependencies }, null, 2));
-run("npm", ["install", "--no-audit", "--no-fund", "--legacy-peer-deps"], app);
+run("npm", ["install", "--no-audit", "--no-fund"], app);
+run("npm", ["ls", "--all"], app);
 console.log(`Expo SDK ${sdk} example (react ${pins.react}, react-native ${pins["react-native"]}) in ${app}`);

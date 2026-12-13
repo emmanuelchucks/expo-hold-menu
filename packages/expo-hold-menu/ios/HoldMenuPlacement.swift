@@ -1,7 +1,7 @@
 import Foundation
 
 // Pure placement geometry, deterministic pixel snapping, and slide-to-pick state machine.
-// Foundation-only so Linux CI compiles and tests this against its Kotlin twin.
+// Foundation-only so CI compiles and tests this with plain swiftc against its Kotlin twin.
 
 public struct HoldMenuPoint: Equatable, Sendable {
   public var x: Double

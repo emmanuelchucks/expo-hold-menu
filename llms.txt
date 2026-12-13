@@ -6,7 +6,7 @@
 
 `pnpm add expo-hold-menu`
 
-Peer requirements: `react >= 19.2.0`, `react-native >= 0.85.0`, `expo >= 56.0.0`, `expo-modules-core`; optional `expo-symbols` for `md` icons on Android. Native requires a development build and iOS 16.4+ (Expo SDK 56's default).
+Peer requirements: `react >= 19.2.0`, `react-native >= 0.85.0`, `expo >= 56.0.0`, `expo-modules-core`; optional `expo-symbols` for `md` icons on Android. Web apps also install `react-dom`, `react-native-web`, `react-aria-components` and `react-aria` (`npx expo install react-dom react-native-web react-aria-components react-aria`); iOS and Android apps don't. Native requires a development build and iOS 16.4+ (Expo SDK 56's default).
 
 ## Exports (`expo-hold-menu`)
 

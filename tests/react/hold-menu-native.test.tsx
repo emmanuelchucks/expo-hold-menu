@@ -57,6 +57,12 @@ vi.mock("expo-modules-core", () => ({
   },
 }));
 
+// An Android trigger looks up expo-symbols as it mounts; these tests draw no `md` icons (see hold-menu-icons).
+vi.mock("../../packages/expo-hold-menu/node_modules/expo-symbols", () => ({
+  getMaterialSymbolSourceAsync: undefined,
+  unstable_getMaterialSymbolSourceAsync: undefined,
+}));
+
 import { Platform } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "../../packages/expo-hold-menu/src/HoldMenu";
 
