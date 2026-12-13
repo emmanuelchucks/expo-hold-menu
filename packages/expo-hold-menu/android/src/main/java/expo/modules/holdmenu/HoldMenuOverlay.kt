@@ -317,6 +317,7 @@ class HoldMenuOverlay(
   private var sourceClip by mutableStateOf(sourceClip)
   private var closing by mutableStateOf(false)
   private var handedOff by mutableStateOf(false)
+  private var firstFrameDrawn by mutableStateOf(false)
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
   private var frozenClosingLift = 0f
   private var highlighted by mutableStateOf<String?>(null)
@@ -413,6 +414,7 @@ class HoldMenuOverlay(
           hostFrame.alpha = 1f
           ready()
           handedOff = true
+          awaitFirstFrame(redraw = false)
         }
         return true
       }
@@ -428,6 +430,21 @@ class HoldMenuOverlay(
     hostFrame.addOnAttachStateChangeListener(onDetach)
     hostFrame.viewTreeObserver.addOnTouchModeChangeListener(touchModeListener)
     background.forEach { it.hide() }
+  }
+
+  /**
+   * Sets [firstFrameDrawn] once the renderer has drawn the next frame, where the open's and the close's springs start, as
+   * the platform's own motion does: started before, a first frame slow to draw put the first frame seen 55% into the lift.
+   */
+  private fun awaitFirstFrame(redraw: Boolean) {
+    firstFrameDrawn = false
+    // A window drawn in software reports no commits.
+    if (Build.VERSION.SDK_INT < 29 || !hostFrame.isHardwareAccelerated || !hostFrame.viewTreeObserver.isAlive) {
+      firstFrameDrawn = true
+      return
+    }
+    hostFrame.viewTreeObserver.registerFrameCommitCallback { firstFrameDrawn = true }
+    if (redraw) hostFrame.invalidate()
   }
 
   private fun clearPreDrawListener() {
@@ -467,6 +484,7 @@ class HoldMenuOverlay(
     if (visibleBack == null) fading()
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
+    awaitFirstFrame(redraw = true)
     // A close nobody can watch ends at once: the menu isn't shown yet, or its window isn't visible (Home, the screen
     // off), where the window's frame clock, which runs the animation, has stopped. Its pick and its report never wait
     // for the app to come back.
@@ -668,8 +686,8 @@ class HoldMenuOverlay(
         val following = launch {
           while (true) withFrameNanos { followTrigger() }
         }
-        // Opens on the hand-off itself, not on the recomposition it schedules a frame later.
-        snapshotFlow { handedOff }.first { it }
+        // Opens on the hand-off frame once it's drawn, not on the recomposition it schedules a frame later.
+        snapshotFlow { firstFrameDrawn }.first { it }
         if (reduceMotion) {
           progress.snapTo(1f)
         } else {
@@ -682,6 +700,7 @@ class HoldMenuOverlay(
         if (reduceMotion) {
           progress.snapTo(0f)
         } else {
+          snapshotFlow { firstFrameDrawn }.first { it }
           progress.animateTo(0f, closeMotion)
         }
         // Wait for the emoji sheet to leave the screen, not for its spring to settle: the last
