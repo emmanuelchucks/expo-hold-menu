@@ -51,7 +51,6 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuReactionsView::class) {
       Name("HoldMenuReactionsView")
-      Prop("label") { view: HoldMenuReactionsView, label: String? -> view.label = label }
     }
 
     View(HoldMenuReactionView::class) {
@@ -79,7 +78,6 @@ class HoldMenuModule : Module() {
 
     View(HoldMenuActionsView::class) {
       Name("HoldMenuActionsView")
-      Prop("label") { view: HoldMenuActionsView, label: String? -> view.label = label }
     }
 
     View(HoldMenuGroupView::class) {
