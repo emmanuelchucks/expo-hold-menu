@@ -753,15 +753,16 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * `onSelect` can move focus on from here. A screen reader's focus goes back where it was when the hold started; if
    * it was nowhere or that's gone, it goes to the trigger only after a menu, which hid the rest of the window from it,
    * and otherwise stays where it is. In touch mode, input focus goes back to what had it (a text field the keyboard
-   * wasn't up for), or nowhere. A keyboard's goes back to what in the trigger had it, else to what the screen reader was
-   * on (never a different control from the screen reader's), else, for a hold started from the keyboard, to what had it
-   * then (a button that opened it), else to the trigger; only if none of those can take it does the window give it to
-   * its first view.
+   * wasn't up for), or nowhere, and nowhere if the screen reader was on another view: TalkBack moves its focus to a
+   * text field that takes input focus, so a composer would take it from the message. A keyboard's goes back to what in
+   * the trigger had it, else to what the screen reader was on (never a different control from the screen reader's),
+   * else, for a hold started from the keyboard, to what had it then (a button that opened it), else to the trigger;
+   * only if none of those can take it does the window give it to its first view.
    */
   private fun returnFocus(before: FocusBefore, afterMenu: Boolean) {
     if (!isAttachedToWindow) return
     val input = if (isInTouchMode) {
-      listOfNotNull(before.input)
+      listOfNotNull(before.input?.takeIf { before.a11y == null || it === before.a11y })
     } else {
       listOfNotNull(
         before.input?.takeIf { isSelfOrDescendant(it) },
