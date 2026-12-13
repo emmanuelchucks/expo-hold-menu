@@ -42,6 +42,9 @@ import { row } from "./HoldMenuLayout.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
 const REST_BEFORE_SHRINK_MS = 150;
+// How long an open may wait for its menu to show (Content suspending, or an action list whose items all turn out
+// absent) before it ends without a menu: native's present timeout.
+const PRESENT_TIMEOUT_MS = 1000;
 const TOUCH_SLOP_PX = 10;
 // The room a side of the trigger needs for the menu to go there whole; short of it on both sides, the menu
 // overlaps the trigger instead.
@@ -209,7 +212,7 @@ interface WebRootStore {
   getTriggerElement: () => Element | null;
   setOpenChangeHandler: (handler: (open: boolean) => void) => void;
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
-  openAt: (anchor: Anchor, source: OpenSource) => boolean;
+  openAt: (anchor: Anchor, source: OpenSource, answer?: (opened: boolean) => void) => void;
   confirmOpen: () => void;
   cancelEmptyOpen: () => void;
   markRow: (el: Element | null) => void;
@@ -516,12 +519,24 @@ function createWebRootStore(): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
   let nextSeq = 1;
   let announcedOpen = false;
+  // The open still waiting for its menu to show: its `open()`'s answer, and the time it may wait.
+  let answerOpen: ((opened: boolean) => void) | null = null;
+  let presentTimer: ReturnType<typeof setTimeout> | null = null;
   let triggerElement: Element | null = null;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
 
   const emit = () => {
     for (const listener of listeners) listener();
+  };
+
+  // Each open is answered once: `true` as its menu shows, `false` if it ends first.
+  const settle = (opened: boolean) => {
+    if (presentTimer !== null) clearTimeout(presentTimer);
+    presentTimer = null;
+    const answer = answerOpen;
+    answerOpen = null;
+    answer?.(opened);
   };
 
   const store: WebRootStore = {
@@ -540,11 +555,20 @@ function createWebRootStore(): WebRootStore {
     setOpenChangeHandler: (handler) => {
       onOpenChange = handler;
     },
-    openAt: (anchor, source) => {
+    openAt: (anchor, source, answer) => {
       landing?.();
       const previous = activeWebStore;
       if (!state.isOpen) {
         announcedOpen = false;
+      }
+      // A newer open on this trigger before the last one showed takes its place.
+      settle(false);
+      if (!announcedOpen) {
+        answerOpen = answer ?? null;
+        const seq = nextSeq;
+        presentTimer = setTimeout(() => {
+          if (state.seq === seq) store.cancelEmptyOpen();
+        }, PRESENT_TIMEOUT_MS);
       }
       activeWebStore = store;
       state = {
@@ -559,18 +583,19 @@ function createWebRootStore(): WebRootStore {
       // that one closes this one, and the newest still wins.
       if (previous !== null && previous !== store) previous.closeSync();
       emit();
-      return state.isOpen;
     },
-    open: async (options) => {
-      if (options?.anchorRef?.current) {
-        return store.openAt({ ref: options.anchorRef, point: null }, "programmatic");
+    // As native: no menu opens over one already opening or open, in a tab the user can't see, or with no trigger.
+    open: (options) => {
+      const ref = options?.anchorRef?.current ? options.anchorRef : { current: triggerElement };
+      if (state.isOpen || ref.current === null || document.visibilityState === "hidden") {
+        return Promise.resolve(false);
       }
-      if (triggerElement === null) return false;
-      return store.openAt({ ref: { current: triggerElement }, point: null }, "programmatic");
+      return new Promise((resolve) => store.openAt({ ref, point: null }, "programmatic", resolve));
     },
     confirmOpen: () => {
       if (state.isOpen && !announcedOpen) {
         announcedOpen = true;
+        settle(true);
         onOpenChange(true);
       }
     },
@@ -584,6 +609,7 @@ function createWebRootStore(): WebRootStore {
       }
       announcedOpen = false;
       state = CLOSED_STATE;
+      settle(false);
       emit();
     },
     closeSync: (afterClose) => {
@@ -594,6 +620,7 @@ function createWebRootStore(): WebRootStore {
       }
       announcedOpen = false;
       state = CLOSED_STATE;
+      settle(false);
       emit();
       if (afterClose === undefined) {
         if (wasAnnounced) onOpenChange(false);
@@ -998,7 +1025,8 @@ function HoldMenuContentOpen({
   // - a row (reaction, emoji button, action) mounting announces the menu open;
   // - a popover with neither reactions nor an actions list is empty and closes.
   // React Aria builds an actions list's items in a later pass, so a list that turns out empty
-  // can't be told apart here; the stylesheet keeps such a popover invisible instead.
+  // can't be told apart here; the stylesheet keeps such a popover invisible until the present
+  // timeout ends the open.
   const source = openState.source;
   const attachPopover = useCallback(
     (el: HTMLDivElement | null) => {

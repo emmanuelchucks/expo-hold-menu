@@ -25,7 +25,7 @@ import { QUICK_EMOJIS } from "./data";
  * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC), with a Reply that focuses the
  *   modal's composer and a Delete that removes the trigger
  * - Trigger with user `style.transform` (Android inner GroupView container)
- * - Programmatic ref `open()` + global `dismissHoldMenu()`
+ * - Programmatic ref `open()` + global `dismissHoldMenu()`, and what `open()` answers, twice at once
  * - Empty Content silent cancellation
  * - Inner RNGH Gesture.Tap() coexistence
  * - A menu opened only from its own button (`disabled` trigger + `open()`)
@@ -227,6 +227,18 @@ export function LabScreen(): ReactNode {
             <Text style={styles.buttonText}>Open via ref</Text>
           </Pressable>
           <Pressable
+            onPress={() => {
+              setTrail([]);
+              const first = programmaticRef.current?.open();
+              const again = programmaticRef.current?.open();
+              void Promise.all([first, again]).then(([a, b]) => note(`open() gave ${String(a)}, again ${String(b)}`));
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="programmatic-open-twice-btn"
+          >
+            <Text style={styles.buttonText}>Open twice</Text>
+          </Pressable>
+          <Pressable
             onPress={() => void dismissHoldMenu()}
             style={[styles.button, styles.secondaryBtn]}
           >
@@ -276,7 +288,7 @@ export function LabScreen(): ReactNode {
       <View style={[styles.card, { backgroundColor: cardBg }]}>
         <Text style={[styles.heading, { color: textColor }]}>4. Empty Content (silent cancel)</Text>
         <HoldMenu.Root onOpenChange={(open) => setLog(`BUG: empty opened=${open}`)}>
-          <HoldMenu.Trigger>
+          <HoldMenu.Trigger testID="empty-trigger">
             <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
               <Text style={{ color: subColor }}>Hold me — no haptic, no menu</Text>
             </View>

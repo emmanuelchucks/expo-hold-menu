@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Activity, createRef } from "react";
+import { Activity, createRef, use } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   dismissHoldMenu,
@@ -502,5 +502,132 @@ describe("HoldMenu (web)", () => {
     fireEvent.click(screen.getByText("Reply to b"));
     await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
     expect(onSelect).toHaveBeenCalledWith("b");
+  });
+
+  describe("open() answers whether a menu opened", () => {
+    const never = new Promise<never>(() => {});
+    function Suspends(): null {
+      return use(never);
+    }
+    function Row({
+      name,
+      menuRef,
+      onOpenChange,
+      content = "menu",
+    }: {
+      name: string;
+      menuRef: ReturnType<typeof createRef<HoldMenuHandle>>;
+      onOpenChange?: (open: boolean) => void;
+      content?: "menu" | "suspends" | "absent";
+    }) {
+      return (
+        <HoldMenu.Root onOpenChange={onOpenChange} ref={menuRef}>
+          <HoldMenu.Trigger>
+            <span>Row {name}</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content testID={`menu-${name}`}>
+            {content === "suspends" ? <Suspends /> : null}
+            <HoldMenu.Actions>
+              {content === "absent" ? null : (
+                <HoldMenu.Item onSelect={() => {}}>
+                  <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              )}
+            </HoldMenu.Actions>
+          </HoldMenu.Content>
+        </HoldMenu.Root>
+      );
+    }
+    // Starts an open and lets React render it; `answer` is open()'s promise, not yet awaited.
+    const start = async (menuRef: ReturnType<typeof createRef<HoldMenuHandle>>) => {
+      let answer!: Promise<boolean>;
+      await act(async () => {
+        answer = menuRef.current!.open();
+      });
+      return { answer };
+    };
+    const opened = async (menuRef: ReturnType<typeof createRef<HoldMenuHandle>>) => (await start(menuRef)).answer;
+
+    it("true once the menu is on screen, after onOpenChange(true); false over a menu already open, which stays", async () => {
+      const events: string[] = [];
+      const ref = createRef<HoldMenuHandle>();
+      render(<Row menuRef={ref} name="A" onOpenChange={(open) => events.push(`open ${open}`)} />);
+      const { answer } = await start(ref);
+      expect(events).toEqual(["open true"]);
+      expect(await answer.then((yes) => (events.push(`answer ${yes}`), yes))).toBe(true);
+      expect(events).toEqual(["open true", "answer true"]);
+      const popover = screen.getByTestId("menu-A");
+
+      expect(await opened(ref)).toBe(false);
+      expect(screen.getByTestId("menu-A")).toBe(popover);
+      expect(events).toEqual(["open true", "answer true"]);
+    });
+
+    it("false when no menu shows: empty Content, a close before it shows, a newer open, a hidden tab", async () => {
+      const onOpenChange = vi.fn();
+      const empty = createRef<HoldMenuHandle>();
+      const slow = createRef<HoldMenuHandle>();
+      const other = createRef<HoldMenuHandle>();
+      render(
+        <>
+          <HoldMenu.Root onOpenChange={onOpenChange} ref={empty}>
+            <HoldMenu.Trigger>
+              <span>Empty</span>
+            </HoldMenu.Trigger>
+            <HoldMenu.Content>{null}</HoldMenu.Content>
+          </HoldMenu.Root>
+          <Row content="absent" menuRef={slow} name="slow" onOpenChange={onOpenChange} />
+          <Row menuRef={other} name="other" />
+        </>,
+      );
+
+      expect(await opened(empty)).toBe(false);
+
+      const closed = await start(slow);
+      expect(screen.getByTestId("menu-slow")).toBeTruthy();
+      await act(async () => {
+        expect(await dismissHoldMenu()).toBe(true);
+      });
+      expect(await closed.answer).toBe(false);
+
+      const replaced = await start(slow);
+      expect(await opened(other)).toBe(true);
+      expect(await replaced.answer).toBe(false);
+      await act(async () => {
+        await dismissHoldMenu();
+      });
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      try {
+        expect(await opened(other)).toBe(false);
+        expect(screen.queryByTestId("menu-other")).toBeNull();
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("false after native's 1 s when Content is still suspended or every action is absent, and the open ends", async () => {
+      const onOpenChange = vi.fn();
+      const slow = createRef<HoldMenuHandle>();
+      const absent = createRef<HoldMenuHandle>();
+      render(
+        <>
+          <Row content="suspends" menuRef={slow} name="slow" onOpenChange={onOpenChange} />
+          <Row content="absent" menuRef={absent} name="absent" onOpenChange={onOpenChange} />
+        </>,
+      );
+      // React's act waits on the suspended Content, so its answer is in by the time act returns.
+      for (const ref of [slow, absent]) {
+        const at = performance.now();
+        const { answer } = await start(ref);
+        await act(async () => {
+          expect(await answer).toBe(false);
+        });
+        expect(performance.now() - at).toBeGreaterThan(900);
+        expect(document.querySelector("[data-hold-menu-content]")).toBeNull();
+      }
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
   });
 });

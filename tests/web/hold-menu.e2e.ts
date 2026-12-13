@@ -179,6 +179,27 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.getByTestId("lab-log")).toContainText("Picked from button-only menu");
   });
 
+  test("open() answers true once the menu is on screen, and false over the menu it already opened", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("programmatic-open-twice-btn").click();
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(1);
+    await expect(page.getByTestId("lab-trail")).toHaveText(/^ref open@\d+ › open\(\) gave true, again false@\d+$/);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+  });
+
+  test("a menu whose every action is absent ends after native's second, so it can't take the next click", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("empty-trigger").click({ button: "right" });
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(1);
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0, { timeout: 1500 });
+    await page.getByTestId("programmatic-open-btn").click({ timeout: 1000 });
+    await expect(page.locator("[data-hold-menu-content]")).toBeVisible();
+    await expect(page.getByTestId("lab-log")).not.toContainText("BUG");
+  });
+
   test("Escape inside an RN <Modal> closes the hold menu, and the next Escape the modal", async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.getByTestId("tab-lab").click();
