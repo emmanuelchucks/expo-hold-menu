@@ -37,6 +37,7 @@ final class HoldMenuOverlay: UIView {
   private let listShade = UIView()
   /// How the list copy's home maps onto the overlay, without its offset.
   private var listHomeLinear: CGAffineTransform
+  private weak var listHome: UIView?
   private let from: CGRect
   private let sourceClip: CGRect
   /// The press grow the copy starts from, read as the overlay takes over (`open`).
@@ -48,9 +49,18 @@ final class HoldMenuOverlay: UIView {
   private weak var previousAccessibilityElement: AnyObject?
   private weak var sourceAccessibilityElement: UIView?
 
-  private var rootShield: UIView?
-  private var preKeyboardRestingFrame: CGRect?
-  private var preKeyboardRestingClip: CGRect?
+  /// From the `+` until the emoji keyboard is down again, the app's screen as it was then stands in for the app,
+  /// whose layout moves under the keyboard (KeyboardAvoidingView, react-native-keyboard-controller), along with where
+  /// the copy rested in it. The screen and the place are taken together, so they always agree.
+  private struct FrozenScreen {
+    let shield: UIView?
+    let list: UIView
+    let restingFrame: CGRect?
+    let restingClip: CGRect?
+  }
+  private var frozen: FrozenScreen?
+  /// The emoji keyboard is on screen, from its show to its hide's end, however the typing ended: a pick waits for it.
+  private var keyboardUp = false
   private var keyboardHideFallback: DispatchWorkItem?
 
   private let blur = UIVisualEffectView(effect: nil)
@@ -106,8 +116,8 @@ final class HoldMenuOverlay: UIView {
 
   private enum Phase {
     case open
-    case typingEmoji(keyboardShown: Bool)
-    case closing(picked: HoldMenuPick?, keyboardShown: Bool, animationDone: Bool)
+    case typingEmoji
+    case closing(picked: HoldMenuPick?, animationDone: Bool)
     case closed
 
     var isClosingOrClosed: Bool {
@@ -152,6 +162,7 @@ final class HoldMenuOverlay: UIView {
     self.hostWindow = window
     self.picture = picture
     self.listHomeLinear = sourceTransform
+    self.listHome = listHome
     self.from = from
     self.sourceClip = sourceClip
     self.sourceTransform = sourceTransform
@@ -1043,18 +1054,12 @@ final class HoldMenuOverlay: UIView {
 
   func close(picked: HoldMenuPick?, fade: Bool = false) {
     guard !phase.isClosingOrClosed else { return }
-    let keyboardShown: Bool
-    if case .typingEmoji(let shown) = phase {
-      keyboardShown = shown
-    } else {
-      keyboardShown = false
-    }
-    phase = .closing(picked: picked, keyboardShown: keyboardShown, animationDone: false)
+    phase = .closing(picked: picked, animationDone: false)
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
-    if keyboardShown {
+    if keyboardUp {
       let fallback = DispatchWorkItem { [weak self] in
-        guard let self, case .closing(let picked, true, let animationDone) = self.phase else { return }
-        self.phase = .closing(picked: picked, keyboardShown: false, animationDone: animationDone)
+        guard let self, self.keyboardUp else { return }
+        self.keyboardUp = false
         self.handBackIfReady()
       }
       keyboardHideFallback = fallback
@@ -1063,9 +1068,9 @@ final class HoldMenuOverlay: UIView {
 
     resetStretchState()
 
-    // If the emoji keyboard was opened, fly home to the pre-keyboard frame frozen inside `rootShield`.
-    let rawResting = preKeyboardRestingFrame ?? restingFrame?()
-    let rawClip = preKeyboardRestingClip ?? restingClip?()
+    // While the emoji keyboard's frozen screen stands in for the app, home is where the copy rested in it.
+    let rawResting = frozen?.restingFrame ?? restingFrame?()
+    let rawClip = frozen?.restingClip ?? restingClip?()
     // Reduce Motion or not, UIKit flies its preview back home (26.5 probe, `a-rm-*`); only the menu fades.
     let back = fade ? nil : rawResting.map { convert($0, to: stage) }
     let closeClip = rawClip.map { convert($0, to: stage) } ?? convert(sourceClip, to: stage)
@@ -1074,7 +1079,7 @@ final class HoldMenuOverlay: UIView {
     let copyEnd = canFlyBack ? (back ?? target) : target
     // A copy that fades where it rests (recycled row, rotation) isn't under the list's clip.
     let endClip = canFlyBack ? closeClip : stage.bounds
-    if !canFlyBack && rootShield == nil { onRevealSource?() }
+    if !canFlyBack && frozen == nil { onRevealSource?() }
 
     let glass = Self.hasGlass
     // UIKit returns its preview inside the source's superview, so what clips the source clips it from the first frame
@@ -1125,8 +1130,8 @@ final class HoldMenuOverlay: UIView {
       }
     }
     let closeCompletion: (Bool) -> Void = { _ in
-      if case .closing(let picked, let kbdShown, _) = self.phase {
-        self.phase = .closing(picked: picked, keyboardShown: kbdShown, animationDone: true)
+      if case .closing(let picked, _) = self.phase {
+        self.phase = .closing(picked: picked, animationDone: true)
       }
       self.handBackIfReady()
     }
@@ -1198,16 +1203,15 @@ final class HoldMenuOverlay: UIView {
   }
 
   private func handBackIfReady() {
-    guard case .closing(let picked, false, true) = phase else { return }
+    guard case .closing(let picked, true) = phase, !keyboardUp else { return }
     keyboardHideFallback?.cancel()
     keyboardHideFallback = nil
     phase = .closed
     stopFrames()
-    // Reveal the live source and remove the overlay (along with any root shield) in the same commit.
+    // Reveal the live source and remove the overlay (along with any frozen screen) in the same commit.
     onRevealSource?()
     listCopy.removeFromSuperview()
-    rootShield?.removeFromSuperview()
-    rootShield = nil
+    frozen = nil
     removeFromSuperview()
     if let restoreTarget = previousAccessibilityElement ?? sourceAccessibilityElement {
       UIAccessibility.post(notification: .layoutChanged, argument: restoreTarget)
@@ -1221,8 +1225,7 @@ final class HoldMenuOverlay: UIView {
     stopFrames()
     phase = .closed
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
-    rootShield?.removeFromSuperview()
-    rootShield = nil
+    frozen = nil
     layer.removeAllAnimations()
     listCopy.removeFromSuperview()
     removeFromSuperview()
@@ -1249,7 +1252,7 @@ final class HoldMenuOverlay: UIView {
     let picked: HoldMenuPick?
     switch phase {
     case .closed: return
-    case .closing(let chosen, _, _): picked = chosen
+    case .closing(let chosen, _): picked = chosen
     case .open, .typingEmoji: picked = nil
     }
     removeNow()
@@ -1570,13 +1573,14 @@ final class HoldMenuOverlay: UIView {
 
   // MARK: - Native Emoji Keyboard with Root-Snapshot Shield
 
-  private func installRootShieldIfNeeded() {
-    guard rootShield == nil, let hostView else { return }
+  private func freeze() {
+    guard let hostView else { return }
     // Freeze the app's screen behind the overlay before the keyboard rises, so KeyboardAvoidingView or
     // react-native-keyboard-controller shifts stay hidden (also over a React Native <Modal>). The screen
     // is the host's subview that holds the trigger.
     var appScreen = sourceAccessibilityElement
     while let view = appScreen, view.superview !== hostView { appScreen = view.superview }
+    let resting = (frame: restingFrame?(), clip: restingClip?())
     // The copy in the list moves over the shield, into the list's window there, before the screen is frozen. Still
     // fading out of the lift (an early `+` on 26+), it's done fading at once, and the screen is frozen as it is
     // once it's gone, so the shield never holds it.
@@ -1585,36 +1589,51 @@ final class HoldMenuOverlay: UIView {
     follows.alpha = 1
     listCopy.layer.removeAllAnimations()
     listCopy.alpha = 0
-    let frozenList = UIView(frame: preKeyboardRestingClip ?? sourceClip)
+    let frozenList = UIView(frame: resting.clip ?? sourceClip)
     frozenList.bounds.origin = frozenList.frame.origin
     frozenList.clipsToBounds = true
     frozenList.isUserInteractionEnabled = false
     frozenList.addSubview(listCopy)
     listHomeLinear = .identity
+    var shield: UIView?
     if let appScreen, let snap = appScreen.snapshotView(afterScreenUpdates: listCopyDrawn) {
       snap.frame = convert(appScreen.bounds, from: appScreen)
       snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       snap.isUserInteractionEnabled = false
       insertSubview(snap, at: 0)
-      rootShield = snap
+      shield = snap
     }
-    insertSubview(frozenList, at: rootShield == nil ? 0 : 1)
+    insertSubview(frozenList, at: shield == nil ? 0 : 1)
+    frozen = FrozenScreen(shield: shield, list: frozenList, restingFrame: resting.frame, restingClip: resting.clip)
+  }
+
+  /// The emoji keyboard is down with the menu still open: the live screen shows again, and the copy in the list goes
+  /// back to the trigger's view, so a later `+` freezes the screen as it is then.
+  private func thaw() {
+    guard let frozen else { return }
+    self.frozen = nil
+    frozen.shield?.removeFromSuperview()
+    frozen.list.removeFromSuperview()
+    listHome?.addSubview(listCopy)
+    listHomeLinear = sourceTransform
   }
 
   private func startTypingEmoji() {
     guard case .open = phase else { return }
-    phase = .typingEmoji(keyboardShown: false)
-    preKeyboardRestingFrame = restingFrame?()
-    preKeyboardRestingClip = restingClip?()
-    installRootShieldIfNeeded()
+    phase = .typingEmoji
+    // `+` again while the keyboard is still going down: the screen frozen for it still stands in for the app.
+    if frozen == nil { freeze() }
     spring(0.18, damping: 1) { self.panel.alpha = 0 }
     panel.isUserInteractionEnabled = false
     anyEmoji.becomeFirstResponder()
   }
 
+  /// Typing ended without a pick (the iPad's keyboard key, a hardware keyboard, the responder taken): the menu is
+  /// open again, and the frozen screen stays until the keyboard is down.
   private func stopTypingEmoji() {
     guard phase.isTypingEmoji else { return }
     phase = .open
+    if !keyboardUp { thaw() }
     panel.isUserInteractionEnabled = true
     spring(0.18, damping: 1) {
       self.panel.alpha = 1
@@ -1623,19 +1642,16 @@ final class HoldMenuOverlay: UIView {
   }
 
   @objc private func keyboardShows(_ note: Notification) {
-    guard anyEmoji.isFirstResponder, phase.isTypingEmoji else { return }
-    phase = .typingEmoji(keyboardShown: true)
+    guard anyEmoji.isFirstResponder else { return }
+    keyboardUp = true
   }
 
   @objc private func keyboardHid(_ note: Notification) {
+    keyboardUp = false
     switch phase {
-    case .typingEmoji(true):
-      phase = .typingEmoji(keyboardShown: false)
-    case .closing(let picked, true, let animationDone):
-      phase = .closing(picked: picked, keyboardShown: false, animationDone: animationDone)
-      handBackIfReady()
-    default:
-      break
+    case .open: thaw()
+    case .closing: handBackIfReady()
+    case .typingEmoji, .closed: break
     }
   }
 
