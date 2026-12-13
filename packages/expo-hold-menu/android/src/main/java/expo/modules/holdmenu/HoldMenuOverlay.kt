@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -136,10 +137,12 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class EmojiSheetState { NONE, UP, GOING }
 
@@ -175,6 +178,42 @@ private sealed interface OverlayItem {
 
   data class Action(val actionIndex: Int, val disabled: Boolean) : OverlayItem {
     override val id: String get() = "action:$actionIndex"
+  }
+}
+
+/**
+ * Waits for the renderer to draw the frame being made now, so a spring starts where its first frame is shown, as the
+ * platform's own motion does: started before, a first frame slow to draw (a draw's first use since install) put the first
+ * frame seen 55% into a tall lift. Each spring has its own, so one never starts on another's frame.
+ */
+@RequiresApi(29)
+private class FirstFrame(private val observer: ViewTreeObserver) : Runnable {
+  private val drawn = CompletableDeferred<Unit>()
+
+  init {
+    observer.registerFrameCommitCallback(this)
+  }
+
+  override fun run() {
+    drawn.complete(Unit)
+  }
+
+  /** At most [CAP_MS]: a draw can end without one (its surface gone mid-draw, as at Home), and a commit isn't reported. */
+  suspend fun await() {
+    try {
+      withTimeoutOrNull(CAP_MS) { drawn.await() }
+    } finally {
+      cancel()
+    }
+  }
+
+  fun cancel() {
+    if (observer.isAlive) observer.unregisterFrameCommitCallback(this)
+  }
+
+  private companion object {
+    // Three frames at 60 Hz. A first draw slower than that (66 ms on a phone) moves the spring on by the rest only.
+    const val CAP_MS = 50L
   }
 }
 
@@ -317,6 +356,9 @@ class HoldMenuOverlay(
   private var sourceClip by mutableStateOf(sourceClip)
   private var closing by mutableStateOf(false)
   private var handedOff by mutableStateOf(false)
+  // Each spring's wait for the frame that shows its first state to be drawn, while there is one.
+  private var openDrawn: FirstFrame? = null
+  private var closeDrawn: FirstFrame? = null
   private var emojiSheet by mutableStateOf(EmojiSheetState.NONE)
   private var frozenClosingLift = 0f
   private var highlighted by mutableStateOf<String?>(null)
@@ -413,6 +455,7 @@ class HoldMenuOverlay(
           hostFrame.alpha = 1f
           ready()
           handedOff = true
+          openDrawn = firstFrame()
         }
         return true
       }
@@ -428,6 +471,17 @@ class HoldMenuOverlay(
     hostFrame.addOnAttachStateChangeListener(onDetach)
     hostFrame.viewTreeObserver.addOnTouchModeChangeListener(touchModeListener)
     background.forEach { it.hide() }
+  }
+
+  /**
+   * The wait for the frame being made now to be drawn, where a spring starts; none where nothing would draw it soon (the
+   * window hidden, the screen off or dozing), under reduced motion (no spring), or in a window drawn in software, which
+   * reports no commits.
+   */
+  private fun firstFrame(): FirstFrame? {
+    val drawn = Build.VERSION.SDK_INT >= 29 && !reduceMotion && hostFrame.isHardwareAccelerated &&
+      hostFrame.windowVisibility == View.VISIBLE && hostFrame.screenOn() && hostFrame.viewTreeObserver.isAlive
+    return if (drawn) FirstFrame(hostFrame.viewTreeObserver) else null
   }
 
   private fun clearPreDrawListener() {
@@ -470,7 +524,12 @@ class HoldMenuOverlay(
     // A close nobody can watch ends at once: the menu isn't shown yet, or its window isn't visible (Home, the screen
     // off), where the window's frame clock, which runs the animation, has stopped. Its pick and its report never wait
     // for the app to come back.
-    if (!handedOff || hostFrame.windowVisibility != View.VISIBLE) finish()
+    if (!handedOff || hostFrame.windowVisibility != View.VISIBLE) {
+      finish()
+      return
+    }
+    // A copy not lifted yet has nowhere to go back from, so its close has no first frame to wait for.
+    if (progress.value > 0f) closeDrawn = firstFrame()?.also { hostFrame.invalidate() }
   }
 
   /** Takes the overlay down at once for a trigger that's going, without reporting a close; it does nothing after that. */
@@ -480,6 +539,8 @@ class HoldMenuOverlay(
     if (removed) return
     removed = true
     clearPreDrawListener()
+    openDrawn?.cancel()
+    closeDrawn?.cancel()
     detachListener?.let { hostFrame.removeOnAttachStateChangeListener(it) }
     detachListener = null
     if (hostFrame.viewTreeObserver.isAlive) hostFrame.viewTreeObserver.removeOnTouchModeChangeListener(touchModeListener)
@@ -668,8 +729,9 @@ class HoldMenuOverlay(
         val following = launch {
           while (true) withFrameNanos { followTrigger() }
         }
-        // Opens on the hand-off itself, not on the recomposition it schedules a frame later.
+        // Opens on the hand-off frame once it's drawn, not on the recomposition it schedules a frame later.
         snapshotFlow { handedOff }.first { it }
+        openDrawn?.await()
         if (reduceMotion) {
           progress.snapTo(1f)
         } else {
@@ -682,6 +744,7 @@ class HoldMenuOverlay(
         if (reduceMotion) {
           progress.snapTo(0f)
         } else {
+          closeDrawn?.await()
           progress.animateTo(0f, closeMotion)
         }
         // Wait for the emoji sheet to leave the screen, not for its spring to settle: the last

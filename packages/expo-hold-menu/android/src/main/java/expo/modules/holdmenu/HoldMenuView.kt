@@ -400,13 +400,6 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   /**
-   * The screen is on for the user: not off, dozing (an always-on display), or fading out after the power key, which the
-   * window hears of (focus, screen state) only once the fade has ended, up to 0.8 s later.
-   */
-  private fun screenOn(): Boolean =
-    (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive && display?.state != Display.STATE_OFF
-
-  /**
    * A hold starts only in a window that's the user's: attached, visible, on a screen that's on, and, unless a touch on
    * it is what started the hold (a long press, or a secondary click in a split-screen pane not yet focused), focused.
    * Otherwise, an `open()` or a screen reader's long press that arrives once Home, the power key, the notification
@@ -1038,3 +1031,10 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     internal const val ABOVE_WINDOW_Z = 100_000f
   }
 }
+
+/**
+ * The screen is on for the user: not off, dozing (an always-on display), or fading out after the power key, which the
+ * window hears of (focus, screen state) only once the fade has ended, up to 0.8 s later.
+ */
+internal fun View.screenOn(): Boolean =
+  (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive && display?.state != Display.STATE_OFF
