@@ -1,7 +1,7 @@
 {
   "name": "expo-hold-menu",
   "version": "0.1.0",
-  "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3), and Web (React Aria) long-press hold menu for React Native and Expo — zero private OS APIs.",
+  "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3) and Web (React Aria) long-press hold menu for React Native and Expo, built from scratch on public APIs.",
   "license": "MIT",
   "author": "Emmanuel Chucks",
   "homepage": "https://github.com/emmanuelchucks/expo-hold-menu#readme",
@@ -56,11 +56,10 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "prepack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.cpSync('../../'+f,f,{recursive:true})\" && pnpm build"
+    "prepack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.cpSync('../../'+f,f,{recursive:true})\" && pnpm build",
+    "postpack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.rmSync(f,{recursive:true,force:true})\""
   },
   "dependencies": {
-    "react-aria": "^3.53.1",
-    "react-aria-components": "^1.22.1",
     "sf-symbols-typescript": "^2.1.0"
   },
   "peerDependencies": {
@@ -68,6 +67,8 @@
     "expo-modules-core": "*",
     "expo-symbols": ">=56.0.0",
     "react": ">=19.2.0",
+    "react-aria": "^3.53.1",
+    "react-aria-components": "^1.22.1",
     "react-dom": ">=19.2.0",
     "react-native": ">=0.85.0",
     "react-native-web": ">=0.19.0"
@@ -77,6 +78,12 @@
       "optional": true
     },
     "expo-symbols": {
+      "optional": true
+    },
+    "react-aria": {
+      "optional": true
+    },
+    "react-aria-components": {
       "optional": true
     },
     "react-dom": {
@@ -92,6 +99,8 @@
     "expo-modules-core": "*",
     "expo-symbols": "~58.0.5",
     "react": "19.3.0",
+    "react-aria": "^3.53.1",
+    "react-aria-components": "^1.22.1",
     "react-native": "0.88.1"
   }
 }

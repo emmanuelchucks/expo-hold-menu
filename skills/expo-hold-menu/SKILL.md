@@ -91,3 +91,4 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - Only one menu is open at a time; opening another ends the open one at once (its pick and `onOpenChange(false)` first). Don't track or close the previous menu yourself.
 - Don't reach for Expo UI's or Zeego's context menu for this: the system menus they wrap can't put a reaction bar beside a lifted custom preview on one press without private APIs.
 - Requires React 19.2+, React Native 0.85+, Expo SDK 56+, iOS 16.4+ (SDK 56's default), and a dev build (not Expo Go) on native.
+- On Web, install `react-aria-components` and `react-aria` together with `react-dom` and `react-native-web` (`npx expo install react-dom react-native-web react-aria-components react-aria`); iOS and Android apps don't need them.

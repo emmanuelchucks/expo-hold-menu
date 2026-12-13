@@ -16,9 +16,15 @@ Expo UI's and Zeego's context menus wrap the system menus: `UIContextMenuInterac
 pnpm add expo-hold-menu
 ```
 
-Requires a development build (not Expo Go) on iOS and Android, plus React 19.2+ / React Native 0.85+ / Expo SDK 56+ (CI builds the example on the floor, Expo SDK 56 / React Native 0.85 / React 19.2, and on Expo SDK 58 / React Native 0.88 / React 19.3).
+It needs a development build (not Expo Go) on iOS and Android, React 19.2+, React Native 0.85+ and Expo SDK 56+, and an iOS deployment target of 16.4 or later, which is SDK 56's default (a bare React Native app sets it in its Podfile). CI builds the example on that floor (Expo SDK 56, React Native 0.85, React 19.2) and on Expo SDK 58 (React Native 0.88, React 19.3).
 
-No provider, no config plugin and no theme setup. The one optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router (bare React Native apps without `expo` also need its peer `expo-font`).
+On Web the menu is built on React Aria, so a Web app installs it next to React Native Web. Add `react-aria-components` and `react-aria` together so they stay on the same release:
+
+```bash
+npx expo install react-dom react-native-web react-aria-components react-aria
+```
+
+An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router (bare React Native apps without `expo` also need its peer `expo-font`).
 
 ## Usage
 
@@ -139,7 +145,7 @@ Both parts require `accessibilityLabel`: the button shows only an icon, so a scr
 
 ### Opening it yourself
 
-`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `false` when no menu opens, as on Android while the app is in the background, the screen is off or going off (always-on display included), or the notification shade, a dialog or a `<Modal>` is over the trigger's window.
+`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `true` once the open has begun, `false` when the trigger can't begin one: when it isn't in a window or its menu is already opening or open, and on Android also while the app is in the background, the screen is off or going off (always-on display included), or the notification shade, a dialog or a `<Modal>` is over the trigger's window. `onOpenChange(true)` tells you when the menu is on screen.
 
 ## Behaviour
 
