@@ -214,6 +214,8 @@ class HoldMenuOverlay(
   private val composeView = ComposeView(context)
   private val hostFrame = object : FrameLayout(context), HoldFrame {
     init {
+      // Never a TalkBack stop itself, also once emptied while it holds a Back key's release; its items are.
+      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
       isFocusable = true
       isFocusableInTouchMode = true
       // Drawn over, and taking the touches of, any view the app raised in the window.

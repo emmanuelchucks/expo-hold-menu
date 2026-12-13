@@ -449,7 +449,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       // React Native's `Keyboard.dismiss()` do, so the text field the keyboard was up for isn't focused again.
       focusBefore = FocusBefore(
         a11y = host?.let { findAccessibilityFocusedView(it.container) },
-        input = rootView.findFocus()?.takeUnless { keyboardUp && it.onCheckIsTextEditor() },
+        // Not a previous menu's own frame, still holding a key's release: it's about to go.
+        input = rootView.findFocus()?.takeUnless { (keyboardUp && it.onCheckIsTextEditor()) || it is HoldFrame },
         byKeyboard = !isInTouchMode,
       ),
     )
@@ -572,7 +573,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
           // Cancelled too: that's the system taking the Back to handle itself (Android 16 with predictive back sends
           // the window a cancelled release for every Back press) or the window losing focus, never Back given up.
-          KeyEvent.ACTION_UP -> endWait(token)
+          // Only a key that went down here: the release of one held from before (a previous menu closed on it) is
+          // swallowed, not this hold's to end.
+          KeyEvent.ACTION_UP -> if (waitingFor(token)?.backKeyDown == true) endWait(token)
         }
         return true
       }
