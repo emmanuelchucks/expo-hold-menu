@@ -1155,9 +1155,11 @@ final class HoldMenuOverlay: UIView {
       }, completion: closeCompletion)
       // 18.5's blur is gone by the time its preview is halfway home, before the copy above everything fades, so the
       // copy in the list never shows through it blurred (ios-clip, 12-13).
-      let motion = (picture.layer.animationKeys() ?? []).lazy
-        .compactMap { self.picture.layer.animation(forKey: $0) as? CASpringAnimation }
-        .first { $0.keyPath == "position" }
+      // The close's spring, on whatever the return moves: the copy's position, or only its transform when its centre
+      // is already home (every earlier animation was stopped above, so any spring here is the close's).
+      let motion = [picture, listCopy, lifted, follows].lazy
+        .flatMap { view in (view.layer.animationKeys() ?? []).compactMap { view.layer.animation(forKey: $0) as? CASpringAnimation } }
+        .first
       UIView.animate(
         withDuration: motion.map(Self.halfway) ?? Self.closeDuration / 2,
         delay: 0,
@@ -1234,7 +1236,8 @@ final class HoldMenuOverlay: UIView {
       return
     }
     listCopy.removeFromSuperview()
-    Self.stopWhereShown(follows.layer)
+    // Everything the return moves stops where it's drawn, so nothing flies on onto the item the row now shows.
+    for view in [lifted, follows, copyShade, copyClipHost, picture] { Self.stopWhereShown(view.layer) }
     UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
       self.follows.alpha = 0
     }
