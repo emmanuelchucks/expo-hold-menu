@@ -2,7 +2,9 @@
 // grid over the screen. Every touch must land on something that acts (an emoji, a row, the dismiss behind) or on a
 // drawn surface (the glass or the panel's material), never on a view that swallows it and leaves the menu open.
 // An emoji or a row must be where the touch is on screen (mid-spring, not where it will rest), and an emoji only
-// once it's drawn. Prints one line per moment and "PASS" or "FAIL", then exits 0 or 1. Built and run by `run.sh`.
+// once it's drawn. Then the `+` emoji keyboard is put away without a pick and Reply picked while it goes down: the
+// pick must be handed back only once the keyboard is down. Prints one line per check and "PASS" or "FAIL", then
+// exits 0 or 1. Built and run by `run.sh`.
 import UIKit
 
 @main
@@ -75,10 +77,68 @@ final class OverlayTouchTest {
 
   private func runCase(_ index: Int) {
     guard index < cases.count else {
+      runKeyboardCase()
+      return
+    }
+    let test = cases[index]
+    let (overlay, source) = present(test, moreEmoji: .moreReactions(.init(accessibilityLabel: "More", testID: nil)))
+    overlay.onClosed = { _ in source.removeFromSuperview() }
+    self.overlay = overlay
+    let opened = CACurrentMediaTime()
+    overlay.open(pressed: .identity, shadow: 0)
+    for moment in moments {
+      DispatchQueue.main.asyncAfter(deadline: .now() + moment) { [self] in
+        check(test.name, at: CACurrentMediaTime() - opened, atRest: moment == moments.last)
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (moments.last ?? 0) + 0.2) { [self] in
+      overlay.removeNow()
+      source.removeFromSuperview()
+      runCase(index + 1)
+    }
+  }
+
+  /// The `+` emoji keyboard put away without a pick (the iPad's keyboard key, a hardware keyboard, the responder taken
+  /// by the app), then Reply picked at once, while the keyboard is still going down.
+  private func runKeyboardCase() {
+    // Observed before the overlay is, so it hears that the keyboard is down before the overlay does.
+    var keyboardDown = false
+    let hid = NotificationCenter.default.addObserver(
+      forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main
+    ) { _ in keyboardDown = true }
+    let (overlay, source) = present(cases[0], moreEmoji: .emojiKeyboard(.init(accessibilityLabel: "More", testID: nil)))
+    let shown = NotificationCenter.default.addObserver(
+      forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+    ) { [self] _ in
+      window.endEditing(true)
+      control("Reply", in: overlay)?.sendActions(for: .touchUpInside)
+    }
+    func end(_ line: String, failing: Bool) {
+      NotificationCenter.default.removeObserver(shown)
+      NotificationCenter.default.removeObserver(hid)
+      if failing { failed = true }
+      say(line)
       say(failed ? "FAIL" : "PASS")
       exit(failed ? 1 : 0)
     }
-    let test = cases[index]
+    overlay.onClosed = { picked in
+      source.removeFromSuperview()
+      let right = picked == .action(0) && keyboardDown
+      end("emoji keyboard put away, then Reply: \(String(describing: picked)) handed back "
+        + (keyboardDown ? "once the keyboard was down" : "before the keyboard was down"), failing: !right)
+    }
+    overlay.open(pressed: .identity, shadow: 0)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+      control("More", in: overlay)?.sendActions(for: .touchUpInside)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+      end("emoji keyboard: no software keyboard showed (a hardware keyboard is connected?), not run", failing: false)
+    }
+  }
+
+  private func present(
+    _ test: (name: String, frame: CGRect, alignRight: Bool, rows: Int), moreEmoji: HoldMenuOffer.MoreEmoji
+  ) -> (HoldMenuOverlay, UIView) {
     let bounds = host.bounds
     let safe = host.safeAreaInsets
     var frame = test.frame
@@ -106,7 +166,7 @@ final class OverlayTouchTest {
           .init(index: $0.offset, emoji: $0.element, selected: false, accessibilityLabel: $0.element, testID: nil)
         },
         accessibilityLabel: nil,
-        moreEmoji: .moreReactions(.init(accessibilityLabel: "More", testID: nil))
+        moreEmoji: moreEmoji
       )
     )
     let source = UIView(frame: frame)
@@ -116,6 +176,8 @@ final class OverlayTouchTest {
       window: window,
       sourceTraitCollection: host.traitCollection,
       picture: picture,
+      listPicture: UIView(frame: picture.bounds),
+      listHome: source,
       from: frame,
       sourceClip: bounds,
       offer: offer,
@@ -125,21 +187,13 @@ final class OverlayTouchTest {
     )
     overlay.restingFrame = { frame }
     overlay.restingClip = { bounds }
-    overlay.onClosed = { _ in source.removeFromSuperview() }
     host.addSubview(overlay)
-    self.overlay = overlay
-    let opened = CACurrentMediaTime()
-    overlay.open(pressed: .identity, shadow: 0)
-    for moment in moments {
-      DispatchQueue.main.asyncAfter(deadline: .now() + moment) { [self] in
-        check(test.name, at: CACurrentMediaTime() - opened, atRest: moment == moments.last)
-      }
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + (moments.last ?? 0) + 0.2) { [self] in
-      overlay.removeNow()
-      source.removeFromSuperview()
-      runCase(index + 1)
-    }
+    return (overlay, source)
+  }
+
+  private func control(_ label: String, in view: UIView) -> UIControl? {
+    if let control = view as? UIControl, control.accessibilityLabel == label { return control }
+    return view.subviews.lazy.compactMap { self.control(label, in: $0) }.first
   }
 
   /// Hit-tests every 10 pt; a point fails when what it lands on neither acts nor is drawn. At rest, the emoji and

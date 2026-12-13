@@ -208,10 +208,9 @@ final class HoldMenuView: ExpoView {
     case .open(_, let overlay, _):
       cancelActiveRecognizers()
       dropPendingPick = true
-      // The row now shows another item: show it at once rather than when the old item's
-      // menu finishes closing (which may already be flying back and ignore the fade).
+      // The row now shows another item: show it at once, and the old item's copy no longer lands on it.
       content.isHidden = false
-      overlay.close(picked: nil, fade: true)
+      overlay.sourceGone()
     }
   }
 
@@ -574,7 +573,7 @@ final class HoldMenuView: ExpoView {
     let sourceTransform = sourceLinearTransform(to: hostView)
     let sourceClip = computeSourceClipRect(in: hostView)
     let fingerInHost = finger.map { window.convert($0, to: hostView) }
-    guard let picture = Self.capturePicture(of: inner, scale: window.screen.scale) else {
+    guard let (picture, listPicture) = Self.capturePictures(of: inner, scale: window.screen.scale) else {
       abandonHold()
       return
     }
@@ -584,6 +583,8 @@ final class HoldMenuView: ExpoView {
       window: window,
       sourceTraitCollection: traitCollection,
       picture: picture,
+      listPicture: listPicture,
+      listHome: self,
       from: frame,
       sourceClip: sourceClip,
       sourceTransform: sourceTransform,
@@ -647,12 +648,17 @@ final class HoldMenuView: ExpoView {
 
   // MARK: - Bounded Strip Snapshot
 
-  private static func capturePicture(of view: UIView, scale: CGFloat) -> UIView? {
+  /// Two copies of `view`: the overlay's, and the one that returns inside the list. The second is taken from what the
+  /// first one's capture put on screen (no second render), or shares its images.
+  private static func capturePictures(of view: UIView, scale: CGFloat) -> (UIView, UIView)? {
     let size = view.bounds.size
     guard size.width > 0, size.height > 0 else { return nil }
     let pixels: CGFloat = 4096
     if max(size.width, size.height) * scale <= pixels {
-      return view.snapshotView(afterScreenUpdates: true)
+      guard let picture = view.snapshotView(afterScreenUpdates: true),
+        let again = view.snapshotView(afterScreenUpdates: false)
+      else { return nil }
+      return (picture, again)
     }
     // At most four strips of at most 4096 px: a trigger too tall for that at full resolution is drawn at the
     // resolution that fits, since it's shown whole and so that much smaller.
@@ -660,10 +666,12 @@ final class HoldMenuView: ExpoView {
     let stripHeight = ceil(size.height / CGFloat(count))
     let drawScale = min(scale, pixels / stripHeight, pixels / size.width)
     let container = UIView(frame: CGRect(origin: .zero, size: size))
+    let again = UIView(frame: container.frame)
     for index in 0..<count {
       let top = CGFloat(index) * stripHeight
       let part = CGRect(x: 0, y: top, width: size.width, height: min(stripHeight, size.height - top))
       let strip: UIView
+      let stripAgain: UIView
       if drawScale < scale {
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = drawScale
@@ -672,16 +680,20 @@ final class HoldMenuView: ExpoView {
           _ = view.drawHierarchy(in: drawn, afterScreenUpdates: index == 0)
         }
         strip = UIImageView(image: image)
+        stripAgain = UIImageView(image: image)
       } else {
-        guard let snap = view.resizableSnapshotView(from: part, afterScreenUpdates: index == 0, withCapInsets: .zero) else {
-          return nil
-        }
+        guard let snap = view.resizableSnapshotView(from: part, afterScreenUpdates: index == 0, withCapInsets: .zero),
+          let snapAgain = view.resizableSnapshotView(from: part, afterScreenUpdates: false, withCapInsets: .zero)
+        else { return nil }
         strip = snap
+        stripAgain = snapAgain
       }
       strip.frame = part
+      stripAgain.frame = part
       container.addSubview(strip)
+      again.addSubview(stripAgain)
     }
-    return container
+    return (container, again)
   }
 
   // MARK: - Competing Gesture & Touch Cancellation (zero class-name lookups)
