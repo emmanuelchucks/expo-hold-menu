@@ -240,7 +240,6 @@ class HoldMenuSources(
         } else {
           HoldMenuOffer.Reactions(
             items = items,
-            accessibilityLabel = it.label,
             emojiPicker = emojiPicker?.let { view -> HoldMenuOffer.EmojiButton(view.label, view.rowTestID) },
             moreReactions = moreReactions?.let { view -> HoldMenuOffer.EmojiButton(view.label, view.rowTestID) },
           )
@@ -251,7 +250,6 @@ class HoldMenuSources(
         alignRight = (content.align == "end") != rtl,
         rtl = rtl,
         testID = content.rowTestID,
-        actionsAccessibilityLabel = actionsView?.label,
         groups = groups,
         reactions = reactions,
       )

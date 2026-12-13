@@ -60,7 +60,6 @@ data class HoldMenuOffer(
   val alignRight: Boolean,
   val rtl: Boolean,
   val testID: String?,
-  val actionsAccessibilityLabel: String?,
   val groups: List<Group>,
   val reactions: Reactions?,
 ) {
@@ -94,7 +93,6 @@ data class HoldMenuOffer(
 
   data class Reactions(
     val items: List<Reaction>,
-    val accessibilityLabel: String?,
     /** `<HoldMenu.EmojiPicker>`: the system emoji picker sheet. */
     val emojiPicker: EmojiButton?,
     /** `<HoldMenu.MoreReactions>`: the app's own picker. */

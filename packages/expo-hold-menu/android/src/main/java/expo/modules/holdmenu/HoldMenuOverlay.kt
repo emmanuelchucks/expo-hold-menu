@@ -1127,14 +1127,9 @@ class HoldMenuOverlay(
           shadowElevation = BAR_ELEVATION.dp,
           color = resolvedColors.barSurface,
         ) {}
-        Row(
-          Modifier
-            .padding(horizontal = row.inset.toFloat().dp)
-            .let { mod ->
-              val label = reactions.accessibilityLabel
-              if (!label.isNullOrEmpty()) mod.semantics { contentDescription = label } else mod
-            },
-        ) {
+        // No group name from `accessibilityLabel`: Compose has no container title, and a described row is a TalkBack
+        // stop of its own that does nothing.
+        Row(Modifier.padding(horizontal = row.inset.toFloat().dp)) {
           items.forEachIndexed { index, item ->
             val isSelected = item is OverlayItem.Reaction && item.reaction.selected
             val isFocused = highlighted == item.id
@@ -1290,11 +1285,7 @@ class HoldMenuOverlay(
           .width(IntrinsicSize.Max)
           .widthIn(min = MENU_WIDTH.dp)
           .verticalScroll(rememberScrollState())
-          .padding(vertical = 8.dp)
-          .let { mod ->
-            val label = offer.actionsAccessibilityLabel
-            if (!label.isNullOrEmpty()) mod.semantics { contentDescription = label } else mod
-          },
+          .padding(vertical = 8.dp),
       ) {
         offer.groups.forEachIndexed { groupIndex, group ->
           if (groupIndex > 0) {
