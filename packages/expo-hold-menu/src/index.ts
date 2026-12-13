@@ -10,6 +10,7 @@ export type {
   HoldMenuItemIconProps,
   HoldMenuItemProps,
   HoldMenuItemTitleProps,
+  HoldMenuItemTitleText,
   HoldMenuMoreReactionsProps,
   HoldMenuOpenOptions,
   HoldMenuReactionProps,
@@ -19,3 +20,5 @@ export type {
   HoldMenuTriggerRenderProps,
   HoldMenuWebStyleProps,
 } from "./types.js";
+export type { MaterialSymbol } from "./materialSymbolName.js";
+export type { SFSymbol } from "sf-symbols-typescript";
