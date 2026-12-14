@@ -171,13 +171,17 @@ function MessageRow({
                       Pinned
                     </Animated.Text>
                   )}
-                  <Animated.Text
-                    {...glide}
-                    numberOfLines={message.collapsible && !expanded ? 14 : undefined}
-                    style={[styles.body, { color: textColor }]}
-                  >
-                    {message.text}
-                  </Animated.Text>
+                  {/* The text grows inside a clipping view, so Read more reveals its lines just above the
+                      footer as both glide; an animated Text is laid out again at each in-between size, which
+                      showed the new lines for a frame without their gaps. */}
+                  <Animated.View {...glide} style={showcase && styles.bubbleClip}>
+                    <Text
+                      numberOfLines={message.collapsible && !expanded ? 14 : undefined}
+                      style={[styles.body, { color: textColor }]}
+                    >
+                      {message.text}
+                    </Text>
+                  </Animated.View>
                   <Animated.View {...glide} style={styles.footer}>
                     {message.collapsible && (
                       <Pressable
