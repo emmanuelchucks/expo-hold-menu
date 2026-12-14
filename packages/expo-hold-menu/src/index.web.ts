@@ -1,3 +1,5 @@
+"use client";
+
 export { dismissHoldMenu, HoldMenu, useHoldMenu } from "./HoldMenu.web.js";
 export type {
   HoldMenuActionsProps,

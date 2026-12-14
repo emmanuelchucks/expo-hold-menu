@@ -10,7 +10,7 @@ public class HoldMenuModule: Module {
       }
     }
 
-    AsyncFunction("dismiss") { () -> Bool in
+    AsyncFunction("dismiss") { () -> Double in
       MainActor.assumeIsolated { HoldMenuCoordinator.shared.dismissActive() }
     }.runOnQueue(.main)
 
@@ -32,7 +32,7 @@ public class HoldMenuModule: Module {
         MainActor.assumeIsolated { view.openProgrammatically { promise.resolve($0) } }
       }.runOnQueue(.main)
 
-      AsyncFunction("close") { (view: HoldMenuView) -> Bool in
+      AsyncFunction("close") { (view: HoldMenuView) -> Double in
         MainActor.assumeIsolated { view.closeProgrammatically() }
       }.runOnQueue(.main)
     }

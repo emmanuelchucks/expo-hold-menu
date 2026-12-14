@@ -7,18 +7,20 @@ import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
-// A stand-in for the native layer. Like expo-modules-core's adapter, each view is a class
+// A stand-in for the native layer. Like expo's requireNativeView, each view is a class
 // component, so React attaches and detaches its ref the way it does in an app (including
 // under <Activity>). Part views render as host elements so tests can read the tree native sees.
-const { triggers, partProps, mockDismiss } = vi.hoisted(() => ({
+// Native answers `open()`, `close()` and `dismiss()` with the hold's token, 0 for none; tests set what it says.
+const { triggers, partProps, answers, mockDismiss } = vi.hoisted(() => ({
   triggers: [] as Array<{ props: Props; open: number; close: number }>,
   partProps: new Map<Element, Props>(),
-  mockDismiss: vi.fn(async () => true),
+  answers: { open: 0, close: 0 },
+  mockDismiss: vi.fn(async () => 0),
 }));
 
-vi.mock("expo-modules-core", () => ({
+vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ dismiss: mockDismiss }),
-  requireNativeViewManager: (_module: string, name: string) => {
+  requireNativeView: (_module: string, name: string) => {
     if (name === "HoldMenuView") {
       return class NativeTrigger extends Component<Props> {
         record = { props: this.props, open: 0, close: 0 };
@@ -28,11 +30,11 @@ vi.mock("expo-modules-core", () => ({
         }
         open = async () => {
           this.record.open += 1;
-          return true;
+          return answers.open;
         };
         close = async () => {
           this.record.close += 1;
-          return true;
+          return answers.close;
         };
         render() {
           this.record.props = this.props;
@@ -363,8 +365,74 @@ describe("HoldMenu (native)", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
     expect(container.querySelector("[data-open]")?.getAttribute("data-open")).toBe("false");
 
-    await expect(dismissHoldMenu()).resolves.toBe(true);
+    await expect(dismissHoldMenu()).resolves.toBe(false);
     expect(mockDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  // Tokens rise across tests, as native's do across holds, since the store's record of reported holds is module-wide.
+  it("answers open(), close() and dismissHoldMenu() only once the hold's own event has run onOpenChange", async () => {
+    const order: string[] = [];
+    const ref = createRef<HoldMenuHandle>();
+    const { unmount } = render(
+      <HoldMenu.Root onOpenChange={(open) => order.push(`onOpenChange(${open})`)} ref={ref}>
+        <HoldMenu.Trigger>
+          <span />
+        </HoldMenu.Trigger>
+        <Menu />
+      </HoldMenu.Root>,
+    );
+    const answered = (name: string, answer: Promise<boolean>) => answer.then((value) => order.push(`${name} ${value}`));
+    const flush = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    // Native's answer comes first, as Fabric queues the event for its next batch.
+    answers.open = 101;
+    const opening = answered("open", ref.current!.open());
+    hold(101);
+    await flush();
+    expect(order).toEqual([]);
+    nativeEvent("onOpen");
+    await act(() => opening);
+    expect(order).toEqual(["onOpenChange(true)", "open true"]);
+
+    answers.close = 101;
+    const closing = answered("close", ref.current!.close());
+    await flush();
+    expect(order).toHaveLength(2);
+    nativeEvent("onClose");
+    await act(() => closing);
+    expect(order.slice(2)).toEqual(["onOpenChange(false)", "close true"]);
+
+    // The event first: the answer finds it already run.
+    hold(102);
+    nativeEvent("onOpen");
+    nativeEvent("onClose");
+    answers.close = 102;
+    await expect(ref.current!.close()).resolves.toBe(true);
+
+    answers.close = 0;
+    await expect(ref.current!.close()).resolves.toBe(false);
+
+    hold(103);
+    nativeEvent("onOpen");
+    mockDismiss.mockResolvedValueOnce(103);
+    const dismissing = answered("dismiss", dismissHoldMenu());
+    await flush();
+    expect(order.at(-1)).toBe("onOpenChange(true)");
+    nativeEvent("onClose");
+    await act(() => dismissing);
+    expect(order.slice(-2)).toEqual(["onOpenChange(false)", "dismiss true"]);
+
+    // A row unmounted mid-close never gets its `onClose`; its ref cleanup reports the close instead.
+    hold(104);
+    nativeEvent("onOpen");
+    answers.close = 104;
+    const unmounting = answered("close", ref.current!.close());
+    await flush();
+    unmount();
+    await act(() => unmounting);
+    expect(order.slice(-2)).toEqual(["onOpenChange(false)", "close true"]);
+    answers.open = 0;
+    answers.close = 0;
   });
 
   it("passes disabled to the native trigger and still forwards the app's own open()", async () => {

@@ -8,10 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "react-native": path.resolve(import.meta.dirname, "tests/react/react-native-stub.ts"),
-      "expo-modules-core": path.resolve(
-        import.meta.dirname,
-        "tests/react/expo-modules-core-stub.ts",
-      ),
+      expo: path.resolve(import.meta.dirname, "tests/react/expo-stub.ts"),
     },
   },
   test: {

@@ -24,7 +24,7 @@ On Web the menu is built on React Aria, so a Web app installs it next to React N
 npx expo install react-dom react-native-web react-aria-components react-aria
 ```
 
-An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router (bare React Native apps without `expo` also need its peer `expo-font`).
+An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The only required peers are React, React Native and `expo`, which a bare React Native app adds with `npx install-expo-modules`. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router.
 
 ## Usage
 
@@ -104,7 +104,7 @@ Single entry point: `expo-hold-menu`.
 
 - `HoldMenu`: the parts (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `EmojiPicker`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
 - `useHoldMenu()`: `{ isOpen, open, close }` inside a `HoldMenu.Root` (the `Trigger` render function and the `Root` ref give the same)
-- `dismissHoldMenu()`: closes whichever menu is open
+- `dismissHoldMenu()`: closes whichever menu is open, and resolves as `close()` does
 
 ### Parts
 
@@ -117,10 +117,10 @@ Single entry point: `expo-hold-menu`.
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | The label defaults to the emoji, which screen readers name in the user's language. |
 | `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | The emoji button that opens the system emoji picker (see below). |
 | `HoldMenu.MoreReactions` | `onSelect()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | The emoji button that opens your own picker (see below). |
-| `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Direct `Item` children coalesce into one group. |
-| `HoldMenu.Group` | `className?`, `style?` | The platform draws the separator between groups. |
+| `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Each run of `Item`s placed straight in it is a group of its own. |
+| `HoldMenu.Group` | `className?`, `style?` | Each platform draws a line between groups. A group with no items is left out. |
 | `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` runs after the menu has closed and any keyboard is down, so it can focus a composer. |
-| `HoldMenu.ItemTitle` | `children` (text), `className?`, `style?` | Required inside `Item`. Plain text, since iOS and Android draw it natively. |
+| `HoldMenu.ItemTitle` | `children` (text), `className?`, `style?` | Required, directly inside `Item`: it's the row's text, its screen-reader name and, on Web, what typing a letter jumps to. Without it the row is blank and development logs a warning. Plain text, since iOS and Android draw it natively. |
 | `HoldMenu.ItemIcon` | `sf?` (SF Symbol), `md?` (Material Symbol), `children?` (Web node), `className?`, `style?` | Each platform draws its own symbol set, tinted to match the row. Directional `md` symbols such as `reply` flip in right-to-left layouts. |
 
 Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`, `EmojiPicker` and `MoreReactions` in `Reactions`, and so on); a misplaced part throws an error naming where it belongs.
@@ -145,7 +145,9 @@ Both parts require `accessibilityLabel`: the button shows only an icon, so a scr
 
 ### Opening it yourself
 
-`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `true` once the menu is on screen, and `false` if no menu opens: when the trigger's screen isn't the one the user sees (the app is in the background, the screen is off, or a `<Modal>`, an alert, a dialog or the notification shade is over it), when this trigger's menu is already opening or open, or when the hold ends before its menu shows (its `Content` has nothing to show or hasn't mounted within a second, or a touch, Back or another menu ends it). On Web that's a hidden tab, a trigger that isn't drawn (`display: none`, as on a screen that isn't showing), or a modal dialog drawn over the trigger: one marked `aria-modal`, as React Native Web's `<Modal>` marks itself.
+`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `true` once the menu is on screen and `onOpenChange(true)` has run, and `false` if no menu opens: when the trigger's screen isn't the one the user sees (the app is in the background, the screen is off, or a `<Modal>`, an alert, a dialog or the notification shade is over it), when this trigger's menu is already opening or open, or when the hold ends before its menu shows (its `Content` has nothing to show or hasn't mounted within a second, or a touch, Back or another menu ends it). On Web that's a hidden tab, a trigger that isn't drawn (`display: none`, as on a screen that isn't showing), or a modal dialog drawn over the trigger: one marked `aria-modal`, as React Native Web's `<Modal>` marks itself.
+
+`close()` resolves `true` once the menu is gone and `onOpenChange(false)` has run, after a pick already made in it. A close already under way (a tap outside, a pick) counts, and `close()` resolves when it ends. It resolves `false` when no menu was on screen; a hold whose menu hasn't shown yet ends, and its `open()` resolves `false`. `dismissHoldMenu()` does the same for whichever menu is open.
 
 ## Behaviour
 

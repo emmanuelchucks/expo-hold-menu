@@ -1,10 +1,11 @@
 import type { ComponentType, ReactNode, Ref } from "react";
 import type { ViewProps } from "react-native";
-import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
 
+/** Native answers with the hold's token: the menu that opened, or that is closing. 0 when there's none. */
 export interface NativeHoldMenuHandle {
-  open: () => Promise<boolean>;
-  close: () => Promise<boolean>;
+  open: () => Promise<number>;
+  close: () => Promise<number>;
 }
 
 interface NativeHoldMenuViewProps extends ViewProps {
@@ -73,10 +74,10 @@ interface NativeParts {
   >;
 }
 
-const nativeModule = requireOptionalNativeModule<{ dismiss: () => Promise<boolean> }>("HoldMenu");
+const nativeModule = requireOptionalNativeModule<{ dismiss: () => Promise<number> }>("HoldMenu");
 
 function view<P extends object>(name: string): ComponentType<P> {
-  return requireNativeViewManager<P>("HoldMenu", name);
+  return requireNativeView<P>("HoldMenu", name);
 }
 
 /** `null` where the native module isn't linked (for example Expo Go): children render plainly. */
@@ -104,6 +105,6 @@ if (__DEV__ && nativeModule === null) {
   );
 }
 
-export function dismissNativeHoldMenu(): Promise<boolean> {
-  return nativeModule === null ? Promise.resolve(false) : nativeModule.dismiss();
+export function dismissNativeHoldMenu(): Promise<number> {
+  return nativeModule === null ? Promise.resolve(0) : nativeModule.dismiss();
 }

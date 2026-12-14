@@ -32,9 +32,9 @@ final class HoldMenuCoordinator {
     activeToken = 0
   }
 
-  /// Closes whichever menu is currently open or pending.
-  func dismissActive() -> Bool {
-    guard let owner = activeOwner else { return false }
+  /// Closes whichever menu is currently open or pending; the token of a menu it closes, else 0.
+  func dismissActive() -> Double {
+    guard let owner = activeOwner else { return 0 }
     return owner.closeProgrammatically()
   }
 }

@@ -141,14 +141,14 @@ struct HoldMenuSources {
   }
 }
 
-extension HoldMenuOffer {
-  static func from(content: HoldMenuContentView, rtl: Bool) -> (HoldMenuOffer, HoldMenuSources) {
+extension HoldMenuSources {
+  static func read(content: HoldMenuContentView, rtl: Bool) -> (HoldMenuOffer, HoldMenuSources) {
     var sources = HoldMenuSources()
 
-    func action(_ item: HoldMenuItemView) -> Action {
+    func action(_ item: HoldMenuItemView) -> HoldMenuOffer.Action {
       let index = sources.actions.count
       sources.actions.append(item)
-      return Action(
+      return HoldMenuOffer.Action(
         index: index,
         title: item.parts(HoldMenuItemTitleView.self).first?.text ?? "",
         icon: item.parts(HoldMenuItemIconView.self).first?.sfSymbol,
@@ -159,27 +159,27 @@ extension HoldMenuOffer {
     }
 
     let actionsView = content.parts(HoldMenuActionsView.self).first
-    var groups: [Group] = []
-    var loose: [Action] = []
+    var groups: [HoldMenuOffer.Group] = []
+    var loose: [HoldMenuOffer.Action] = []
     for child in actionsView?.childParts ?? [] {
       if let item = child as? HoldMenuItemView {
         loose.append(action(item))
       } else if let group = child as? HoldMenuGroupView {
         if !loose.isEmpty {
-          groups.append(Group(items: loose))
+          groups.append(HoldMenuOffer.Group(items: loose))
           loose = []
         }
         let items = group.parts(HoldMenuItemView.self).map(action)
-        if !items.isEmpty { groups.append(Group(items: items)) }
+        if !items.isEmpty { groups.append(HoldMenuOffer.Group(items: items)) }
       }
     }
-    if !loose.isEmpty { groups.append(Group(items: loose)) }
+    if !loose.isEmpty { groups.append(HoldMenuOffer.Group(items: loose)) }
 
-    var reactions: Reactions?
+    var reactions: HoldMenuOffer.Reactions?
     if let bar = content.parts(HoldMenuReactionsView.self).first {
       let items = bar.parts(HoldMenuReactionView.self).enumerated().map { index, view in
         sources.reactions.append(view)
-        return Reaction(
+        return HoldMenuOffer.Reaction(
           index: index,
           emoji: view.emoji,
           selected: view.selected,
@@ -189,12 +189,12 @@ extension HoldMenuOffer {
       }
       sources.emojiPicker = bar.parts(HoldMenuEmojiPickerView.self).first
       sources.moreReactions = bar.parts(HoldMenuMoreReactionsView.self).first
-      let moreEmoji = MoreEmoji.resolve(
-        emojiPicker: sources.emojiPicker.map { EmojiButton(accessibilityLabel: $0.label, testID: $0.rowTestID) },
-        moreReactions: sources.moreReactions.map { EmojiButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
+      let moreEmoji = HoldMenuOffer.MoreEmoji.resolve(
+        emojiPicker: sources.emojiPicker.map { HoldMenuOffer.EmojiButton(accessibilityLabel: $0.label, testID: $0.rowTestID) },
+        moreReactions: sources.moreReactions.map { HoldMenuOffer.EmojiButton(accessibilityLabel: $0.label, testID: $0.rowTestID) }
       )
       if !items.isEmpty || moreEmoji != nil {
-        reactions = Reactions(items: items, accessibilityLabel: bar.label, moreEmoji: moreEmoji)
+        reactions = HoldMenuOffer.Reactions(items: items, accessibilityLabel: bar.label, moreEmoji: moreEmoji)
       }
     }
 

@@ -174,9 +174,46 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
 
     await page.getByTestId("button-only-open").click();
-    await expect(page.locator("[data-hold-menu-item]")).toContainText("Forward");
-    await page.locator("[data-hold-menu-item]").click();
+    const forward = page.locator("[data-hold-menu-item]", { hasText: "Forward" });
+    await expect(forward).toBeVisible();
+    await forward.click();
     await expect(page.getByTestId("lab-log")).toContainText("Picked from button-only menu");
+  });
+
+  test("typing a letter moves focus to the next action that starts with it", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.locator("[data-hold-menu-trigger]").first().focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByTestId("action-reply")).toBeFocused();
+    await page.keyboard.press("d");
+    await expect(page.getByTestId("action-delete")).toBeFocused();
+    await page.waitForTimeout(1100);
+    await page.keyboard.press("p");
+    await expect(page.getByTestId("action-pin")).toBeFocused();
+    await page.keyboard.press("Escape");
+  });
+
+  test("draws a line between groups as native does: items straight in the list are a group of their own", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    // Each row of the action list: its first title, and whether a line is drawn above it.
+    const rows = () =>
+      page.locator("[data-hold-menu-actions] > *").evaluateAll((els) =>
+        els.map((el) => {
+          const line = getComputedStyle(el, "::before");
+          const title = el.querySelector("[data-hold-menu-item-title]")?.textContent ?? "";
+          return `${line.content !== "none" && line.height === "1px" ? "line, " : ""}${title}`;
+        }),
+      );
+
+    await page.locator("[data-hold-menu-trigger]").first().focus();
+    await page.keyboard.press("Shift+F10");
+    expect(await rows()).toEqual(["Reply", "line, Delete"]);
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("button-only-open").click();
+    await expect(page.getByTestId("button-only-delete")).toBeVisible();
+    expect(await rows()).toEqual(["Forward", "line, Copy link", "line, Delete"]);
   });
 
   test("open() answers true once the menu is on screen, and false over the menu it already opened", async ({ page }) => {
@@ -187,6 +224,18 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.getByTestId("lab-trail")).toHaveText(/^ref open@\d+ › open\(\) gave true, again false@\d+$/);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+  });
+
+  test("close() answers true once the menu is gone and onOpenChange(false) has run, false with no menu", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page.getByTestId("programmatic-close-btn").click();
+    await expect(page.getByTestId("lab-trail")).toHaveText(
+      /^ref open@\d+ › open\(\) true@\d+ › ref closed@\d+ › close\(\) true@\d+ › close\(\) mid-close false@\d+ › close\(\) after false@\d+$/,
+    );
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+    await page.getByTestId("dismiss-btn").click();
+    await expect(page.getByTestId("lab-trail")).toHaveText(/^dismissHoldMenu\(\) false@\d+$/);
   });
 
   test("open() under React Native's <Modal> opens no menu over it and says false", async ({ page }) => {

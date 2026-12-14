@@ -99,8 +99,8 @@ final class HoldMenuView: ExpoView {
     let hardTimeout: DispatchWorkItem
     /// The window was the key window as the hold began, so another window taking that (an alert) ends it.
     let keyWindow: Bool
-    /// `open()`'s answer: `true` once the menu is on screen, `false` when the hold ends without one.
-    let opened: ((Bool) -> Void)?
+    /// `open()`'s answer: the hold's token once its menu is on screen, 0 when the hold ends without one.
+    let opened: ((Double) -> Void)?
   }
 
   private enum Stage {
@@ -245,7 +245,7 @@ final class HoldMenuView: ExpoView {
     stage = .resting
     releaseCoordinator()
     onClose([:])
-    wait?.opened?(false)
+    wait?.opened?(0)
   }
 
   /// A hold that ended before its menu opened: a grown trigger goes back as it does when the
@@ -402,30 +402,32 @@ final class HoldMenuView: ExpoView {
 
   // MARK: - Public Imperative Entrypoints
 
-  /// `opened` is called once: `true` as the menu shows (with `onOpen`), `false` if no menu opens.
-  func openProgrammatically(_ opened: @escaping (Bool) -> Void) {
+  /// `opened` is called once: with the hold's token as the menu shows (after `onOpen`), 0 if no menu opens.
+  func openProgrammatically(_ opened: @escaping (Double) -> Void) {
     if !begin(finger: nil, touched: false, touchRecognizers: [], opened: opened) {
-      opened(false)
+      opened(0)
     }
   }
 
-  /// Not animated, the menu is gone and its close reported (after a pick already made) on return.
-  func closeProgrammatically(animated: Bool = true) -> Bool {
+  /// Ends a press or a hold, or closes the menu. Returns the token of the menu it closes, or of one already closing,
+  /// whose `onClose` then ends it (JS waits for that); 0 when no menu was on screen. Not animated, the menu is gone and
+  /// its close reported (after a pick already made) on return.
+  func closeProgrammatically(animated: Bool = true) -> Double {
     switch stage {
     case .resting:
-      guard hold.isHolding else { return false }
-      cancelActiveRecognizers()
-      return true
+      if hold.isHolding { cancelActiveRecognizers() }
+      return 0
     case .waiting:
       abandonHold()
-      return true
+      return 0
     case .open(let overlay, _):
+      let token = Double(coordinatorToken ?? 0)
       if animated {
         overlay.close(picked: nil)
       } else {
         overlay.finish()
       }
-      return true
+      return token
     }
   }
 
@@ -448,7 +450,7 @@ final class HoldMenuView: ExpoView {
     finger: CGPoint?,
     touched: Bool,
     touchRecognizers: [UIGestureRecognizer],
-    opened: ((Bool) -> Void)? = nil
+    opened: ((Double) -> Void)? = nil
   ) -> Bool {
     guard case .resting = stage, let window, showsToUser(in: window), touched || window.isKeyWindow else { return false }
     let token = HoldMenuCoordinator.shared.acquire(owner: self)
@@ -581,7 +583,7 @@ final class HoldMenuView: ExpoView {
     }
     let hostView = resolveHostView(in: window)
     let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-    let (offer, sources) = HoldMenuOffer.from(content: menuContent, rtl: rtl)
+    let (offer, sources) = HoldMenuSources.read(content: menuContent, rtl: rtl)
     if offer.isEmpty {
       abandonHold()
       return
@@ -639,7 +641,7 @@ final class HoldMenuView: ExpoView {
     stage = .open(overlay: overlay, sources: sources)
     overlay.open(pressed: pressed, shadow: pressShadow)
     onOpen([:])
-    wait.opened?(true)
+    wait.opened?(Double(wait.token))
   }
 
   private func overlayClosed(_ picked: HoldMenuPick?) {

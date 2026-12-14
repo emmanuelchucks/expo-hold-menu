@@ -17,9 +17,9 @@ vi.mock("react-native", async () => ({
   Platform: { OS: "android" },
 }));
 
-vi.mock("expo-modules-core", () => ({
+vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ dismiss: async () => true }),
-  requireNativeViewManager: (_module: string, name: string) =>
+  requireNativeView: (_module: string, name: string) =>
     class NativeView extends Component<Props> {
       open = async () => true;
       close = async () => true;

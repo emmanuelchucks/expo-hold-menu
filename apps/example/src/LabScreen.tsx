@@ -25,10 +25,12 @@ import { QUICK_EMOJIS } from "./data";
  * - HoldMenu inside a React Native <Modal> (Android Back + iOS modal VC), with a Reply that focuses the
  *   modal's composer and a Delete that removes the trigger
  * - Trigger with user `style.transform` (Android inner GroupView container)
- * - Programmatic ref `open()` + global `dismissHoldMenu()`, and what `open()` answers, twice at once
+ * - Programmatic ref `open()` + global `dismissHoldMenu()`, and what `open()` answers, twice at once; `close()` twice
+ *   during one close and once after, each logged against `onOpenChange(false)`
  * - Empty Content silent cancellation
  * - Inner RNGH Gesture.Tap() coexistence
- * - A menu opened only from its own button (`disabled` trigger + `open()`)
+ * - A menu opened only from its own button (`disabled` trigger + `open()`), with items straight in its list on both
+ *   sides of a group (a line between each)
  * - A newer open replacing a menu that's open, or closing with a pick (on the screen and inside the <Modal>)
  * - What the Modal's menu and the actions-only menu told the app (open, pick, close), in order with the time
  * - A Modal that closes by itself
@@ -239,8 +241,28 @@ export function LabScreen(): ReactNode {
             <Text style={styles.buttonText}>Open twice</Text>
           </Pressable>
           <Pressable
-            onPress={() => void dismissHoldMenu()}
+            onPress={async () => {
+              setTrail([]);
+              const menu = programmaticRef.current;
+              note(`open() ${String(await menu?.open())}`);
+              const first = menu?.close().then((closed) => note(`close() ${String(closed)}`));
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              const again = menu?.close().then((closed) => note(`close() mid-close ${String(closed)}`));
+              await Promise.all([first, again]);
+              note(`close() after ${String(await menu?.close())}`);
+            }}
             style={[styles.button, styles.secondaryBtn]}
+            testID="programmatic-close-btn"
+          >
+            <Text style={styles.buttonText}>Open, close twice</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setTrail([]);
+              void dismissHoldMenu().then((closed) => note(`dismissHoldMenu() ${String(closed)}`));
+            }}
+            style={[styles.button, styles.secondaryBtn]}
+            testID="dismiss-btn"
           >
             <Text style={styles.buttonText}>dismissHoldMenu()</Text>
           </Pressable>
@@ -317,6 +339,17 @@ export function LabScreen(): ReactNode {
                 <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward">
                   ➜
                 </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+              <HoldMenu.Group>
+                <HoldMenu.Item onSelect={() => setLog("Picked Copy link")} testID="button-only-copy">
+                  <HoldMenu.ItemTitle>Copy link</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+                <HoldMenu.Item onSelect={() => setLog("Picked Pin")}>
+                  <HoldMenu.ItemTitle>Pin</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              </HoldMenu.Group>
+              <HoldMenu.Item destructive onSelect={() => setLog("Picked Delete")} testID="button-only-delete">
+                <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
               </HoldMenu.Item>
             </HoldMenu.Actions>
           </HoldMenu.Content>
