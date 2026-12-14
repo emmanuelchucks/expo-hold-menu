@@ -150,6 +150,11 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   /** The touch the trigger is taking, as of its last event, in any stage; null once it's lifted. */
   private var fingerOnTrigger: MotionEvent? = null
+  /**
+   * The hold took the touch from React Native ([grab]) and its end hasn't been reported yet. React Native's pointer
+   * events (`JSPointerDispatcher`) drop every later event on the surface until a native gesture is reported ended.
+   */
+  private var touchTaken = false
   private var coordinatorToken: Long? = null
   private var hideSourceForOverlay = false
 
@@ -182,11 +187,17 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    */
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     val taken = takeTouch(event)
+    val lifted = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
     fingerOnTrigger?.recycle()
     fingerOnTrigger = when {
-      event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL -> null
+      lifted -> null
       event.actionMasked == MotionEvent.ACTION_DOWN && !taken -> null
       else -> MotionEvent.obtain(event)
+    }
+    // A touch ends here however the menu went (a view removed mid-touch is sent a cancel first, as is an ancestor).
+    if (lifted && touchTaken) {
+      touchTaken = false
+      NativeGestureUtil.notifyNativeGestureEnded(this, event)
     }
     return taken
   }
@@ -271,6 +282,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun grab(event: MotionEvent) {
     parent?.requestDisallowInterceptTouchEvent(true)
     NativeGestureUtil.notifyNativeGestureStarted(this, event)
+    touchTaken = true
     val cancel = MotionEvent.obtain(event)
     cancel.action = MotionEvent.ACTION_CANCEL
     super.dispatchTouchEvent(cancel)
