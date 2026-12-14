@@ -236,13 +236,14 @@ interface WebRootStore {
   openAt: (anchor: Anchor, source: OpenSource, answer?: (opened: boolean) => void) => void;
   showOpen: () => void;
   cancelOpening: () => void;
-  close: (afterClose?: () => void) => Promise<boolean>;
+  close: () => Promise<boolean>;
   closeSync: (afterClose?: () => void) => boolean;
 }
 
 let activeWebStore: WebRootStore | null = null;
-// A closed menu's pick waiting for the next task; a newer open runs it first, so it lands before.
-let landing: (() => void) | null = null;
+// A closed menu's pick waiting for the next task; a newer open runs it first, so it lands before. Until it has
+// landed and its `onOpenChange(false)` has run, that menu's close is under way, and `close()` waits for it.
+let landing: { store: WebRootStore; land: () => void; landed: Promise<void> } | null = null;
 
 // Rendered with React 19's `<style href precedence>`, which dedupes it and works with SSR.
 // `@layer base` keeps these defaults below app styles, including Tailwind's components and utilities.
@@ -586,7 +587,7 @@ function createWebRootStore(): WebRootStore {
     // A pick still waiting to land runs first, so the open sees what it did. One open at a time on a trigger, as on
     // native; the app's own `open()` also needs the user to see it (a touch, a click or a key is on it already).
     openAt: (anchor, source, answer) => {
-      landing?.();
+      landing?.land();
       if (state.phase !== "closed" || (source === "programmatic" && !seen(anchor))) {
         answer?.(false);
         return;
@@ -653,20 +654,39 @@ function createWebRootStore(): WebRootStore {
       }
       // A pick runs on the next task, after the popover has unmounted, then the close is
       // reported, as on native.
+      let resolve = () => {};
+      const landed = new Promise<void>((done) => {
+        resolve = done;
+      });
       const land = () => {
-        if (landing !== land) return;
+        if (landing?.land !== land) return;
         landing = null;
         try {
           afterClose();
         } finally {
-          if (wasOpen) onOpenChange(false);
+          try {
+            if (wasOpen) onOpenChange(false);
+          } finally {
+            resolve();
+          }
         }
       };
-      landing = land;
+      landing = { store, land, landed };
       setTimeout(land, 0);
       return true;
     },
-    close: async (afterClose) => store.closeSync(afterClose),
+    // `true` once a menu that was showing is gone and `onOpenChange(false)` has run, as native's: at once for an open
+    // menu, or once a pick already made has landed. `false` when no menu was showing, ending one still opening.
+    close: async () => {
+      if (state.phase === "opening") {
+        store.closeSync();
+        return false;
+      }
+      if (state.phase === "open") return store.closeSync();
+      if (landing?.store !== store) return false;
+      await landing.landed;
+      return true;
+    },
   };
 
   return store;
@@ -787,8 +807,7 @@ const returnFalse = () => false;
 const closeStore = (store: WebRootStore) => () => store.close();
 
 export async function dismissHoldMenu(): Promise<boolean> {
-  if (activeWebStore === null) return false;
-  return activeWebStore.close();
+  return (activeWebStore ?? landing?.store)?.close() ?? false;
 }
 
 // MARK: - Compound Parts

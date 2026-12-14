@@ -37,6 +37,46 @@ import {
 } from "./materialSymbol.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
+// Native answers `open()` and `close()` with the hold's token as soon as it knows, but the hold's `onOpen` and
+// `onClose` reach JS later: Fabric queues view events for its next batch, while a promise settles at once. So an
+// answer waits here until its event has run, and `onOpenChange` has run before `open()` or `close()` resolves.
+// Tokens rise across all triggers, and native reports a hold's close before the next hold starts.
+let openedThrough = 0;
+let closedThrough = 0;
+const waiting = new Set<() => void>();
+
+function reported(opened: number, closed: number) {
+  openedThrough = Math.max(openedThrough, opened);
+  closedThrough = Math.max(closedThrough, closed);
+  for (const check of waiting) check();
+}
+
+function until(done: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!done()) return;
+      waiting.delete(check);
+      resolve();
+    };
+    waiting.add(check);
+    check();
+  });
+}
+
+async function openAnswer(answer: Promise<number>): Promise<boolean> {
+  const token = await answer;
+  if (token === 0) return false;
+  await until(() => openedThrough >= token || closedThrough >= token);
+  return true;
+}
+
+async function closeAnswer(answer: Promise<number>): Promise<boolean> {
+  const token = await answer;
+  if (token === 0) return false;
+  await until(() => closedThrough >= token);
+  return true;
+}
+
 // Native owns the menu; this store only mirrors its events so `Content` mounts while a hold
 // is live and `isOpen` readers re-render, without re-rendering the Root's subtree.
 function createRootStore() {
@@ -52,10 +92,15 @@ function createRootStore() {
   // so `onOpenChange` fires only on real open/closed transitions.
   const closed = () => {
     const wasOpen = isOpen;
+    const token = holdToken;
     holdToken = null;
     isOpen = false;
     emit();
-    if (wasOpen) onOpenChange(false);
+    try {
+      if (wasOpen) onOpenChange(false);
+    } finally {
+      if (token !== null) reported(0, token);
+    }
   };
 
   return {
@@ -79,7 +124,11 @@ function createRootStore() {
       if (isOpen) return;
       isOpen = true;
       emit();
-      onOpenChange(true);
+      try {
+        onOpenChange(true);
+      } finally {
+        if (holdToken !== null) reported(holdToken, 0);
+      }
     },
     closed,
     // Stable ref callback. Its cleanup runs on unmount and when an `<Activity>` hides the
@@ -91,12 +140,12 @@ function createRootStore() {
       return () => {
         if (handle === next) handle = null;
         if (holdToken === null && !isOpen) return;
-        next?.close().catch(() => false);
+        next?.close().catch(() => 0);
         closed();
       };
     },
-    open: (): Promise<boolean> => (handle === null ? Promise.resolve(false) : handle.open()),
-    close: (): Promise<boolean> => (handle === null ? Promise.resolve(false) : handle.close()),
+    open: (): Promise<boolean> => (handle === null ? Promise.resolve(false) : openAnswer(handle.open())),
+    close: (): Promise<boolean> => (handle === null ? Promise.resolve(false) : closeAnswer(handle.close())),
   };
 }
 
@@ -134,7 +183,7 @@ export function useHoldMenu(): HoldMenuContextValue {
 }
 
 export function dismissHoldMenu(): Promise<boolean> {
-  return dismissNativeHoldMenu();
+  return closeAnswer(dismissNativeHoldMenu());
 }
 
 // MARK: - Parts

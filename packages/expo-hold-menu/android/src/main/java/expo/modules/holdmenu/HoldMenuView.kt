@@ -96,8 +96,8 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       var keyboardCap: Runnable?,
       val hardTimeout: Runnable,
       val focusBefore: FocusBefore,
-      /** `open()`'s answer: `true` once the menu is on screen, `false` when the hold ends without one. */
-      val opened: ((Boolean) -> Unit)?,
+      /** `open()`'s answer: the hold's token once its menu is on screen, 0 when the hold ends without one. */
+      val opened: ((Double) -> Unit)?,
     ) : Stage {
       var shield: View? = null
       var backCallback: OnBackPressedCallback? = null
@@ -121,7 +121,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       val sources: HoldMenuSources,
       var fingerDown: Boolean,
       /** `open()`'s answer, until the menu is on screen. */
-      var opened: ((Boolean) -> Unit)?,
+      var opened: ((Double) -> Unit)?,
     ) : Stage {
       var shown = false
     }
@@ -279,9 +279,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
 
   // MARK: - Imperative Entrypoints
 
-  /** [opened] is called once: `true` as the menu shows (with `onOpen`), `false` if no menu opens. */
-  fun openProgrammatically(opened: (Boolean) -> Unit) {
-    if (!beginUnderFinger(opened)) opened(false)
+  /** [opened] is called once: with the hold's token as the menu shows (after `onOpen`), 0 if no menu opens. */
+  fun openProgrammatically(opened: (Double) -> Unit) {
+    if (!beginUnderFinger(opened)) opened(0.0)
   }
 
   /**
@@ -289,25 +289,30 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * long press is off (`disabled`) or the finger has moved too far for one: the menu takes the touch from what's under
    * it, so the finger's lift never reaches the trigger's own `Pressable`s.
    */
-  private fun beginUnderFinger(opened: ((Boolean) -> Unit)? = null): Boolean {
+  private fun beginUnderFinger(opened: ((Double) -> Unit)? = null): Boolean {
     val finger = fingerOnTrigger
     return begin(finger = finger?.let { it.rawX to it.rawY }, grabEvent = finger, opened = opened)
   }
 
-  /** Not animated, the menu is gone and its close reported (after a pick already made) on return. */
-  fun closeProgrammatically(animated: Boolean = true): Boolean = when (val now = stage) {
-    is Stage.Resting -> false
+  /**
+   * Ends a press or a hold, or closes the menu. Returns the token of the menu it closes, or of one already closing,
+   * whose `onClose` then ends it (JS waits for that); 0 when no menu was on screen. Not animated, the menu is gone and
+   * its close reported (after a pick already made) on return.
+   */
+  fun closeProgrammatically(animated: Boolean = true): Double = when (val now = stage) {
+    is Stage.Resting -> 0.0
     is Stage.Pressing -> {
       stopPressing(now)
-      true
+      0.0
     }
     is Stage.Waiting -> {
       resetToResting()
-      true
+      0.0
     }
     is Stage.Open -> {
+      val token = if (now.shown) now.holdToken.toDouble() else 0.0
       if (animated) now.overlay.close(null) else now.overlay.finish()
-      true
+      token
     }
   }
 
@@ -402,7 +407,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     stage = Stage.Resting
     releaseCoordinator()
     onClose(emptyMap())
-    opened?.invoke(false)
+    opened?.invoke(0.0)
   }
 
   private fun releaseCoordinator() {
@@ -419,7 +424,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
    * shade, a dialog or a `<Modal>` has taken the window would open a menu behind them: no focus or screen change would
    * come after it to end the hold.
    */
-  private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?, opened: ((Boolean) -> Unit)? = null): Boolean {
+  private fun begin(finger: Pair<Float, Float>?, grabEvent: MotionEvent?, opened: ((Double) -> Unit)? = null): Boolean {
     if (stage is Stage.Waiting || stage is Stage.Open || !isAttachedToWindow || windowVisibility != View.VISIBLE ||
       !isShown || !screenOn() || (grabEvent == null && !hasWindowFocus())
     ) {
@@ -695,7 +700,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
             open.shown = true
             setSourceHidden(true)
             onOpen(emptyMap())
-            open.opened?.invoke(true)
+            open.opened?.invoke(expectedToken.toDouble())
             open.opened = null
           }
         },
@@ -744,7 +749,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     releaseCoordinator()
     if (deliver && picked != null) open?.sources?.deliver(picked)
     onClose(emptyMap())
-    open?.opened?.invoke(false)
+    open?.opened?.invoke(0.0)
   }
 
   /**

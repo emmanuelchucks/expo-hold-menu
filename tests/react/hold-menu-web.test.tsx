@@ -328,6 +328,46 @@ describe("HoldMenu (web)", () => {
     expect(events).toEqual(["B 👍", "B closed", "A open"]);
   });
 
+  it("close() and dismissHoldMenu() answer true once the menu is gone and onOpenChange(false) has run, false with none", async () => {
+    const events: string[] = [];
+    const ref = createRef<HoldMenuHandle>();
+    render(
+      <HoldMenu.Root onOpenChange={(open) => events.push(open ? "open" : "closed")} ref={ref}>
+        <HoldMenu.Trigger>
+          <span>Row</span>
+        </HoldMenu.Trigger>
+        <HoldMenu.Content testID="menu">
+          <HoldMenu.Reactions>
+            <HoldMenu.Reaction emoji="👍" onSelect={() => events.push("👍")} testID="like" />
+          </HoldMenu.Reactions>
+        </HoldMenu.Content>
+      </HoldMenu.Root>,
+    );
+    const answered = (name: string, answer: Promise<boolean>) =>
+      answer.then((value) => (events.push(`${name} ${value}`), value));
+
+    await act(async () => {
+      await ref.current!.open();
+      expect(await answered("close", ref.current!.close())).toBe(true);
+    });
+    expect(events).toEqual(["open", "closed", "close true"]);
+    expect(screen.queryByTestId("menu")).toBeNull();
+
+    // A close already under way, a pick landing on the next task: both wait for it.
+    events.length = 0;
+    await act(async () => {
+      await ref.current!.open();
+      fireEvent.click(screen.getByTestId("like"));
+      await Promise.all([answered("close", ref.current!.close()), answered("dismiss", dismissHoldMenu())]);
+    });
+    expect(events).toEqual(["open", "👍", "closed", "close true", "dismiss true"]);
+
+    await act(async () => {
+      expect(await ref.current!.close()).toBe(false);
+      expect(await dismissHoldMenu()).toBe(false);
+    });
+  });
+
   it("opens light or dark from the OS on a page that declares neither, and from a .dark marker over the OS", async () => {
     const menuRef = createRef<HoldMenuHandle>();
     render(
@@ -626,9 +666,10 @@ describe("HoldMenu (web)", () => {
 
       expect(await opened(empty)).toBe(false);
 
+      // Ending an open that hasn't shown closes no menu.
       const closed = await start(slow);
       await act(async () => {
-        expect(await dismissHoldMenu()).toBe(true);
+        expect(await dismissHoldMenu()).toBe(false);
       });
       expect(await closed.answer).toBe(false);
 

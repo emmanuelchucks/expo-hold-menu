@@ -29,8 +29,9 @@ object HoldMenuCoordinator {
     activeToken = 0L
   }
 
-  fun dismissActive(): Boolean {
-    val owner = activeOwner?.get() ?: return false
+  /** Closes whichever menu is pressing, waiting or open; the token of a menu it closes, else 0. */
+  fun dismissActive(): Double {
+    val owner = activeOwner?.get() ?: return 0.0
     return owner.closeProgrammatically()
   }
 }

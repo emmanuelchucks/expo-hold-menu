@@ -14,7 +14,12 @@ export interface HoldMenuOpenOptions {
 }
 
 export interface HoldMenuHandle {
+  /** `true` once the menu is on screen and `onOpenChange(true)` has run; `false` if no menu opens. */
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
+  /**
+   * `true` once the menu is gone and `onOpenChange(false)` has run, after any pick made in it (a close already under
+   * way counts); `false` if no menu was on screen.
+   */
   close: () => Promise<boolean>;
 }
 

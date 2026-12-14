@@ -104,7 +104,7 @@ Single entry point: `expo-hold-menu`.
 
 - `HoldMenu`: the parts (`Root`, `Trigger`, `Content`, `Reactions`, `Reaction`, `EmojiPicker`, `MoreReactions`, `Actions`, `Group`, `Item`, `ItemTitle`, `ItemIcon`)
 - `useHoldMenu()`: `{ isOpen, open, close }` inside a `HoldMenu.Root` (the `Trigger` render function and the `Root` ref give the same)
-- `dismissHoldMenu()`: closes whichever menu is open
+- `dismissHoldMenu()`: closes whichever menu is open, and resolves as `close()` does
 
 ### Parts
 
@@ -145,7 +145,9 @@ Both parts require `accessibilityLabel`: the button shows only an icon, so a scr
 
 ### Opening it yourself
 
-`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `true` once the menu is on screen, and `false` if no menu opens: when the trigger's screen isn't the one the user sees (the app is in the background, the screen is off, or a `<Modal>`, an alert, a dialog or the notification shade is over it), when this trigger's menu is already opening or open, or when the hold ends before its menu shows (its `Content` has nothing to show or hasn't mounted within a second, or a touch, Back or another menu ends it). On Web that's a hidden tab, a trigger that isn't drawn (`display: none`, as on a screen that isn't showing), or a modal dialog drawn over the trigger: one marked `aria-modal`, as React Native Web's `<Modal>` marks itself.
+`useHoldMenu().open()`, the `Trigger` render function's `open` and the `Root` ref's `open()` open the menu from your own button, such as a hover pill. On Web, pass `open({ anchorRef })` to anchor the popover to that button; on iOS and Android `anchorRef` is ignored and the menu lifts the trigger. Add `disabled` to the `Trigger` for a menu that opens only from your button. `open()` resolves `true` once the menu is on screen and `onOpenChange(true)` has run, and `false` if no menu opens: when the trigger's screen isn't the one the user sees (the app is in the background, the screen is off, or a `<Modal>`, an alert, a dialog or the notification shade is over it), when this trigger's menu is already opening or open, or when the hold ends before its menu shows (its `Content` has nothing to show or hasn't mounted within a second, or a touch, Back or another menu ends it). On Web that's a hidden tab, a trigger that isn't drawn (`display: none`, as on a screen that isn't showing), or a modal dialog drawn over the trigger: one marked `aria-modal`, as React Native Web's `<Modal>` marks itself.
+
+`close()` resolves `true` once the menu is gone and `onOpenChange(false)` has run, after a pick already made in it. A close already under way (a tap outside, a pick) counts, and `close()` resolves when it ends. It resolves `false` when no menu was on screen; a hold whose menu hasn't shown yet ends, and its `open()` resolves `false`. `dismissHoldMenu()` does the same for whichever menu is open.
 
 ## Behaviour
 
