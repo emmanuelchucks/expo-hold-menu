@@ -7,7 +7,7 @@ import {
   HoldMenu,
   useHoldMenu,
 } from "../../packages/expo-hold-menu/src/HoldMenu.web";
-import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
+import type { HoldMenuHandle, HoldMenuOpenOptions } from "../../packages/expo-hold-menu/src/types";
 
 // React 19's StrictMode mounts, unmounts and remounts every effect and ref callback, as an app in development does.
 configure({ reactStrictMode: true });
@@ -25,6 +25,16 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 };
 
+// jsdom draws nothing. An element shows unless it or one around it is `hidden` or `display: none`, as a browser's
+// `checkVisibility()` says, and what's drawn on top at any point is `drawnOnTop`, the page itself by default.
+Element.prototype.checkVisibility ??= function checkVisibility(this: Element) {
+  const hidden = (at: Element | null): boolean =>
+    at !== null && (at.hasAttribute("hidden") || getComputedStyle(at).display === "none" || hidden(at.parentElement));
+  return !hidden(this);
+};
+let drawnOnTop: Element | null = null;
+document.elementFromPoint = () => drawnOnTop ?? document.body;
+
 let osDark = false;
 window.matchMedia = ((query: string) => ({
   matches: query === "(prefers-color-scheme: dark)" && osDark,
@@ -33,6 +43,7 @@ window.matchMedia = ((query: string) => ({
 describe("HoldMenu (web)", () => {
   afterEach(() => {
     cleanup();
+    drawnOnTop = null;
     osDark = false;
     document.documentElement.className = "";
   });
@@ -509,29 +520,52 @@ describe("HoldMenu (web)", () => {
     function Suspends(): null {
       return use(never);
     }
+    // Content that suspends until `gate.resolve()`.
+    let gate = Promise.withResolvers<void>();
+    function Gated(): null {
+      use(gate.promise);
+      return null;
+    }
+    function Nothing(): null {
+      return null;
+    }
+    type Content = "menu" | "suspends" | "gated" | "absent";
     function Row({
       name,
       menuRef,
       onOpenChange,
       content = "menu",
+      onAgain,
     }: {
       name: string;
       menuRef: ReturnType<typeof createRef<HoldMenuHandle>>;
       onOpenChange?: (open: boolean) => void;
-      content?: "menu" | "suspends" | "absent";
+      content?: Content;
+      onAgain?: () => void;
     }) {
       return (
         <HoldMenu.Root onOpenChange={onOpenChange} ref={menuRef}>
           <HoldMenu.Trigger>
-            <span>Row {name}</span>
+            {({ isOpen }) => <span data-saw-open={String(isOpen)}>Row {name}</span>}
           </HoldMenu.Trigger>
           <HoldMenu.Content testID={`menu-${name}`}>
             {content === "suspends" ? <Suspends /> : null}
+            {content === "gated" ? <Gated /> : null}
             <HoldMenu.Actions>
-              {content === "absent" ? null : (
-                <HoldMenu.Item onSelect={() => {}}>
-                  <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
-                </HoldMenu.Item>
+              {content === "absent" ? (
+                <>
+                  <Nothing />
+                  <HoldMenu.Group>{null}</HoldMenu.Group>
+                </>
+              ) : (
+                <>
+                  <HoldMenu.Item onSelect={() => {}}>
+                    <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+                  </HoldMenu.Item>
+                  <HoldMenu.Item onSelect={() => onAgain?.()} testID={`again-${name}`}>
+                    <HoldMenu.ItemTitle>Again</HoldMenu.ItemTitle>
+                  </HoldMenu.Item>
+                </>
               )}
             </HoldMenu.Actions>
           </HoldMenu.Content>
@@ -539,14 +573,23 @@ describe("HoldMenu (web)", () => {
       );
     }
     // Starts an open and lets React render it; `answer` is open()'s promise, not yet awaited.
-    const start = async (menuRef: ReturnType<typeof createRef<HoldMenuHandle>>) => {
+    const start = async (menuRef: ReturnType<typeof createRef<HoldMenuHandle>>, options?: HoldMenuOpenOptions) => {
       let answer!: Promise<boolean>;
       await act(async () => {
-        answer = menuRef.current!.open();
+        answer = menuRef.current!.open(options);
       });
       return { answer };
     };
     const opened = async (menuRef: ReturnType<typeof createRef<HoldMenuHandle>>) => (await start(menuRef)).answer;
+    // Settles within `ms`, or says it didn't.
+    const within = (answer: Promise<boolean>, ms: number) =>
+      Promise.race([answer, new Promise<"unsettled">((resolve) => setTimeout(() => resolve("unsettled"), ms))]);
+    const modalOver = () => {
+      const modal = document.body.appendChild(document.createElement("div"));
+      modal.setAttribute("aria-modal", "true");
+      drawnOnTop = modal.appendChild(document.createElement("div"));
+      return modal;
+    };
 
     it("true once the menu is on screen, after onOpenChange(true); false over a menu already open, which stays", async () => {
       const events: string[] = [];
@@ -576,7 +619,7 @@ describe("HoldMenu (web)", () => {
             </HoldMenu.Trigger>
             <HoldMenu.Content>{null}</HoldMenu.Content>
           </HoldMenu.Root>
-          <Row content="absent" menuRef={slow} name="slow" onOpenChange={onOpenChange} />
+          <Row content="suspends" menuRef={slow} name="slow" onOpenChange={onOpenChange} />
           <Row menuRef={other} name="other" />
         </>,
       );
@@ -584,7 +627,6 @@ describe("HoldMenu (web)", () => {
       expect(await opened(empty)).toBe(false);
 
       const closed = await start(slow);
-      expect(screen.getByTestId("menu-slow")).toBeTruthy();
       await act(async () => {
         expect(await dismissHoldMenu()).toBe(true);
       });
@@ -598,8 +640,7 @@ describe("HoldMenu (web)", () => {
       });
       expect(onOpenChange).not.toHaveBeenCalled();
 
-      const modal = document.body.appendChild(document.createElement("div"));
-      modal.setAttribute("aria-modal", "true");
+      const modal = modalOver();
       try {
         expect(await opened(other)).toBe(false);
         expect(screen.queryByTestId("menu-other")).toBeNull();
@@ -616,40 +657,235 @@ describe("HoldMenu (web)", () => {
       }
     });
 
-    it("true for a trigger inside the topmost modal dialog", async () => {
+    it("goes by the modal drawn over the trigger: not a closed or hidden one, nor one the page puts later but draws under it", async () => {
       const ref = createRef<HoldMenuHandle>();
       render(
-        <>
-          <div aria-modal="true" />
-          <div aria-modal="true">
-            <Row menuRef={ref} name="A" />
-          </div>
-        </>,
+        <div aria-modal="true">
+          <Row menuRef={ref} name="A" />
+        </div>,
       );
-      expect(await opened(ref)).toBe(true);
+      const hidden = [
+        Object.assign(document.createElement("dialog"), { ariaModal: "true" }),
+        Object.assign(document.createElement("div"), { ariaModal: "true", hidden: true }),
+        Object.assign(document.createElement("div"), { ariaModal: "true" }),
+      ];
+      hidden[2].style.display = "none";
+      for (const el of hidden) {
+        el.setAttribute("aria-modal", "true");
+        document.body.append(el);
+      }
+      try {
+        expect(await opened(ref)).toBe(true);
+        await act(async () => {
+          await dismissHoldMenu();
+        });
+
+        // Later in the page, drawn under the trigger's own modal.
+        const under = document.body.appendChild(document.createElement("div"));
+        under.setAttribute("aria-modal", "true");
+        drawnOnTop = screen.getByText("Row A");
+        expect(await opened(ref)).toBe(true);
+        await act(async () => {
+          await dismissHoldMenu();
+        });
+
+        // Drawn over it, wherever it is in the page.
+        const over = document.createElement("div");
+        over.setAttribute("aria-modal", "true");
+        document.body.prepend(over);
+        drawnOnTop = over;
+        expect(await opened(ref)).toBe(false);
+      } finally {
+        for (const el of document.body.querySelectorAll(":scope > [aria-modal]")) el.remove();
+      }
     });
 
-    it("false after native's 1 s when Content is still suspended or every action is absent, and the open ends", async () => {
+    it("false, changing nothing, for a trigger that's gone or can't be seen, even with an anchor that can", async () => {
+      const events: string[] = [];
+      const shown = createRef<HoldMenuHandle>();
+      const tab = createRef<HoldMenuHandle>();
+      const gone = createRef<HoldMenuHandle>();
+      const pill = createRef<HTMLButtonElement>();
+      const note = (name: string) => (open: boolean) => events.push(`${name} ${open}`);
+      const page = (goneToo: boolean, activity: "visible" | "hidden") => (
+        <>
+          <button ref={pill} type="button">
+            Pill
+          </button>
+          <Row menuRef={shown} name="shown" onOpenChange={note("shown")} />
+          <div style={{ display: "none" }}>
+            <Row menuRef={tab} name="tab" onOpenChange={note("tab")} />
+          </div>
+          <Activity mode={activity}>
+            {goneToo ? <Row menuRef={gone} name="gone" onOpenChange={note("gone")} /> : null}
+          </Activity>
+        </>
+      );
+      const { rerender } = render(page(true, "visible"));
+      expect(await opened(shown)).toBe(true);
+
+      expect(await (await start(tab, { anchorRef: pill })).answer).toBe(false);
+
+      const openGone = gone.current!.open;
+      rerender(page(true, "hidden"));
+      expect(await (await start({ current: { open: openGone, close: async () => false } }, { anchorRef: pill })).answer).toBe(false);
+      rerender(page(false, "visible"));
+      expect(await (await start({ current: { open: openGone, close: async () => false } }, { anchorRef: pill })).answer).toBe(false);
+
+      // Native's second passes with the first menu still open, and nothing more said.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+      });
+      expect(screen.getByTestId("menu-shown")).toBeTruthy();
+      expect(events).toEqual(["shown true"]);
+    });
+
+    it("false when a modal comes over the trigger while its Content is still loading", async () => {
+      gate = Promise.withResolvers<void>();
+      const onOpenChange = vi.fn();
+      const ref = createRef<HoldMenuHandle>();
+      render(<Row content="gated" menuRef={ref} name="A" onOpenChange={onOpenChange} />);
+      const { answer } = await start(ref);
+      const modal = modalOver();
+      try {
+        await act(async () => {
+          gate.resolve();
+        });
+        expect(await within(answer, 500)).toBe(false);
+        expect(screen.queryByTestId("menu-A")).toBeNull();
+        expect(onOpenChange).not.toHaveBeenCalled();
+      } finally {
+        modal.remove();
+      }
+    });
+
+    it("isOpen and [data-hold-menu-open] turn true with onOpenChange(true), not while Content loads", async () => {
+      gate = Promise.withResolvers<void>();
+      const onOpenChange = vi.fn();
+      const ref = createRef<HoldMenuHandle>();
+      const { container } = render(<Row content="gated" menuRef={ref} name="A" onOpenChange={onOpenChange} />);
+      const trigger = container.querySelector("[data-hold-menu-trigger]")!;
+      const { answer } = await start(ref);
+      expect(screen.getByText("Row A").dataset.sawOpen).toBe("false");
+      expect(trigger.hasAttribute("data-hold-menu-open")).toBe(false);
+      await act(async () => {
+        gate.resolve();
+      });
+      expect(await within(answer, 500)).toBe(true);
+      expect(onOpenChange.mock.calls).toEqual([[true]]);
+      expect(screen.getByText("Row A").dataset.sawOpen).toBe("true");
+      expect(trigger.hasAttribute("data-hold-menu-open")).toBe(true);
+    });
+
+    it("an open whose every action is absent ends as it mounts: nothing modal, never reported open", async () => {
+      const onOpenChange = vi.fn();
+      const ref = createRef<HoldMenuHandle>();
+      const { container } = render(<Row content="absent" menuRef={ref} name="A" onOpenChange={onOpenChange} />);
+      const trigger = container.querySelector("[data-hold-menu-trigger]")!;
+      const seen: string[] = [];
+      const observer = new MutationObserver((records) => {
+        for (const { target, attributeName } of records) {
+          const el = target as Element;
+          if (attributeName === "inert" && el.hasAttribute("inert")) seen.push("inert");
+          if (attributeName === "aria-hidden" && el.getAttribute("aria-hidden") === "true") seen.push("aria-hidden");
+          if (attributeName === "data-hold-menu-open" && el.hasAttribute("data-hold-menu-open")) seen.push("open mark");
+          if (attributeName === "data-saw-open" && el.getAttribute("data-saw-open") === "true") seen.push("isOpen");
+          if (el === document.documentElement && document.documentElement.style.overflow === "hidden") seen.push("scroll lock");
+        }
+      });
+      observer.observe(document.documentElement, { attributes: true, subtree: true });
+      const at = performance.now();
+      try {
+        const { answer } = await start(ref);
+        expect(await within(answer, 300)).toBe(false);
+      } finally {
+        observer.disconnect();
+      }
+      expect(performance.now() - at).toBeLessThan(300);
+      expect(document.querySelector("[data-hold-menu-content]")).toBeNull();
+      expect(seen).toEqual([]);
+      expect(trigger.hasAttribute("data-hold-menu-open")).toBe(false);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("false after native's 1 s when Content is still suspended, and the open ends", async () => {
       const onOpenChange = vi.fn();
       const slow = createRef<HoldMenuHandle>();
-      const absent = createRef<HoldMenuHandle>();
-      render(
-        <>
-          <Row content="suspends" menuRef={slow} name="slow" onOpenChange={onOpenChange} />
-          <Row content="absent" menuRef={absent} name="absent" onOpenChange={onOpenChange} />
-        </>,
-      );
+      render(<Row content="suspends" menuRef={slow} name="slow" onOpenChange={onOpenChange} />);
       // React's act waits on the suspended Content, so its answer is in by the time act returns.
-      for (const ref of [slow, absent]) {
-        const at = performance.now();
-        const { answer } = await start(ref);
-        await act(async () => {
-          expect(await answer).toBe(false);
-        });
-        expect(performance.now() - at).toBeGreaterThan(900);
-        expect(document.querySelector("[data-hold-menu-content]")).toBeNull();
-      }
+      const at = performance.now();
+      const { answer } = await start(slow);
+      await act(async () => {
+        expect(await answer).toBe(false);
+      });
+      expect(performance.now() - at).toBeGreaterThan(900);
+      expect(document.querySelector("[data-hold-menu-content]")).toBeNull();
       expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("a pick that opens its own menu again, as the app opens it too: both answered, one menu", async () => {
+      const ref = createRef<HoldMenuHandle>();
+      let inner: Promise<boolean> | null = null;
+      render(<Row menuRef={ref} name="A" onAgain={() => (inner = ref.current!.open())} />);
+      expect(await opened(ref)).toBe(true);
+      let outer!: Promise<boolean>;
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("again-A"));
+        outer = ref.current!.open();
+      });
+      expect(inner).not.toBeNull();
+      const answers = [await within(inner!, 1500), await within(outer, 1500)];
+      expect(answers.sort()).toEqual([false, true]);
+      expect(screen.getByTestId("menu-A")).toBeTruthy();
+    });
+
+    it("a second opener on a trigger whose menu is opening or open, or a held key, leaves that menu as it is", async () => {
+      const events: string[] = [];
+      const ref = createRef<HoldMenuHandle>();
+      const { container } = render(<Row menuRef={ref} name="A" onOpenChange={(open) => events.push(`open ${open}`)} />);
+      const trigger = container.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+      await act(async () => {
+        fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+      });
+      const popover = screen.getByTestId("menu-A");
+      await act(async () => {
+        for (let i = 0; i < 3; i++) fireEvent.keyDown(trigger, { key: "F10", shiftKey: true, repeat: true });
+        fireEvent.contextMenu(trigger);
+        rightClick(trigger, { clientX: 5, clientY: 5 });
+        fireEvent.keyDown(trigger, { key: "ContextMenu" });
+      });
+      expect(screen.getByTestId("menu-A")).toBe(popover);
+      expect(events).toEqual(["open true"]);
+
+      // A held key that keeps opening a menu with nothing to show opens it once.
+      await act(async () => {
+        await dismissHoldMenu();
+      });
+      cleanup();
+      const mounts = vi.fn();
+      function Counted(): null {
+        mounts();
+        return null;
+      }
+      const { container: second } = render(
+        <HoldMenu.Root>
+          <HoldMenu.Trigger>
+            <span>Empty</span>
+          </HoldMenu.Trigger>
+          <HoldMenu.Content>
+            <Counted />
+          </HoldMenu.Content>
+        </HoldMenu.Root>,
+      );
+      const empty = second.querySelector<HTMLElement>("[data-hold-menu-trigger]")!;
+      await act(async () => {
+        fireEvent.keyDown(empty, { key: "F10", shiftKey: true });
+      });
+      const once = mounts.mock.calls.length;
+      await act(async () => {
+        for (let i = 0; i < 3; i++) fireEvent.keyDown(empty, { key: "F10", shiftKey: true, repeat: true });
+      });
+      expect(mounts.mock.calls.length).toBe(once);
     });
   });
 });

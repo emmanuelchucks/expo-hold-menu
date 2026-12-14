@@ -198,15 +198,100 @@ test.describe("expo-hold-menu Web", () => {
     await expect(page.getByTestId("modal-hold-trigger")).toBeVisible();
   });
 
-  test("a menu whose every action is absent ends after native's second, so it can't take the next click", async ({ page }) => {
+  test("a menu whose every action is absent ends as it mounts: nothing modal, never reported open, the next click lands", async ({ page }) => {
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
     await page.getByTestId("tab-lab").click();
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { seen: string[] }).seen = seen;
+      new MutationObserver((records) => {
+        for (const { target, attributeName } of records) {
+          const el = target as Element;
+          if (attributeName === "inert" && el.hasAttribute("inert")) seen.push("inert");
+          if (attributeName === "aria-hidden" && el.getAttribute("aria-hidden") === "true") seen.push("aria-hidden");
+          if (attributeName === "data-hold-menu-open" && el.hasAttribute("data-hold-menu-open")) seen.push("open mark");
+          if (el === document.documentElement && document.documentElement.style.overflow === "hidden") seen.push("scroll lock");
+        }
+      }).observe(document.documentElement, { attributes: true, subtree: true });
+    });
     await page.getByTestId("empty-trigger").click({ button: "right" });
-    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(1);
-    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0, { timeout: 1500 });
-    await page.getByTestId("programmatic-open-btn").click({ timeout: 1000 });
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0, { timeout: 200 });
+    expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+    await page.getByTestId("programmatic-open-btn").click({ timeout: 200 });
     await expect(page.locator("[data-hold-menu-content]")).toBeVisible();
     await expect(page.getByTestId("lab-log")).not.toContainText("BUG");
+  });
+
+  test("open() isn't stopped by a modal dialog that's closed or hidden", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    // Closed or hidden modal dialogs at the end of the page draw nothing over the Lab.
+    await page.evaluate(() => {
+      const dialog = document.body.appendChild(document.createElement("dialog"));
+      const hidden = document.body.appendChild(document.createElement("div"));
+      hidden.hidden = true;
+      const none = document.body.appendChild(document.createElement("div"));
+      none.style.display = "none";
+      for (const el of [dialog, hidden, none]) el.setAttribute("aria-modal", "true");
+    });
+    await page.getByTestId("programmatic-open-twice-btn").click();
+    await expect(page.getByTestId("lab-trail")).toHaveText(/^ref open@\d+ › open\(\) gave true, again false@\d+$/);
+  });
+
+  test("open() inside React Native's <Modal> goes by the modal dialog drawn over the trigger, not the page's order", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    // A modal dialog earlier in the page but drawn over the <Modal> stops A's menu; one later but drawn under doesn't.
+    await page.getByTestId("open-modal-btn").click();
+    await expect(page.getByTestId("modal-replace-A")).toBeVisible();
+    await page.waitForTimeout(600);
+    const layer = (where: "over" | "under") =>
+      page.evaluate((where) => {
+        const el = document.createElement("div");
+        el.id = "layer";
+        el.setAttribute("aria-modal", "true");
+        el.style.cssText = `position: fixed; inset: 0; z-index: ${where === "over" ? 10000 : 1}; background: rgba(0,0,0,0.2)`;
+        if (where === "over") document.body.prepend(el);
+        else document.body.append(el);
+      }, where);
+    await layer("over");
+    await page.getByTestId("modal-replace-btn").dispatchEvent("click");
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("modal-replace-log")).not.toContainText("A open");
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+    await page.evaluate(() => document.getElementById("layer")?.remove());
+    await page.waitForTimeout(4000);
+
+    await layer("under");
+    await page.getByTestId("modal-replace-btn").dispatchEvent("click");
+    await expect(page.getByTestId("modal-replace-log")).toContainText("A open", { timeout: 1000 });
+    await expect(page.locator("[data-hold-menu-content]")).toBeVisible();
+  });
+
+  test("open() opens nothing for a trigger that can't be seen, as on a screen that isn't showing", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await page.getByTestId("tab-lab").click();
+    await page
+      .locator("[data-hold-menu-trigger]", { hasText: "Programmatic target" })
+      .evaluate((el) => ((el as HTMLElement).style.display = "none"));
+    await page.getByTestId("programmatic-open-twice-btn").click();
+    await expect(page.getByTestId("lab-trail")).toHaveText(/^open\(\) gave false, again false@\d+$/);
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(0);
+  });
+
+  test("a second opener on an open menu's trigger, or a held key, leaves the menu as it is", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    const bubble = page.getByTestId("bubble-msg-2");
+    await bubble.click({ button: "right" });
+    const menu = page.getByTestId("menu-msg-2");
+    await expect(menu).toBeVisible();
+    await menu.evaluate((el) => el.setAttribute("data-first", ""));
+    await bubble.dispatchEvent("keydown", { key: "F10", shiftKey: true, repeat: true, bubbles: true });
+    await bubble.dispatchEvent("keydown", { key: "ContextMenu", bubbles: true });
+    await bubble.dispatchEvent("contextmenu", { bubbles: true });
+    await page.waitForTimeout(200);
+    await expect(page.locator("[data-hold-menu-content][data-first]")).toHaveCount(1);
+    await expect(page.locator("[data-hold-menu-content]")).toHaveCount(1);
   });
 
   test("Escape inside an RN <Modal> closes the hold menu, and the next Escape the modal", async ({ page }) => {
