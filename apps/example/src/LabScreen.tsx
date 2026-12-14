@@ -29,7 +29,8 @@ import { QUICK_EMOJIS } from "./data";
  *   during one close and once after, each logged against `onOpenChange(false)`
  * - Empty Content silent cancellation
  * - Inner RNGH Gesture.Tap() coexistence
- * - A menu opened only from its own button (`disabled` trigger + `open()`)
+ * - A menu opened only from its own button (`disabled` trigger + `open()`), with items straight in its list on both
+ *   sides of a group (a line between each)
  * - A newer open replacing a menu that's open, or closing with a pick (on the screen and inside the <Modal>)
  * - What the Modal's menu and the actions-only menu told the app (open, pick, close), in order with the time
  * - A Modal that closes by itself
@@ -338,6 +339,17 @@ export function LabScreen(): ReactNode {
                 <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward">
                   ➜
                 </HoldMenu.ItemIcon>
+              </HoldMenu.Item>
+              <HoldMenu.Group>
+                <HoldMenu.Item onSelect={() => setLog("Picked Copy link")} testID="button-only-copy">
+                  <HoldMenu.ItemTitle>Copy link</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+                <HoldMenu.Item onSelect={() => setLog("Picked Pin")}>
+                  <HoldMenu.ItemTitle>Pin</HoldMenu.ItemTitle>
+                </HoldMenu.Item>
+              </HoldMenu.Group>
+              <HoldMenu.Item destructive onSelect={() => setLog("Picked Delete")} testID="button-only-delete">
+                <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
               </HoldMenu.Item>
             </HoldMenu.Actions>
           </HoldMenu.Content>

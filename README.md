@@ -117,10 +117,10 @@ Single entry point: `expo-hold-menu`.
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | The label defaults to the emoji, which screen readers name in the user's language. |
 | `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | The emoji button that opens the system emoji picker (see below). |
 | `HoldMenu.MoreReactions` | `onSelect()`, `accessibilityLabel`, `testID?`, `className?`, `style?` | The emoji button that opens your own picker (see below). |
-| `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Direct `Item` children coalesce into one group. |
-| `HoldMenu.Group` | `className?`, `style?` | The platform draws the separator between groups. |
+| `HoldMenu.Actions` | `accessibilityLabel?`, `className?`, `style?` | Each run of `Item`s placed straight in it is a group of its own. |
+| `HoldMenu.Group` | `className?`, `style?` | Each platform draws a line between groups. A group with no items is left out. |
 | `HoldMenu.Item` | `onSelect()`, `destructive?`, `disabled?`, `testID?`, `className?`, `style?` | `onSelect` runs after the menu has closed and any keyboard is down, so it can focus a composer. |
-| `HoldMenu.ItemTitle` | `children` (text), `className?`, `style?` | Required inside `Item`. Plain text, since iOS and Android draw it natively. |
+| `HoldMenu.ItemTitle` | `children` (text), `className?`, `style?` | Required, directly inside `Item`: it's the row's text, its screen-reader name and, on Web, what typing a letter jumps to. Without it the row is blank and development logs a warning. Plain text, since iOS and Android draw it natively. |
 | `HoldMenu.ItemIcon` | `sf?` (SF Symbol), `md?` (Material Symbol), `children?` (Web node), `className?`, `style?` | Each platform draws its own symbol set, tinted to match the row. Directional `md` symbols such as `reply` flip in right-to-left layouts. |
 
 Parts must sit inside their parent (`Item` in `Actions` or `Group`, `Reaction`, `EmojiPicker` and `MoreReactions` in `Reactions`, and so on); a misplaced part throws an error naming where it belongs.

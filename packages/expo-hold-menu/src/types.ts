@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode, Ref, RefObject } from "react";
+import { Children, Fragment, isValidElement } from "react";
 import type { ViewProps } from "react-native";
 import type { SFSymbol } from "sf-symbols-typescript";
 import type { MaterialSymbol } from "./materialSymbolName.js";
@@ -164,4 +165,32 @@ export function itemTitleText(children: HoldMenuItemTitleText): string {
   if (typeof children === "string" || typeof children === "number") return String(children);
   if (Array.isArray(children)) return children.map(itemTitleText).join("");
   return "";
+}
+
+/** The text of the `title` part among an item's children (through fragments), or `undefined` when it has none. */
+export function itemTitleIn(
+  children: ReactNode,
+  title: (props: HoldMenuItemTitleProps) => ReactNode,
+): string | undefined {
+  for (const child of Children.toArray(children)) {
+    if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+    if (child.type === title) return itemTitleText((child.props as HoldMenuItemTitleProps).children);
+    if (child.type === Fragment) {
+      const text = itemTitleIn(child.props.children, title);
+      if (text !== undefined) return text;
+    }
+  }
+  return undefined;
+}
+
+let warnedUntitled = false;
+
+/** Warns once, in development, about an item without its title: it would show as a blank row with no name. */
+export function warnUntitledItem(): void {
+  if (warnedUntitled) return;
+  warnedUntitled = true;
+  console.warn(
+    "[expo-hold-menu] <HoldMenu.Item> has no <HoldMenu.ItemTitle> among its children, so it shows as a blank row " +
+      "with no name for screen readers. Put the title directly inside the Item.",
+  );
 }

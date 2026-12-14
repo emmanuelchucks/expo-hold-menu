@@ -28,7 +28,7 @@ import type {
   HoldMenuRootProps,
   HoldMenuTriggerProps,
 } from "./types.js";
-import { itemTitleText } from "./types.js";
+import { itemTitleIn, itemTitleText, warnUntitledItem } from "./types.js";
 import {
   materialSymbol,
   retryFailedSymbols,
@@ -395,6 +395,7 @@ function HoldMenuItem({
   children,
 }: HoldMenuItemProps): ReactNode {
   useScope("Item", "Actions", "actions", "group");
+  if (__DEV__ && itemTitleIn(children, HoldMenuItemTitle) === undefined) warnUntitledItem();
   if (NativeParts === null) return null;
   return (
     <NativeParts.Item

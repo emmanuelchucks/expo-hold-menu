@@ -38,6 +38,7 @@ import type {
   HoldMenuRootProps,
   HoldMenuTriggerProps,
 } from "./types.js";
+import { itemTitleIn, warnUntitledItem } from "./types.js";
 import { row } from "./HoldMenuLayout.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
@@ -376,10 +377,30 @@ const DEFAULT_STYLES = `@layer base {
   overflow-y: auto;
   max-height: min(60vh, 420px);
 }
-:where([data-hold-menu-group] + [data-hold-menu-group]) {
-  border-top: 1px solid rgba(0, 0, 0, 0.09);
-  margin-top: 4px;
-  padding-top: 4px;
+/*
+ * A line between groups, as iOS and Android draw them: a run of items placed straight in Actions is a group of its
+ * own, and a group with no items is none. So a line goes before a group, or before an item that follows a group,
+ * when an item or a group with items comes earlier.
+ */
+:where([data-hold-menu-group]:not(:has([data-hold-menu-item]))) {
+  display: none;
+}
+:where(:is([data-hold-menu-item], [data-hold-menu-group]:has([data-hold-menu-item])) ~ [data-hold-menu-group]:has([data-hold-menu-item])),
+:where(:is([data-hold-menu-item], [data-hold-menu-group]:has([data-hold-menu-item])) ~ [data-hold-menu-group] + [data-hold-menu-item]),
+:where([data-hold-menu-group]:has([data-hold-menu-item]) + [data-hold-menu-item]) {
+  position: relative;
+  margin-top: 9px;
+}
+:where(:is([data-hold-menu-item], [data-hold-menu-group]:has([data-hold-menu-item])) ~ [data-hold-menu-group]:has([data-hold-menu-item]))::before,
+:where(:is([data-hold-menu-item], [data-hold-menu-group]:has([data-hold-menu-item])) ~ [data-hold-menu-group] + [data-hold-menu-item])::before,
+:where([data-hold-menu-group]:has([data-hold-menu-item]) + [data-hold-menu-item])::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background-color: rgba(0, 0, 0, 0.09);
 }
 :where([data-hold-menu-item]) {
   display: flex;
@@ -452,8 +473,8 @@ const DEFAULT_STYLES = `@layer base {
 :where([data-hold-menu-scheme="dark"] [data-hold-menu-more]) {
   color: #A1A1AA;
 }
-:where([data-hold-menu-scheme="dark"] [data-hold-menu-group] + [data-hold-menu-group]) {
-  border-top-color: rgba(255, 255, 255, 0.12);
+:where([data-hold-menu-scheme="dark"] [data-hold-menu-actions] > *)::before {
+  background-color: rgba(255, 255, 255, 0.12);
 }
 :where([data-hold-menu-scheme="dark"] [data-hold-menu-item]) {
   color: #F5F5F7;
@@ -1315,8 +1336,12 @@ function HoldMenuItem({
   useScope("Item", "Actions", "actions", "group");
   const store = requireRoot(useContext(WebRootContext), "Item");
   useShowsMenu(store);
+  // React Aria's typeahead matches the letters typed against this; it can't read it from the rendered title.
+  const title = itemTitleIn(children, HoldMenuItemTitle);
+  if (title === undefined && process.env.NODE_ENV !== "production") warnUntitledItem();
   return (
     <MenuItem
+      {...(title !== undefined ? { textValue: title } : {})}
       {...(className !== undefined ? { className } : {})}
       {...(style !== undefined ? { style } : {})}
       data-destructive={destructive ? "" : undefined}
