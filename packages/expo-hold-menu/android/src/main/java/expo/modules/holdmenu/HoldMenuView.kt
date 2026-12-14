@@ -24,6 +24,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
@@ -457,6 +458,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
         // Not a previous menu's own frame, still holding a key's release: it's about to go.
         input = rootView.findFocus()?.takeUnless { (keyboardUp && it.onCheckIsTextEditor()) || it is HoldFrame },
         byKeyboard = !isInTouchMode,
+        reader = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true,
       ),
       opened = opened,
     )
@@ -745,33 +747,43 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
     open?.opened?.invoke(false)
   }
 
-  /** Where focus was when the hold started, before its shield or menu took it. */
-  private class FocusBefore(val a11y: View?, val input: View?, val byKeyboard: Boolean)
+  /**
+   * Where focus was when the hold started, before its shield or menu took it, and whether a screen reader was on: one
+   * that explores by touch, which can be on with its focus nowhere, while another service can leave accessibility
+   * focus somewhere with none on.
+   */
+  private class FocusBefore(val a11y: View?, val input: View?, val byKeyboard: Boolean, val reader: Boolean)
 
   /**
    * Called when a hold ends without a menu, and by a closing menu just before it hides and before the pick runs, so
    * `onSelect` can move focus on from here. A screen reader's focus goes back where it was when the hold started; if
    * it was nowhere or that's gone, it goes to the trigger only after a menu, which hid the rest of the window from it,
-   * and otherwise stays where it is. In touch mode, input focus goes back to what had it (a text field the keyboard
-   * wasn't up for), or nowhere. A keyboard's goes back to what in the trigger had it, else to what the screen reader was
-   * on (never a different control from the screen reader's), else, for a hold started from the keyboard, to what had it
-   * then (a button that opened it), else to the trigger; only if none of those can take it does the window give it to
-   * its first view.
+   * and otherwise stays where it is. TalkBack moves its focus to what takes input focus (a text field in touch mode,
+   * any view from the keyboard), so while it has somewhere to go, input focus goes nowhere else: in touch mode back to
+   * what had it only if that's where the reader goes, and from the keyboard to that view or, if it can't take input
+   * focus (a text in a card), the nearest view around it that can. Without one, in touch mode input focus goes back to
+   * what had it (a text field the keyboard wasn't up for), or nowhere; a keyboard's goes back to what in the trigger had
+   * it, else, for a hold started from the keyboard, to what had it then (a button that opened it), else to the trigger.
+   * Only if none of those can take it does the window give it to its first view.
    */
   private fun returnFocus(before: FocusBefore, afterMenu: Boolean) {
     if (!isAttachedToWindow) return
-    val input = if (isInTouchMode) {
-      listOfNotNull(before.input)
-    } else {
-      listOfNotNull(
+    val a11y = before.a11y?.takeIf { it.isAttachedToWindow } ?: this.takeIf { afterMenu }
+    val input = when {
+      before.reader && a11y != null ->
+        if (isInTouchMode) {
+          listOfNotNull(before.input?.takeIf { it === a11y })
+        } else {
+          generateSequence(a11y) { it.parent as? View }.filter { it.isFocusable }.toList()
+        }
+      isInTouchMode -> listOfNotNull(before.input)
+      else -> listOfNotNull(
         before.input?.takeIf { isSelfOrDescendant(it) },
-        before.a11y,
         before.input?.takeIf { before.byKeyboard },
         this,
       )
     }
     input.firstOrNull { it.isAttachedToWindow && it.requestFocus() }
-    val a11y = before.a11y?.takeIf { it.isAttachedToWindow } ?: this.takeIf { afterMenu }
     a11y?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
   }
 

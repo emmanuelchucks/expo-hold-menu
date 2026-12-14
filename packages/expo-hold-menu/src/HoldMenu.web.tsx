@@ -42,6 +42,9 @@ import { row } from "./HoldMenuLayout.js";
 import { requireRoot, ScopeContext, useScope } from "./scope.js";
 
 const REST_BEFORE_SHRINK_MS = 150;
+// How long an open may wait for its menu to show (Content suspending, or an action list whose items all turn out
+// absent) before it ends without a menu: native's present timeout.
+const PRESENT_TIMEOUT_MS = 1000;
 const TOUCH_SLOP_PX = 10;
 // The room a side of the trigger needs for the menu to go there whole; short of it on both sides, the menu
 // overlaps the trigger instead.
@@ -72,8 +75,11 @@ interface Anchor {
 type Scheme = "light" | "dark";
 type Direction = "ltr" | "rtl";
 
+// An open is `opening` from the opener until its menu has something to show (Content may suspend), then `open`.
+type Phase = "closed" | "opening" | "open";
+
 interface WebOpenState {
-  isOpen: boolean;
+  phase: Phase;
   seq: number;
   anchor: Anchor | null;
   source: OpenSource;
@@ -82,7 +88,7 @@ interface WebOpenState {
 }
 
 const CLOSED_STATE: WebOpenState = {
-  isOpen: false,
+  phase: "closed",
   seq: 0,
   anchor: null,
   source: "programmatic",
@@ -201,6 +207,24 @@ function anchorRect(el: Element): DOMRect | undefined {
   return new DOMRect(shown.x, shown.y, shown.width, Math.min(LEAST_SHOWN_PX, shown.height));
 }
 
+/**
+ * Whether the user can see `el`: it's drawn (not under `display: none`, as an inactive screen or a hidden `<Activity>`
+ * leaves it, nor `visibility: hidden`), and what's drawn on top where it shows (or, off screen, mid-view) isn't part
+ * of a modal dialog it isn't in, one marked `aria-modal` as React Native Web's `<Modal>` is. Read from what's drawn,
+ * not the page's order: a closed or hidden dialog draws nothing, and a dialog's place in the page isn't its place on
+ * screen.
+ */
+function seenByUser(el: Element): boolean {
+  const drawn = typeof el.checkVisibility === "function"
+    ? el.checkVisibility({ visibilityProperty: true })
+    : el.getClientRects().length > 0;
+  if (!el.isConnected || !drawn) return false;
+  const at = shownRect(el) ?? viewRect();
+  const top = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+  const modal = top?.closest('[aria-modal="true"]');
+  return modal == null || modal.contains(el);
+}
+
 interface WebRootStore {
   getState: () => WebOpenState;
   getIsOpen: () => boolean;
@@ -209,10 +233,9 @@ interface WebRootStore {
   getTriggerElement: () => Element | null;
   setOpenChangeHandler: (handler: (open: boolean) => void) => void;
   open: (options?: HoldMenuOpenOptions) => Promise<boolean>;
-  openAt: (anchor: Anchor, source: OpenSource) => boolean;
-  confirmOpen: () => void;
-  cancelEmptyOpen: () => void;
-  markRow: (el: Element | null) => void;
+  openAt: (anchor: Anchor, source: OpenSource, answer?: (opened: boolean) => void) => void;
+  showOpen: () => void;
+  cancelOpening: () => void;
   close: (afterClose?: () => void) => Promise<boolean>;
   closeSync: (afterClose?: () => void) => boolean;
 }
@@ -249,7 +272,8 @@ const DEFAULT_STYLES = `@layer base {
   pointer-events: none;
   z-index: 1;
 }
-:where([data-hold-menu-content]:not(:has([data-hold-menu-item], [data-hold-menu-reaction], [data-hold-menu-more]))) {
+/* Until the open has something to show, the popover is there only to mount its parts. */
+:where([data-hold-menu-content][data-hold-menu-opening]) {
   visibility: hidden;
 }
 :where([data-hold-menu-content]) {
@@ -515,7 +539,9 @@ function appendScaleTransform(
 function createWebRootStore(): WebRootStore {
   let state: WebOpenState = CLOSED_STATE;
   let nextSeq = 1;
-  let announcedOpen = false;
+  // The open still waiting for its menu to show: its `open()`'s answer, and the time it may wait.
+  let answerOpen: ((opened: boolean) => void) | null = null;
+  let presentTimer: ReturnType<typeof setTimeout> | null = null;
   let triggerElement: Element | null = null;
   let onOpenChange: (open: boolean) => void = () => {};
   const listeners = new Set<() => void>();
@@ -524,9 +550,26 @@ function createWebRootStore(): WebRootStore {
     for (const listener of listeners) listener();
   };
 
+  // Each open is answered once: `true` as its menu shows, `false` if it ends first.
+  const settle = (opened: boolean) => {
+    if (presentTimer !== null) clearTimeout(presentTimer);
+    presentTimer = null;
+    const answer = answerOpen;
+    answerOpen = null;
+    answer?.(opened);
+  };
+
+  // As native, a menu opens only where the user is looking: in a tab that's showing, for a trigger they can see,
+  // pointing at something they can see.
+  const seen = (anchor: Anchor) =>
+    document.visibilityState !== "hidden" &&
+    triggerElement !== null &&
+    seenByUser(triggerElement) &&
+    (anchor.ref.current === null || anchor.ref.current === triggerElement || seenByUser(anchor.ref.current));
+
   const store: WebRootStore = {
     getState: () => state,
-    getIsOpen: () => state.isOpen,
+    getIsOpen: () => state.phase === "open",
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -540,16 +583,24 @@ function createWebRootStore(): WebRootStore {
     setOpenChangeHandler: (handler) => {
       onOpenChange = handler;
     },
-    openAt: (anchor, source) => {
+    // A pick still waiting to land runs first, so the open sees what it did. One open at a time on a trigger, as on
+    // native; the app's own `open()` also needs the user to see it (a touch, a click or a key is on it already).
+    openAt: (anchor, source, answer) => {
       landing?.();
-      const previous = activeWebStore;
-      if (!state.isOpen) {
-        announcedOpen = false;
+      if (state.phase !== "closed" || (source === "programmatic" && !seen(anchor))) {
+        answer?.(false);
+        return;
       }
+      const previous = activeWebStore;
       activeWebStore = store;
+      answerOpen = answer ?? null;
+      const seq = nextSeq++;
+      presentTimer = setTimeout(() => {
+        if (state.seq === seq) store.cancelOpening();
+      }, PRESENT_TIMEOUT_MS);
       state = {
-        isOpen: true,
-        seq: nextSeq++,
+        phase: "opening",
+        seq,
         anchor,
         source,
         scheme: resolveScheme(triggerElement),
@@ -559,44 +610,45 @@ function createWebRootStore(): WebRootStore {
       // that one closes this one, and the newest still wins.
       if (previous !== null && previous !== store) previous.closeSync();
       emit();
-      return state.isOpen;
     },
-    open: async (options) => {
-      if (options?.anchorRef?.current) {
-        return store.openAt({ ref: options.anchorRef, point: null }, "programmatic");
+    open: (options) =>
+      new Promise((resolve) => {
+        const ref = options?.anchorRef?.current ? options.anchorRef : { current: triggerElement };
+        store.openAt({ ref, point: null }, "programmatic", resolve);
+      }),
+    // A part with something to show has mounted, in the commit the popover mounts in. Asked again here, since Content
+    // may have loaded for a while: a modal can have come over the trigger, or its screen gone.
+    showOpen: () => {
+      if (state.phase !== "opening" || state.anchor === null) return;
+      if (!seen(state.anchor)) {
+        store.cancelOpening();
+        return;
       }
-      if (triggerElement === null) return false;
-      return store.openAt({ ref: { current: triggerElement }, point: null }, "programmatic");
+      state = { ...state, phase: "open" };
+      settle(true);
+      emit();
+      onOpenChange(true);
     },
-    confirmOpen: () => {
-      if (state.isOpen && !announcedOpen) {
-        announcedOpen = true;
-        onOpenChange(true);
-      }
-    },
-    markRow: (el) => {
-      if (el !== null) store.confirmOpen();
-    },
-    cancelEmptyOpen: () => {
-      if (!state.isOpen) return;
+    cancelOpening: () => {
+      if (state.phase !== "opening") return;
       if (activeWebStore === store) {
         activeWebStore = null;
       }
-      announcedOpen = false;
       state = CLOSED_STATE;
+      settle(false);
       emit();
     },
     closeSync: (afterClose) => {
-      if (!state.isOpen) return false;
-      const wasAnnounced = announcedOpen;
+      if (state.phase === "closed") return false;
+      const wasOpen = state.phase === "open";
       if (activeWebStore === store) {
         activeWebStore = null;
       }
-      announcedOpen = false;
       state = CLOSED_STATE;
+      settle(false);
       emit();
       if (afterClose === undefined) {
-        if (wasAnnounced) onOpenChange(false);
+        if (wasOpen) onOpenChange(false);
         return true;
       }
       // A pick runs on the next task, after the popover has unmounted, then the close is
@@ -607,7 +659,7 @@ function createWebRootStore(): WebRootStore {
         try {
           afterClose();
         } finally {
-          if (wasAnnounced) onOpenChange(false);
+          if (wasOpen) onOpenChange(false);
         }
       };
       landing = land;
@@ -618,6 +670,13 @@ function createWebRootStore(): WebRootStore {
   };
 
   return store;
+}
+
+// A part with something to show (a reaction, the emoji button, an action) shows the menu as it mounts. An action
+// mounts in React Aria's collection, in the commit the popover mounts in and a pass before its row reaches the page,
+// so a popover with none of these is known to be empty as it mounts.
+function useShowsMenu(store: WebRootStore): void {
+  useLayoutEffect(() => store.showOpen(), [store]);
 }
 
 const WebRootContext = createContext<WebRootStore | null>(null);
@@ -799,7 +858,7 @@ function HoldMenuTrigger({
     store.getState,
     returnClosedState,
   );
-  const isOpen = openState.isOpen;
+  const isOpen = openState.phase === "open";
 
   const clearShrinkTimer = () => {
     touchStartRef.current = null;
@@ -825,8 +884,8 @@ function HoldMenuTrigger({
               return;
             }
             if (opener === "keyboard") {
-              // `Shift+F10` opened it on keydown already, below; the browser's `contextmenu` follows.
-              if (!store.getIsOpen()) store.openAt({ ref: triggerElRef, point: null }, "keyboard");
+              // Most often `Shift+F10`'s own `contextmenu`, after its keydown below opened the menu.
+              store.openAt({ ref: triggerElRef, point: null }, "keyboard");
               return;
             }
             // A pen on a touch screen is held like a finger. An Apple Pencil never gets here: iPadOS fires no
@@ -936,7 +995,8 @@ function HoldMenuTrigger({
       pressingRef.current = null;
       userOnKeyDown?.(event);
       contextMenuProps.onKeyDown?.(event as never);
-      if (disabled) return;
+      // One press, one open: a held key's repeats don't open it again.
+      if (disabled || event.repeat) return;
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
         store.openAt({ ref: triggerElRef, point: null }, "keyboard");
@@ -993,22 +1053,21 @@ function HoldMenuContentOpen({
     [point],
   );
 
-  // Each signal below is a ref on the element it describes, so it fires when that element is
-  // really in the DOM (after anything suspending has resolved; the boundary is outside):
-  // - a row (reaction, emoji button, action) mounting announces the menu open;
-  // - a popover with neither reactions nor an actions list is empty and closes.
-  // React Aria builds an actions list's items in a later pass, so a list that turns out empty
-  // can't be told apart here; the stylesheet keeps such a popover invisible instead.
+  // The popover mounts with the parts it shows (a reaction, the emoji button, an action), each of which shows the menu as
+  // it mounts; with none, there's nothing to show and the open ends. Until it shows, it's hidden and not modal: React
+  // Aria's underlay, scroll lock, `inert` and focus come with the menu, not before it. A keyboard open of a menu with
+  // no actions starts on the bar once it shows (React Aria starts on the first action).
   const source = openState.source;
+  const shown = openState.phase === "open";
   const attachPopover = useCallback(
     (el: HTMLDivElement | null) => {
       if (el === null) return;
-      if (el.querySelector(REACTION_ROWS) === null && el.querySelector("[data-hold-menu-actions]") === null) {
-        store.cancelEmptyOpen();
+      if (!shown && store.getState().phase !== "open") {
+        store.cancelOpening();
         return;
       }
       const unfitToRoom = fitToRoom(el);
-      if (source === "keyboard" && el.querySelector("[data-hold-menu-actions]") === null) {
+      if (shown && source === "keyboard" && el.querySelector("[data-hold-menu-actions]") === null) {
         el.querySelector<HTMLElement>(SHOWN_ROWS)?.focus();
       }
       const onKeyDown = (event: globalThis.KeyboardEvent) => endEscapePressHere(event, store.getIsOpen);
@@ -1018,7 +1077,7 @@ function HoldMenuContentOpen({
         unfitToRoom();
       };
     },
-    [source, store],
+    [shown, source, store],
   );
 
   return (
@@ -1031,9 +1090,11 @@ function HoldMenuContentOpen({
         containerPadding={CONTAINER_PADDING_PX}
         data-align={align}
         data-hold-menu-content=""
+        data-hold-menu-opening={shown ? undefined : ""}
         data-hold-menu-scheme={openState.scheme}
         data-testid={testID}
         getTargetRect={getTargetRect}
+        isNonModal={!shown}
         isOpen
         offset={8}
         onOpenChange={(nextOpen) => {
@@ -1066,7 +1127,7 @@ function HoldMenuContent({
     returnClosedState,
   );
 
-  if (!openState.isOpen) {
+  if (openState.phase === "closed") {
     return null;
   }
 
@@ -1122,10 +1183,10 @@ function HoldMenuReaction({
   style,
 }: HoldMenuReactionProps): ReactNode {
   useScope("Reaction", "Reactions", "reactions");
-  const { markRow, closeSync } = requireRoot(useContext(WebRootContext), "Reaction");
+  const store = requireRoot(useContext(WebRootContext), "Reaction");
+  useShowsMenu(store);
   return (
     <button
-      ref={markRow}
       aria-label={accessibilityLabel ?? emoji}
       aria-pressed={selected}
       className={className}
@@ -1133,7 +1194,7 @@ function HoldMenuReaction({
       data-selected={selected ? "" : undefined}
       data-testid={testID}
       onClick={() => {
-        closeSync(onSelect);
+        store.closeSync(onSelect);
       }}
       style={style}
       type="button"
@@ -1159,16 +1220,16 @@ function HoldMenuMoreReactions({
   style,
 }: HoldMenuMoreReactionsProps): ReactNode {
   useScope("MoreReactions", "Reactions", "reactions");
-  const { markRow, closeSync } = requireRoot(useContext(WebRootContext), "MoreReactions");
+  const store = requireRoot(useContext(WebRootContext), "MoreReactions");
+  useShowsMenu(store);
   return (
     <button
-      ref={markRow}
       aria-label={accessibilityLabel}
       className={className}
       data-hold-menu-more=""
       data-testid={testID}
       onClick={() => {
-        closeSync(onSelect);
+        store.closeSync(onSelect);
       }}
       style={style}
       type="button"
@@ -1233,10 +1294,10 @@ function HoldMenuItem({
   children,
 }: HoldMenuItemProps): ReactNode {
   useScope("Item", "Actions", "actions", "group");
-  const { markRow, closeSync } = requireRoot(useContext(WebRootContext), "Item");
+  const store = requireRoot(useContext(WebRootContext), "Item");
+  useShowsMenu(store);
   return (
     <MenuItem
-      ref={markRow}
       {...(className !== undefined ? { className } : {})}
       {...(style !== undefined ? { style } : {})}
       data-destructive={destructive ? "" : undefined}
@@ -1244,7 +1305,7 @@ function HoldMenuItem({
       data-testid={testID}
       isDisabled={disabled}
       onAction={() => {
-        closeSync(onSelect);
+        store.closeSync(onSelect);
       }}
     >
       <ScopeContext value="item">{children}</ScopeContext>
