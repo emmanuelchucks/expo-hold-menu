@@ -96,7 +96,7 @@ final class HoldMenuOverlay: UIView {
   private var slide: HoldMenuSlide?
 
   private let follows = PassThroughView()
-  private let rides = PassThroughView()
+  private let rides = ShownView()
   private let lifted = ShownView()
   private let stays = PassThroughView()
   private let fingerStart: CGPoint?
@@ -237,8 +237,9 @@ final class HoldMenuOverlay: UIView {
     clip.clipsToBounds = true
     addSubview(clip)
 
-    // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
-    // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink. `follows` also casts the copy's shadow.
+    // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar) own the
+    // stretch, and `rides` carries the bar with the copy as it lifts and goes home; `stays` (the panel) owns the iOS 18
+    // panel shrink. `follows` also casts the copy's shadow.
     // Short of room the actions overlap the copy, so they're drawn over it; otherwise the panel grows from under it
     // (an overlap that takes only the gap leaves the copy on top, so the panel's shadow doesn't fall on it).
     let coversCopy = placement.arrangement == .overlap
@@ -961,6 +962,7 @@ final class HoldMenuOverlay: UIView {
     picture.transform = startTransform
     picture.center = CGPoint(x: start.midX, y: start.midY)
     fit(to: start)
+    rides.transform = barCarried(with: start)
 
     // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
     // fades in rather than growing.
@@ -997,7 +999,7 @@ final class HoldMenuOverlay: UIView {
           barMaterial.effect = surfaceEffect
           runFrames()
         } else {
-          bar.transform = barShrunk(0.2).concatenating(barCarried(with: start))
+          bar.transform = barShrunk(0.2)
         }
       }
       if offer.hasActions {
@@ -1038,6 +1040,7 @@ final class HoldMenuOverlay: UIView {
       self.picture.center = CGPoint(x: self.target.midX, y: self.target.midY)
       self.fit(to: self.target)
       self.placeListCopy(center: CGPoint(x: self.target.midX, y: self.target.midY), transform: self.restTransform)
+      self.rides.transform = .identity
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
@@ -1124,7 +1127,7 @@ final class HoldMenuOverlay: UIView {
     // the list along the return (ios-clip, 12-13). A close can come before the lift's springs settle, so both copies
     // start from where the copy is drawn and run the close's spring alone.
     let shown = copyShown
-    for view in [lifted, follows, copyShade, copyClipHost, picture] { Self.stopWhereShown(view.layer) }
+    for view in [lifted, follows, copyShade, copyClipHost, picture, rides, bar] { Self.stopWhereShown(view.layer) }
     listCopy.layer.removeAllAnimations()
     if canFlyBack {
       placeListCopy(center: shown.center, transform: shown.transform)
@@ -1132,8 +1135,10 @@ final class HoldMenuOverlay: UIView {
     } else {
       listCopy.alpha = 0
     }
-    // The bar goes where the copy goes, on the copy's spring below; on 26+ its glass folds around it on the frame clock.
-    let barEnd = barCarried(with: copyEnd)
+    // The bar goes on from where it's drawn as far as the copy goes, on the copy's spring below, so it keeps its place
+    // on the copy however early the close comes; on 26+ its glass folds around it on the frame clock.
+    let copyFrom = barCorner(on: picture.convert(picture.bounds, to: lifted)), copyTo = barCorner(on: copyEnd)
+    let barEnd = rides.transform.translatedBy(x: copyTo.x - copyFrom.x, y: copyTo.y - copyFrom.y)
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
       self.rides.transform = barEnd
@@ -1796,12 +1801,12 @@ private final class PassThroughView: UIView {
   }
 }
 
-/// Holds what UIKit springs into place (the bar, the panel, or everything lifted as the emoji keyboard moves it),
-/// and hit-tests it where it's drawn. UIKit
-/// hit-tests the end frame and alpha an animation committed at its start, so mid-open a tap would land on the row
-/// or emoji that will be there rather than the one shown. A touch is mapped through the holder's presentation
-/// layer instead, so it lands on what's under it on screen. The holder itself draws nothing: on 26+ the bar's glass
-/// grows inside it, and a tap the glass hasn't reached goes on to the dismiss behind.
+/// Holds what UIKit springs into place (the bar, its holder riding with the copy, the panel, or everything lifted as
+/// the emoji keyboard moves it), and hit-tests it where it's drawn. UIKit hit-tests the end frame and alpha an
+/// animation committed at its start, so mid-open a tap would land on the row or emoji that will be there rather than
+/// the one shown. A touch is mapped through the holder's presentation layer instead, so it lands on what's under it on
+/// screen. The holder itself draws nothing: on 26+ the bar's glass grows inside it, and a tap the glass hasn't reached
+/// goes on to the dismiss behind.
 private final class ShownView: UIView {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     var onScreen = point

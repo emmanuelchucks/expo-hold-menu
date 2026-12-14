@@ -2,12 +2,13 @@
 // grid over the screen. Every touch must land on something that acts (an emoji, a row, the dismiss behind) or on a
 // drawn surface (the glass or the panel's material), never on a view that swallows it and leaves the menu open.
 // An emoji or a row must be where the touch is on screen (mid-spring, not where it will rest), and an emoji only
-// once it's drawn. Then each close is followed frame by frame: the reaction bar is the message's, so it must move
-// with the copy (its corner on the copy's aligned top corner, shrinking about it on iOS 18) and nothing of it may be
-// drawn over the copy, whether the list clips the copy's top, the copy rests at the top of the screen, the actions sit
-// beside it (landscape), or its row is recycled mid-close. Then the `+` emoji keyboard is put away without a pick and Reply picked while it goes down: the
-// pick must be handed back only once the keyboard is down. Prints one line per check and "PASS" or "FAIL", then
-// exits 0 or 1. Built and run by `run.sh`.
+// once it's drawn. Then menus are followed frame by frame from the open through the close: the reaction bar is the
+// message's, so it must move with the copy (its corner on the copy's aligned top corner, shrinking about it on iOS 18)
+// and nothing of it may be drawn over the copy, whether the list clips the copy's top, the copy rests at the top of the
+// screen, the actions sit beside it (landscape), its row is recycled mid-close, or the close comes mid-lift. Then the
+// `+` emoji keyboard is put away without a pick and Reply picked while it goes down: the pick must be handed back only
+// once the keyboard is down. Prints one line per check and "PASS" or "FAIL", then exits 0 or 1. Built and run by
+// `run.sh`.
 import UIKit
 
 @main
@@ -103,18 +104,29 @@ final class OverlayTouchTest {
 
   private enum Ending { case pick, outside, recycled }
 
-  /// Closes from rest, each by a pick, a tap outside, or a tap outside whose row is recycled 60 ms into the return.
-  /// "top-clipped" rests with its top 50 pt under the list's edge, "top row" within 30 pt of the screen's top (it moves
-  /// down for its bar and back up), and "beside" is a landscape screen whose actions go beside the copy.
-  private lazy var closes: [(name: String, test: Int, ending: Ending, landscape: Bool, y: CGFloat?, clipTop: CGFloat?)] = {
+  /// Closes `after` the open (from rest, or mid-lift), each by a pick, a tap outside, or a tap outside whose row is
+  /// recycled 60 ms into the return. "shifted" moves up for its menu, "top-clipped" rests with its top 50 pt under the
+  /// list's edge, "top row" within 30 pt of the screen's top (both move down for their bar and back up), and "beside"
+  /// is a landscape screen whose actions go beside the copy.
+  private lazy var closes: [(
+    name: String, test: Int, ending: Ending, landscape: Bool, y: CGFloat?, clipTop: CGFloat?, after: TimeInterval
+  )] = {
     let top = host.safeAreaInsets.top
+    let clipped = (y: top + 80, clipTop: top + 130), topRow = top + 10
     return [
-      ("shifted, picked", 0, .pick, false, nil, nil),
-      ("shifted, outside", 0, .outside, false, nil, nil),
-      ("top-clipped", 1, .outside, false, top + 80, top + 130),
-      ("top row", 1, .outside, false, top + 10, nil),
-      ("beside", 0, .pick, true, nil, nil),
-      ("recycled mid-close", 0, .recycled, false, nil, nil),
+      ("shifted, picked", 0, .pick, false, nil, nil, 1),
+      ("shifted, outside", 0, .outside, false, nil, nil, 1),
+      ("shifted, outside 120 ms in", 0, .outside, false, nil, nil, 0.12),
+      ("top-clipped", 1, .outside, false, clipped.y, clipped.clipTop, 1),
+      ("top-clipped, 60 ms in", 1, .outside, false, clipped.y, clipped.clipTop, 0.06),
+      ("top-clipped, 120 ms in", 1, .outside, false, clipped.y, clipped.clipTop, 0.12),
+      ("top-clipped, 200 ms in", 1, .outside, false, clipped.y, clipped.clipTop, 0.2),
+      ("top row", 1, .outside, false, topRow, nil, 1),
+      ("top row, 60 ms in", 1, .outside, false, topRow, nil, 0.06),
+      ("top row, picked 120 ms in", 1, .pick, false, topRow, nil, 0.12),
+      ("top row, 200 ms in", 1, .outside, false, topRow, nil, 0.2),
+      ("beside", 0, .pick, true, nil, nil, 1),
+      ("recycled mid-close", 0, .recycled, false, nil, nil, 1),
     ]
   }()
 
@@ -141,14 +153,19 @@ final class OverlayTouchTest {
       landscape?.removeFromSuperview()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.runCloseCase(index + 1) }
     }
+    guard let picture, let bar, let glass else {
+      failed = true
+      say("close \(close.name): the copy or the bar wasn't found")
+      overlay.removeNow()
+      return
+    }
     overlay.open(pressed: .identity, shadow: 0)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
-      guard let picture, let bar, let glass else {
-        failed = true
-        say("close \(close.name): the copy or the bar wasn't found")
-        overlay.removeNow()
-        return
-      }
+    follower = CloseFollower(
+      overlay: overlay, copy: picture, bar: bar, glass: glass, alignRight: cases[close.test].alignRight,
+      shown: { [self] in shown($0, in: overlay) }, laidOut: { [self] in laidOut($0, in: overlay) },
+      opacity: { [self] in opacity($0, in: overlay) }
+    )
+    DispatchQueue.main.asyncAfter(deadline: .now() + close.after) { [self] in
       if close.landscape, let reply = control("Reply", in: overlay) {
         let rows = shown(reply, in: overlay), copy = shown(picture, in: overlay)
         if rows.maxX > copy.minX && rows.minX < copy.maxX {
@@ -156,10 +173,7 @@ final class OverlayTouchTest {
           say("close beside: the actions aren't beside the copy (\(NSCoder.string(for: rows)))")
         }
       }
-      follower = CloseFollower(
-        overlay: overlay, copy: picture, bar: bar, glass: glass, alignRight: cases[close.test].alignRight,
-        shown: { [self] in shown($0, in: overlay) }, opacity: { [self] in opacity($0, in: overlay) }
-      )
+      follower?.closing()
       switch close.ending {
       case .pick: control("Reply", in: overlay)?.sendActions(for: .touchUpInside)
       case .outside: overlay.close(picked: nil)
@@ -174,15 +188,17 @@ final class OverlayTouchTest {
   }
 
   private func report(_ name: String, _ follower: CloseFollower) {
-    if follower.wrong.isEmpty {
+    let wrong = follower.wrong.filter { !$0.closing }.map(\.line).prefix(2)
+      + follower.wrong.filter(\.closing).map(\.line).prefix(2)
+    if wrong.isEmpty {
       say(String(
-        format: "close %@: %d frames, the bar rode with the copy (off by at most %.2f pt) and never over it",
-        name, follower.frames, follower.worstDrift
+        format: "close %@: %d frames open, %d closing, the bar rode with the copy (off by at most %.2f pt), never over it",
+        name, follower.frames - follower.closingFrames, follower.closingFrames, follower.worstDrift
       ))
     } else {
       failed = true
-      say("close \(name): " + follower.wrong.prefix(3).joined(separator: "; ")
-        + (follower.wrong.count > 3 ? "; and \(follower.wrong.count - 3) more frames" : ""))
+      say("close \(name): " + wrong.joined(separator: "; ")
+        + (follower.wrong.count > wrong.count ? "; and \(follower.wrong.count - wrong.count) more frames" : ""))
     }
   }
 
@@ -348,6 +364,15 @@ final class OverlayTouchTest {
     return (view.layer.presentation() ?? view.layer).convert(view.bounds, to: root)
   }
 
+  /// Where the next frame draws `view`, which the overlay's frame clock lays out (it has no animation of its own), in
+  /// the overlay's coordinates: its frame as just set, in its holder's place this frame. Its presentation still has
+  /// the last frame's position, which with the new size puts a growing view lower than it's ever drawn.
+  private func laidOut(_ view: UIView, in overlay: UIView) -> CGRect {
+    guard let holder = view.superview else { return shown(view, in: overlay) }
+    let root = overlay.layer.presentation() ?? overlay.layer
+    return (holder.layer.presentation() ?? holder.layer).convert(view.frame, to: root)
+  }
+
   /// What the bar draws for each button, by the button's label: each emoji's label, and the emoji button's smiley.
   private func emojiGlyphs(in overlay: UIView) -> [String: UIView] {
     var glyphs: [String: UIView] = [:]
@@ -388,39 +413,45 @@ private final class LandscapeHost: UIView {
   override var safeAreaInsets: UIEdgeInsets { UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62) }
 }
 
-/// Follows a close frame by frame from where it's drawn. The bar's bottom corner on the copy's aligned side must keep
-/// its place against the copy's aligned top corner, scaled by the bar's own shrink (iOS 18), and the bar's glass must
-/// never come lower than 2 pt into the copy's top (the iOS 26+ bead sits on its corner) while it shows.
+/// Follows a menu frame by frame from its open's first drawn frame through its close. The bar's bottom corner on the
+/// copy's aligned side must keep its place against the copy's aligned top corner, scaled by the bar's own shrink (iOS
+/// 18), and the bar's glass must never come lower than 2 pt into the copy's top (the iOS 26+ bead sits on its corner)
+/// while it shows.
 private final class CloseFollower {
   var frames = 0
+  var closingFrames = 0
   var worstDrift: CGFloat = 0
-  var wrong: [String] = []
+  var wrong: [(line: String, closing: Bool)] = []
   /// The row was recycled: from the next frame the copy must stay where it is, and so the bar.
   var recycled = false
 
   private let copy: UIView, bar: UIView, glass: UIView, alignRight: Bool
   private let shown: (UIView) -> CGRect
+  private let laidOut: (UIView) -> CGRect
   private let opacity: (UIView) -> Float
   private let started = CACurrentMediaTime()
   private var start: (offset: CGVector, width: CGFloat)?
   private var stopped: CGRect?
   private var link: CADisplayLink?
+  private var closedAt: CFTimeInterval?
 
   init(
     overlay: UIView, copy: UIView, bar: UIView, glass: UIView, alignRight: Bool,
-    shown: @escaping (UIView) -> CGRect, opacity: @escaping (UIView) -> Float
+    shown: @escaping (UIView) -> CGRect, laidOut: @escaping (UIView) -> CGRect, opacity: @escaping (UIView) -> Float
   ) {
     self.copy = copy
     self.bar = bar
     self.glass = glass
     self.alignRight = alignRight
     self.shown = shown
+    self.laidOut = laidOut
     self.opacity = opacity
     let link = CADisplayLink(target: self, selector: #selector(step))
     link.add(to: .main, forMode: .common)
     self.link = link
-    step()
   }
+
+  func closing() { closedAt = CACurrentMediaTime() }
 
   func stop() {
     link?.invalidate()
@@ -428,7 +459,7 @@ private final class CloseFollower {
   }
 
   @objc private func step() {
-    let copyRect = shown(copy), barRect = shown(bar), glassRect = shown(glass)
+    let copyRect = shown(copy), barRect = shown(bar), glassRect = laidOut(glass)
     let corner = CGPoint(x: alignRight ? copyRect.maxX : copyRect.minX, y: copyRect.minY)
     let barCorner = CGPoint(x: alignRight ? barRect.maxX : barRect.minX, y: barRect.maxY)
     let offset = CGVector(dx: barCorner.x - corner.x, dy: barCorner.y - corner.y)
@@ -437,22 +468,29 @@ private final class CloseFollower {
       return
     }
     frames += 1
-    let at = String(format: "+%.0f ms", (CACurrentMediaTime() - started) * 1000)
+    if closedAt != nil { closingFrames += 1 }
+    let now = CACurrentMediaTime()
+    let at = String(format: "+%.0f ms", (now - started) * 1000)
+      + (closedAt.map { String(format: " (closing +%.0f)", (now - $0) * 1000) } ?? "")
     let scale = barRect.width / start.width
     let drift = hypot(offset.dx - start.offset.dx * scale, offset.dy - start.offset.dy * scale)
     worstDrift = max(worstDrift, drift)
     if drift > 1 {
-      wrong.append(String(format: "%@ the bar is %.1f pt off its place on the copy", at, drift))
+      let line = String(format: "%@ the bar is %.1f pt off its place on the copy", at, drift)
+      wrong.append((line, closedAt != nil))
     }
     let showing = opacity(glass) > 0.02 && glassRect.width > 0.5
     let overlapsAcross = glassRect.maxX > copyRect.minX + 0.5 && glassRect.minX < copyRect.maxX - 0.5
     if showing && overlapsAcross && glassRect.maxY > copyRect.minY + 2.5 {
-      wrong.append(String(format: "%@ the bar's glass is %.1f pt into the copy", at, glassRect.maxY - copyRect.minY))
+      let line = String(format: "%@ the bar's glass is %.1f pt into the copy", at, glassRect.maxY - copyRect.minY)
+      wrong.append((line, closedAt != nil))
     }
     if recycled {
       if let stopped {
         let moved = hypot(copyRect.midX - stopped.midX, copyRect.midY - stopped.midY)
-        if moved > 0.5 { wrong.append(String(format: "%@ recycled, but the copy still moves (%.1f pt)", at, moved)) }
+        if moved > 0.5 {
+          wrong.append((String(format: "%@ recycled, but the copy still moves (%.1f pt)", at, moved), closedAt != nil))
+        }
       } else {
         stopped = copyRect
       }
