@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode, Ref } from "react";
 import type { ViewProps } from "react-native";
-import { requireNativeViewManager, requireOptionalNativeModule } from "expo-modules-core";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
 
 export interface NativeHoldMenuHandle {
   open: () => Promise<boolean>;
@@ -76,7 +76,7 @@ interface NativeParts {
 const nativeModule = requireOptionalNativeModule<{ dismiss: () => Promise<boolean> }>("HoldMenu");
 
 function view<P extends object>(name: string): ComponentType<P> {
-  return requireNativeViewManager<P>("HoldMenu", name);
+  return requireNativeView<P>("HoldMenu", name);
 }
 
 /** `null` where the native module isn't linked (for example Expo Go): children render plainly. */

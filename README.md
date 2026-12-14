@@ -24,7 +24,7 @@ On Web the menu is built on React Aria, so a Web app installs it next to React N
 npx expo install react-dom react-native-web react-aria-components react-aria
 ```
 
-An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router (bare React Native apps without `expo` also need its peer `expo-font`).
+An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The only required peers are React, React Native and `expo`, which a bare React Native app adds with `npx install-expo-modules`. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router.
 
 ## Usage
 

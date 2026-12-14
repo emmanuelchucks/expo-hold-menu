@@ -1,2 +1,2 @@
 export const requireOptionalNativeModule = () => null;
-export const requireNativeViewManager = () => null;
+export const requireNativeView = () => null;

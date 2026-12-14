@@ -7,7 +7,7 @@ import type { HoldMenuHandle } from "../../packages/expo-hold-menu/src/types";
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
-// A stand-in for the native layer. Like expo-modules-core's adapter, each view is a class
+// A stand-in for the native layer. Like expo's requireNativeView, each view is a class
 // component, so React attaches and detaches its ref the way it does in an app (including
 // under <Activity>). Part views render as host elements so tests can read the tree native sees.
 const { triggers, partProps, mockDismiss } = vi.hoisted(() => ({
@@ -16,9 +16,9 @@ const { triggers, partProps, mockDismiss } = vi.hoisted(() => ({
   mockDismiss: vi.fn(async () => true),
 }));
 
-vi.mock("expo-modules-core", () => ({
+vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ dismiss: mockDismiss }),
-  requireNativeViewManager: (_module: string, name: string) => {
+  requireNativeView: (_module: string, name: string) => {
     if (name === "HoldMenuView") {
       return class NativeTrigger extends Component<Props> {
         record = { props: this.props, open: 0, close: 0 };
