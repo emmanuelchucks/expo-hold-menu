@@ -249,7 +249,12 @@ function HoldMenuTrigger({
 
   if (NativeParts === null) {
     return (
-      <View {...viewProps} style={style}>
+      <View
+        {...viewProps}
+        accessibilityActions={accessibilityActions}
+        onAccessibilityAction={onAccessibilityAction}
+        style={style}
+      >
         {content}
       </View>
     );

@@ -583,7 +583,7 @@ final class HoldMenuView: ExpoView {
     }
     let hostView = resolveHostView(in: window)
     let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-    let (offer, sources) = HoldMenuOffer.from(content: menuContent, rtl: rtl)
+    let (offer, sources) = HoldMenuSources.read(content: menuContent, rtl: rtl)
     if offer.isEmpty {
       abandonHold()
       return

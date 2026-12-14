@@ -1,6 +1,6 @@
 import UIKit
 
-private enum HoldMenuItem: Equatable {
+private enum OverlayItem: Equatable {
   case reaction(Int, String)
   case anyEmoji
   case action(Int)
@@ -85,11 +85,11 @@ final class HoldMenuOverlay: UIView {
   private let anyEmoji = EmojiField(frame: .zero)
 
   private var cells: [
-    (item: HoldMenuItem, view: ReactionTarget, glyphHolder: UIView, glyph: UIView, room: UIView, selected: Bool)
+    (item: OverlayItem, view: ReactionTarget, glyphHolder: UIView, glyph: UIView, room: UIView, selected: Bool)
   ] = [] {
     didSet { cellRow.accessibilityElements = cells.map { $0.view } }
   }
-  private var rows: [(item: HoldMenuItem, view: UIControl, disabled: Bool)] = [] {
+  private var rows: [(item: OverlayItem, view: UIControl, disabled: Bool)] = [] {
     didSet { rowList.accessibilityElements = rows.map { $0.view } }
   }
   private var placement = HoldMenuPlacement.unplaced
@@ -519,7 +519,7 @@ final class HoldMenuOverlay: UIView {
       room.transform = Self.roomShut
       barWindow.addSubview(room)
 
-      let item: HoldMenuItem
+      let item: OverlayItem
       let glyph: UIView
       let isSelected: Bool
 
@@ -648,7 +648,7 @@ final class HoldMenuOverlay: UIView {
         control.isEnabled = !action.disabled
         control.layer.cornerRadius = inset > 0 ? Self.rowHeight / 2 : 0
 
-        let item = HoldMenuItem.action(action.index)
+        let item = OverlayItem.action(action.index)
         if !action.disabled {
           control.addAction(UIAction { [weak self] _ in self?.choose(item) }, for: .touchUpInside)
         }
@@ -1308,7 +1308,7 @@ final class HoldMenuOverlay: UIView {
 
   // MARK: - Picking, Slide & Stretch
 
-  private func choose(_ item: HoldMenuItem) {
+  private func choose(_ item: OverlayItem) {
     guard !phase.isClosingOrClosed else { return }
     let directTap = slide == nil
     switch item {
@@ -1340,7 +1340,7 @@ final class HoldMenuOverlay: UIView {
   }
 
   /// What a tap at `point` would choose. A slide asks the same hit test a tap gets, so both reach only what's drawn.
-  private func item(at point: CGPoint) -> HoldMenuItem? {
+  private func item(at point: CGPoint) -> OverlayItem? {
     guard let hit = hitTest(point, with: nil) else { return nil }
     if let cell = cells.first(where: { hit.isDescendant(of: $0.view) }) { return cell.item }
     return rows.first(where: { !$0.disabled && hit.isDescendant(of: $0.view) })?.item
