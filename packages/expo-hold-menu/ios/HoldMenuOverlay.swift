@@ -96,7 +96,7 @@ final class HoldMenuOverlay: UIView {
   private var slide: HoldMenuSlide?
 
   private let follows = PassThroughView()
-  private let rides = PassThroughView()
+  private let rides = ShownView()
   private let lifted = ShownView()
   private let stays = PassThroughView()
   private let fingerStart: CGPoint?
@@ -237,8 +237,9 @@ final class HoldMenuOverlay: UIView {
     clip.clipsToBounds = true
     addSubview(clip)
 
-    // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar)
-    // own the stretch; `stays` (the panel) owns the iOS 18 panel shrink. `follows` also casts the copy's shadow.
+    // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar) own the
+    // stretch, and `rides` carries the bar with the copy as it lifts and goes home; `stays` (the panel) owns the iOS 18
+    // panel shrink. `follows` also casts the copy's shadow.
     // Short of room the actions overlap the copy, so they're drawn over it; otherwise the panel grows from under it
     // (an overlap that takes only the gap leaves the copy on top, so the panel's shadow doesn't fall on it).
     let coversCopy = placement.arrangement == .overlap
@@ -794,54 +795,77 @@ final class HoldMenuOverlay: UIView {
     return clipped.isNull || clipped.isEmpty ? copy : clipped
   }
 
-  private func anchor(of panelFrame: CGRect, on copy: CGRect) -> CGPoint {
+  /// The panel's corner on the copy: below it on the aligned side, or beside it, the copy's side the panel is on.
+  private func panelCorner(on copy: CGRect) -> CGPoint {
     let beside = placement.arrangement == .beside
     let x = offer.alignRight != beside ? copy.maxX : copy.minX
-    let y = panelFrame.midY < target.midY ? copy.minY : copy.maxY
+    let y = resting(panel).midY < target.midY ? copy.minY : copy.maxY
     return CGPoint(x: x, y: y)
   }
 
-  /// `view` scaled about the copy's corner beside it (iOS 18), or about its own middle along the copy's edge it
-  /// faces (iOS 26+), and carried with the copy.
-  private func shrunk(_ view: UIView, scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
+  /// The panel scaled about the visible copy's corner beside it (iOS 18), or about its own middle along the copy's
+  /// edge it faces (iOS 26+), and carried with the copy.
+  private func panelShrunk(_ scale: CGFloat, copy: CGRect, clip clipRect: CGRect) -> CGAffineTransform {
     let visible = visibleEdgeRect(of: copy, clip: clipRect)
-    var corner = anchor(of: resting(view), on: target)
-    var moved = anchor(of: resting(view), on: visible)
+    var corner = panelCorner(on: target)
+    var moved = panelCorner(on: visible)
     if Self.hasGlass {
       if placement.arrangement == .beside {
-        corner.y = view.center.y
-        moved.y = view.center.y + visible.midY - target.midY
+        corner.y = panel.center.y
+        moved.y = panel.center.y + visible.midY - target.midY
       } else {
-        corner.x = view.center.x
-        moved.x = view.center.x + visible.midX - target.midX
+        corner.x = panel.center.x
+        moved.x = panel.center.x + visible.midX - target.midX
       }
     }
-    let dx = corner.x - view.center.x
-    let dy = corner.y - view.center.y
-    let grow = CGAffineTransform(translationX: dx, y: dy)
-      .scaledBy(x: scale, y: scale)
-      .translatedBy(x: -dx, y: -dy)
-    return grow.concatenating(
-      CGAffineTransform(translationX: moved.x - corner.x, y: moved.y - corner.y)
-    )
+    return Self.scaled(scale, about: corner, of: panel)
+      .concatenating(CGAffineTransform(translationX: moved.x - corner.x, y: moved.y - corner.y))
   }
 
-  /// The x of the copy's top corner nearest the screen's middle, `inset` in from it.
-  private func innerCorner(of copy: CGRect, inset: CGFloat) -> CGFloat {
-    offer.alignRight ? copy.minX + inset : copy.maxX - inset
+  /// `view`'s transform that scales it about `point`, in its holder's coordinates.
+  private static func scaled(_ scale: CGFloat, about point: CGPoint, of view: UIView) -> CGAffineTransform {
+    let dx = point.x - view.center.x
+    let dy = point.y - view.center.y
+    return CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scale, y: scale).translatedBy(x: -dx, y: -dy)
   }
 
-  /// iOS 26+: the bar's glass as a bead on the visible copy's inner top corner, within the bar's span (carried
-  /// with the copy's aligned edge) and the stage, in the bar's coordinates.
-  private func barBead(on copy: CGRect, clip clipRect: CGRect, size beadSize: CGFloat = barBead) -> CGRect {
-    let visible = visibleEdgeRect(of: copy, clip: clipRect)
+  /// The copy's top corner on its aligned side, which placement sets the bar on in every arrangement.
+  private func barCorner(on copy: CGRect) -> CGPoint {
+    CGPoint(x: offer.alignRight ? copy.maxX : copy.minX, y: copy.minY)
+  }
+
+  /// The bar is the message's: wherever the copy goes, the bar goes as the copy's corner under it does, from where
+  /// the copy rests open to `copy`, the whole copy, however much of it the list shows. On the copy's own spring it
+  /// keeps its gap.
+  private func barCarried(with copy: CGRect) -> CGAffineTransform {
+    let rest = barCorner(on: target)
+    let moved = barCorner(on: copy)
+    return CGAffineTransform(translationX: moved.x - rest.x, y: moved.y - rest.y)
+  }
+
+  /// iOS 18: the bar at `scale` about its corner on the copy.
+  private func barShrunk(_ scale: CGFloat) -> CGAffineTransform {
+    Self.scaled(scale, about: barCorner(on: target), of: bar)
+  }
+
+  /// iOS 26+: the bar's glass as a bead on `copy`'s top corner nearest the screen's middle, within the bar's span, in
+  /// the bar's coordinates. `copy` is in the coordinates of the bar's holder, which carries the bar with the copy.
+  private func barBead(on copy: CGRect, size beadSize: CGFloat = barBead) -> CGRect {
     let rest = resting(bar)
     let size = min(beadSize, rest.width, rest.height)
-    let carried = offer.alignRight ? copy.maxX - target.maxX : copy.minX - target.minX
-    let span = rest.offsetBy(dx: carried, dy: 0).insetBy(dx: size / 2, dy: 0)
-    let midX = min(max(innerCorner(of: visible, inset: 4), span.minX), span.maxX)
-    let y = max(stage.bounds.minY, visible.minY + 2 - size)
-    return CGRect(x: midX - size / 2 - rest.minX, y: y - rest.minY, width: size, height: size)
+    let span = rest.insetBy(dx: size / 2, dy: 0)
+    let inner = offer.alignRight ? copy.minX + 4 : copy.maxX - 4
+    let midX = min(max(inner, span.minX), span.maxX)
+    return CGRect(x: midX - size / 2 - rest.minX, y: copy.minY + 2 - size - rest.minY, width: size, height: size)
+  }
+
+  /// iOS 26+, on a close: the glass folds to its bead on the copy, which ends at `copy` in the coordinates of the
+  /// bar's holder.
+  private func foldGlass(onto copy: CGRect) {
+    guard barGlass != nil, !still else { return }
+    glassPlan = []
+    glassAim = (barBead(on: copy), Self.springOmega(duration: 0.25))
+    runFrames()
   }
 
   /// Shapes the bar's glass, and the window its glyphs show through, to `glass` in the bar's coordinates. The bar
@@ -938,6 +962,7 @@ final class HoldMenuOverlay: UIView {
     picture.transform = startTransform
     picture.center = CGPoint(x: start.midX, y: start.midY)
     fit(to: start)
+    rides.transform = barCarried(with: start)
 
     // Reduce Motion doesn't change UIKit's lift (27.2: +13.7 → +25.7 pt over ~180 ms, as without it), only the menu
     // fades in rather than growing.
@@ -962,11 +987,11 @@ final class HoldMenuOverlay: UIView {
         if glass {
           // A 16 pt bead as it shows (~90-140 ms), 32 pt by ~220 ms, then the pill from ~200 ms, on the frame clock.
           let opened = CACurrentMediaTime()
-          let seed = barBead(on: target, clip: stage.bounds, size: Self.barSeed)
+          let seed = barBead(on: target, size: Self.barSeed)
           barGlass = RectSpring(seed)
           glassAim = nil
           glassPlan = [
-            (opened + 0.11, barBead(on: target, clip: stage.bounds), 45),
+            (opened + 0.11, barBead(on: target), 45),
             (opened + 0.2, bar.bounds, Self.springOmega(duration: 0.33)),
           ]
           layOutBar(seed)
@@ -974,11 +999,11 @@ final class HoldMenuOverlay: UIView {
           barMaterial.effect = surfaceEffect
           runFrames()
         } else {
-          bar.transform = shrunk(bar, scale: 0.2, copy: start, clip: initialClip)
+          bar.transform = barShrunk(0.2)
         }
       }
       if offer.hasActions {
-        panel.transform = shrunk(panel, scale: glass ? Self.glassPanelSeed : 0.2, copy: start, clip: initialClip)
+        panel.transform = panelShrunk(glass ? Self.glassPanelSeed : 0.2, copy: start, clip: initialClip)
       }
     }
 
@@ -1015,6 +1040,7 @@ final class HoldMenuOverlay: UIView {
       self.picture.center = CGPoint(x: self.target.midX, y: self.target.midY)
       self.fit(to: self.target)
       self.placeListCopy(center: CGPoint(x: self.target.midX, y: self.target.midY), transform: self.restTransform)
+      self.rides.transform = .identity
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
@@ -1077,6 +1103,9 @@ final class HoldMenuOverlay: UIView {
     }
 
     resetStretchState()
+    // However the menu closes (a pick, `close()` from the app, a recycle, a rotation), the slide ends with it.
+    slide = nil
+    finger = nil
 
     // While the emoji keyboard's frozen screen stands in for the app, home is where the copy rested in it.
     let rawResting = frozen?.restingFrame ?? restingFrame?()
@@ -1098,7 +1127,7 @@ final class HoldMenuOverlay: UIView {
     // the list along the return (ios-clip, 12-13). A close can come before the lift's springs settle, so both copies
     // start from where the copy is drawn and run the close's spring alone.
     let shown = copyShown
-    for view in [lifted, follows, copyShade, copyClipHost, picture] { Self.stopWhereShown(view.layer) }
+    for view in [lifted, follows, copyShade, copyClipHost, picture, rides, bar] { Self.stopWhereShown(view.layer) }
     listCopy.layer.removeAllAnimations()
     if canFlyBack {
       placeListCopy(center: shown.center, transform: shown.transform)
@@ -1106,18 +1135,22 @@ final class HoldMenuOverlay: UIView {
     } else {
       listCopy.alpha = 0
     }
+    // The bar goes on from where it's drawn as far as the copy goes, on the copy's spring below, so it keeps its place
+    // on the copy however early the close comes; on 26+ its glass folds around it on the frame clock.
+    let copyFrom = barCorner(on: picture.convert(picture.bounds, to: lifted)), copyTo = barCorner(on: copyEnd)
+    let barEnd = rides.transform.translatedBy(x: copyTo.x - copyFrom.x, y: copyTo.y - copyFrom.y)
     let closeChanges: () -> Void = {
       self.follows.transform = .identity
-      self.rides.transform = .identity
+      self.rides.transform = barEnd
       self.lifted.transform = .identity
       self.stays.transform = .identity
       if !self.still {
         if self.offer.hasActions {
           let scale = glass ? Self.glassPanelSeed : 0.2
-          self.panel.transform = self.shrunk(self.panel, scale: scale, copy: copyEnd, clip: endClip)
+          self.panel.transform = self.panelShrunk(scale, copy: copyEnd, clip: endClip)
         }
         if self.offer.hasReactions && !glass {
-          self.bar.transform = self.shrunk(self.bar, scale: 0.2, copy: copyEnd, clip: endClip)
+          self.bar.transform = self.barShrunk(0.2)
         }
       }
       self.panelMaterial.effect = nil
@@ -1157,11 +1190,7 @@ final class HoldMenuOverlay: UIView {
       UIView.animate(withDuration: 0.23, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
         self.bar.alpha = 0
       }
-      if offer.hasReactions, barGlass != nil, !still {
-        glassPlan = []
-        glassAim = (barBead(on: copyEnd, clip: endClip), Self.springOmega(duration: 0.25))
-        runFrames()
-      }
+      foldGlass(onto: copyEnd.offsetBy(dx: -barEnd.tx, dy: -barEnd.ty))
       glassSpring(duration: 0.25, bounce: 0, closeChanges, completion: closeCompletion)
     } else {
       spring(Self.closeDuration, damping: 1, {
@@ -1249,8 +1278,10 @@ final class HoldMenuOverlay: UIView {
       return
     }
     listCopy.removeFromSuperview()
-    // Everything the return moves stops where it's drawn, so nothing flies on onto the item the row now shows.
-    for view in [lifted, follows, copyShade, copyClipHost, picture] { Self.stopWhereShown(view.layer) }
+    // Everything the return moves stops where it's drawn, the bar with the copy, so nothing flies on onto the item
+    // the row now shows.
+    for view in [lifted, follows, copyShade, copyClipHost, picture, rides] { Self.stopWhereShown(view.layer) }
+    foldGlass(onto: picture.convert(picture.bounds, to: rides))
     UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
       self.follows.alpha = 0
     }
@@ -1429,7 +1460,10 @@ final class HoldMenuOverlay: UIView {
     guard let aim = glassAim else { return !glassPlan.isEmpty }
     shape.step(toward: aim.rect, by: time, omega: aim.omega)
     let settled = glassPlan.isEmpty && shape.settled(at: aim.rect)
-    if settled { shape = RectSpring(aim.rect) }
+    if settled {
+      shape = RectSpring(aim.rect)
+      glassAim = nil
+    }
     barGlass = shape
     layOutBar(shape.rect)
     if phase.isClosingOrClosed {
@@ -1767,12 +1801,12 @@ private final class PassThroughView: UIView {
   }
 }
 
-/// Holds what UIKit springs into place (the bar, the panel, or everything lifted as the emoji keyboard moves it),
-/// and hit-tests it where it's drawn. UIKit
-/// hit-tests the end frame and alpha an animation committed at its start, so mid-open a tap would land on the row
-/// or emoji that will be there rather than the one shown. A touch is mapped through the holder's presentation
-/// layer instead, so it lands on what's under it on screen. The holder itself draws nothing: on 26+ the bar's glass
-/// grows inside it, and a tap the glass hasn't reached goes on to the dismiss behind.
+/// Holds what UIKit springs into place (the bar, its holder riding with the copy, the panel, or everything lifted as
+/// the emoji keyboard moves it), and hit-tests it where it's drawn. UIKit hit-tests the end frame and alpha an
+/// animation committed at its start, so mid-open a tap would land on the row or emoji that will be there rather than
+/// the one shown. A touch is mapped through the holder's presentation layer instead, so it lands on what's under it on
+/// screen. The holder itself draws nothing: on 26+ the bar's glass grows inside it, and a tap the glass hasn't reached
+/// goes on to the dismiss behind.
 private final class ShownView: UIView {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     var onScreen = point
