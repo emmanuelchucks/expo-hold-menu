@@ -31,6 +31,6 @@ export function loadSymbolRenderer(): Promise<SymbolLoader | string> {
       );
     },
     (error: unknown) =>
-      `<HoldMenu.ItemIcon md> needs expo-symbols on Android (npx expo install expo-symbols), and it couldn't be imported: ${String(error)}`,
+      `<HoldMenu.ItemIcon md> needs expo-symbols on Android (npx expo install expo-symbols expo-font), and it couldn't be imported: ${String(error)}`,
   );
 }

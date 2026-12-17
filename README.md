@@ -2,13 +2,16 @@
 
 The long-press hold menu on a chat message, for React Native and Expo: the message lifts, a reaction bar sits above it and an action list below, and you can slide your finger straight onto a pick. It draws on each platform's own surfaces: **iOS** (UIKit, Liquid Glass on iOS 26+), **Android** (Jetpack Compose with Material 3 and Material You) and **Web** (React Aria). I built it from scratch on public APIs only: no private UIKit, no reflection, no React Native internals.
 
-**iOS** (iOS 27, Liquid Glass):
-
-https://github.com/user-attachments/assets/21bb372f-dafe-407c-a168-42ae0a73b04b
-
-**Android** (Material 3):
-
-https://github.com/user-attachments/assets/c271aead-a26d-4a97-9fc8-e77dc1d5f9c4
+<table>
+  <tr>
+    <th>iOS (Liquid Glass)</th>
+    <th>Android (Material 3)</th>
+  </tr>
+  <tr>
+    <td><video src="https://github.com/user-attachments/assets/21bb372f-dafe-407c-a168-42ae0a73b04b" width="300" controls muted><a href="https://github.com/emmanuelchucks/expo-hold-menu#readme">Watch the clip on GitHub</a></video></td>
+    <td><video src="https://github.com/user-attachments/assets/c271aead-a26d-4a97-9fc8-e77dc1d5f9c4" width="300" controls muted><a href="https://github.com/emmanuelchucks/expo-hold-menu#readme">Watch the clip on GitHub</a></video></td>
+  </tr>
+</table>
 
 ## Why I built this
 
@@ -32,7 +35,11 @@ On Web the menu is built on React Aria, so a Web app installs it next to React N
 npx expo install react-dom react-native-web react-aria-components react-aria
 ```
 
-An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The only required peers are React, React Native and `expo`, which a bare React Native app adds with `npx install-expo-modules`. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router.
+An iOS or Android app installs none of these. No provider, no config plugin and no theme setup. The only required peers are React, React Native and `expo`, which a bare React Native app adds with `npx install-expo-modules`. The other optional peer is [`expo-symbols`](https://docs.expo.dev/versions/latest/sdk/symbols/), which draws `md` icons on Android, as it does for Expo Router. Install it with `expo-font`, which it needs and which not every template lists, so both stay on your SDK's versions:
+
+```bash
+npx expo install expo-symbols expo-font
+```
 
 ## Usage
 

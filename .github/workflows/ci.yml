@@ -36,9 +36,12 @@ jobs:
           tar -tzf "$TARBALL" | grep -q "package/dist/index.d.ts"
           tar -tzf "$TARBALL" | grep -q "package/skills/expo-hold-menu/SKILL.md"
           tar -tzf "$TARBALL" | grep -q "package/llms.txt"
+          tar -tzf "$TARBALL" | grep -q "package/README.md"
+          tar -tzf "$TARBALL" | grep -q "package/LICENSE"
+          test -s README.md # npm publish reads the README from the folder, after packing
           tar -tzf "$TARBALL" | grep -q "package/ios/PrivacyInfo.xcprivacy"
           rm -f "$TARBALL"
-          test -z "$(git status --porcelain --ignored -- . ':!dist' ':!node_modules')"
+          test -z "$(git status --porcelain --ignored -- . ':!dist' ':!node_modules' ':!README.md' ':!llms.txt' ':!LICENSE' ':!skills')"
 
   # A mobile-only app must install the package and its required peers without a peer conflict, under npm and
   # pnpm's strict peers, on the floor SDK and the current one; a Web app adds React Aria.

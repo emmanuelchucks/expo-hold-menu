@@ -1,6 +1,6 @@
 {
   "name": "expo-hold-menu",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3) and Web (React Aria) long-press hold menu for React Native and Expo, built from scratch on public APIs.",
   "license": "MIT",
   "author": "Emmanuel Chucks",
@@ -56,8 +56,7 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "prepack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.cpSync('../../'+f,f,{recursive:true})\" && pnpm build",
-    "postpack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.rmSync(f,{recursive:true,force:true})\""
+    "prepack": "node -e \"const fs=require('node:fs');for(const f of ['README.md','llms.txt','LICENSE','skills'])fs.cpSync('../../'+f,f,{recursive:true})\" && pnpm build"
   },
   "dependencies": {
     "sf-symbols-typescript": "^2.1.0"
