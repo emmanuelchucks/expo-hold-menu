@@ -128,7 +128,10 @@ async function install(sdk, template, control, kind, pm) {
 
 const sdks = [...new Set([floorSdk(), currentSdk()])];
 const cells = sdks.flatMap((sdk) => Object.keys(templates).map((kind) => ({ sdk, kind })));
-const made = await Promise.all(cells.map(({ sdk, kind }) => createApp(sdk, kind)));
+// One at a time: parallel `npx --yes` runs on a cold cache race to install create-expo-app into the same
+// npx folder, and the loser reads a half-written package.json (EJSONPARSE, first GitHub run).
+const made = [];
+for (const { sdk, kind } of cells) made.push(await createApp(sdk, kind));
 const controls = await Promise.all(made.map(controlPeerIssues));
 const results = await Promise.all(
   cells.flatMap(({ sdk, kind }, i) =>
