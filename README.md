@@ -2,6 +2,14 @@
 
 The long-press hold menu on a chat message, for React Native and Expo: the message lifts, a reaction bar sits above it and an action list below, and you can slide your finger straight onto a pick. It draws on each platform's own surfaces: **iOS** (UIKit, Liquid Glass on iOS 26+), **Android** (Jetpack Compose with Material 3 and Material You) and **Web** (React Aria). I built it from scratch on public APIs only: no private UIKit, no reflection, no React Native internals.
 
+**iOS** (iOS 27, Liquid Glass):
+
+https://github.com/user-attachments/assets/21bb372f-dafe-407c-a168-42ae0a73b04b
+
+**Android** (Material 3):
+
+https://github.com/user-attachments/assets/c271aead-a26d-4a97-9fc8-e77dc1d5f9c4
+
 ## Why I built this
 
 Every hold-menu library I tried for a chat app broke somewhere: private UIKit APIs, frozen or janky open animations, tall messages running off the screen, LegendList or FlashList recycling a row mid-hold, or keyboard avoidance fighting the emoji keyboard. `expo-hold-menu` owns the gesture, the snapshot, the layout, the keyboard handoff and the animation natively on iOS and Android, and renders real React Aria parts on Web.
