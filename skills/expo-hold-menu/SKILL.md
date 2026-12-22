@@ -91,6 +91,7 @@ import { HoldMenu, useHoldMenu, dismissHoldMenu } from "expo-hold-menu";
 - `HoldMenu.ItemIcon` takes `sf` (SF Symbol, iOS), `md` (Material Symbol, Android, needs `expo-symbols`, installed with `expo-font`: `npx expo install expo-symbols expo-font`) and children (Web). Don't load an icon font yourself.
 - Don't build what the library decides: the keyboard stays down after a reaction (focus your composer in Reply's `onSelect`), an off-screen reaction isn't scrolled to (scroll in `onSelect` if you want it seen), tapping outside the emoji sheet closes the whole menu, and Android Back closes only the sheet.
 - On Web, light/dark is read each time the menu opens: a declared `color-scheme` of `light` or `dark`, then a `dark`/`light` class or `data-theme` on an ancestor, then the OS. There's no `colorScheme` prop.
+- Inside a message use `Pressable` (or `Text` with `onPress`), not `TouchableOpacity`: the hold cancels the press and pictures it at rest, but `TouchableOpacity`'s own 250 ms fade is pictured part-way. Don't track the hold's start to un-press things yourself.
 - Only one menu is open at a time; opening another ends the open one at once (its pick and `onOpenChange(false)` first). Don't track or close the previous menu yourself.
 - Don't reach for Expo UI's or Zeego's context menu for this: the system menus they wrap can't put a reaction bar beside a lifted custom preview on one press without private APIs.
 - Requires React 19.2+, React Native 0.85+, Expo SDK 56+, iOS 16.4+ (SDK 56's default), and a dev build (not Expo Go) on native.

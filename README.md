@@ -169,6 +169,7 @@ Both parts require `accessibilityLabel`: the button shows only an icon, so a scr
 These follow what the platforms' own menus and the big chat apps do, so the library has no option for them:
 
 - Holding a message puts the keyboard down before the menu opens, and it stays down after a reaction. A pick runs after the keyboard is down, so Reply can bring it back by focusing your composer in its `onSelect`.
+- A button or link held inside the message is let go as the hold begins: its `onPress` doesn't run, and the lifted message shows it at rest, with nothing for you to do. That holds for a press drawn from state, as `Pressable`'s and `Text`'s are. `TouchableOpacity` fades back over 250 ms of its own, so it's pictured still faded: use `Pressable` inside a message.
 - Reacting to a message whose bottom is off-screen doesn't scroll the list, as in WhatsApp, Telegram, Google Messages and iMessage. If you want the new reaction seen, scroll to it in your `onSelect`.
 - Tapping outside the emoji sheet closes the whole menu, on iOS and Android. On Android, Back or dragging the sheet down closes only the sheet, back to the menu, as Android's sheets do.
 - A message too tall for the screen with its menu: on iOS it's shown whole, shrunk only as far as it must be to fit below the reactions, with the actions over its end, as UIKit's own context menu shows a tall preview. On Android it's shrunk only if it then fits whole with the menu at 55% of its size or more; otherwise it lifts at its own size, showing its start, faded where it's cut.
