@@ -44,7 +44,7 @@ export interface HoldMenuRootProps {
    * `expo-image`'s is. If this changes while pressing or open, the active menu cancels with a fade.
    */
   recyclingKey?: string | null | undefined;
-  /** Called with `true` when the menu finishes opening and `false` after it closes. */
+  /** Called with `true` as the menu shows (a keyboard may still be going down) and `false` after it closes. */
   onOpenChange?: ((open: boolean) => void) | undefined;
   /** Imperative ref with `open(options?)` and `close()`. */
   ref?: Ref<HoldMenuHandle> | undefined;
