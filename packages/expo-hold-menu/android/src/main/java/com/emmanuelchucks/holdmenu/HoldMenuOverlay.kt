@@ -361,7 +361,7 @@ class HoldMenuOverlay(
   // so it's the one motion whether the row glides, jumps or turns back. Landed, the menu stays where it is.
   private var carry by mutableFloatStateOf(0f)
   private var carrySpeed = 0f
-  private var carryAim = 0f
+  private var carryAim by mutableFloatStateOf(0f)
   private var row: Rect? = null
   private var rowMovedAt: Long? = null
   private var lifted = false
@@ -442,7 +442,7 @@ class HoldMenuOverlay(
 
   fun attach() {
     hostFrame.alpha = 0f
-    row = restingFrame()
+    row = from
     // A window that animates with the keyboard says it's hidden as the animation starts, while it, and the list riding
     // on it, still move; the animation's start is reported before that. As a direct child of the window's content, this
     // hears it wherever the trigger sits: no ancestor of the trigger that consumes insets (a `ComposeView`) is above it.
@@ -594,6 +594,9 @@ class HoldMenuOverlay(
       fading()
     } else {
       row = visibleBack
+      // Mid-lift the copy is still part of the way from where its row was: it goes on from there, not from where the
+      // row is now.
+      carry += (1f - progress.value.coerceIn(0f, 1f)) * (from.top - (visibleBack.top - carried))
     }
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
@@ -807,13 +810,11 @@ class HoldMenuOverlay(
     }
   }
 
-  /** The keyboard the open put away is still going: its animation runs, or, for a while, its hide hasn't been heard of. */
+  /** The keyboard the open put away is still going, for as long as one takes: Android 11 can leave out a hide's end. */
   private fun keyboardLeaving(sinceOpen: Long): Boolean {
-    if (!typing) return false
-    if (keyboardMoves) return true
+    if (!typing || sinceOpen > KEYBOARD_NS) return false
     val insets = hostFrame.rootWindowInsets ?: return false
-    return sinceOpen < KEYBOARD_NS &&
-      WindowInsetsCompat.toWindowInsetsCompat(insets, hostFrame).isVisible(WindowInsetsCompat.Type.ime())
+    return keyboardMoves || WindowInsetsCompat.toWindowInsetsCompat(insets, hostFrame).isVisible(WindowInsetsCompat.Type.ime())
   }
 
   /** The menu stays where it's drawn, whatever its row does. */
@@ -829,8 +830,8 @@ class HoldMenuOverlay(
 
   private fun computeSheetLift(shown: HoldMenuPlacement, sheetTop: Float?): Float {
     if (sheetTop == null) return 0f
-    val copyBottom = ((shown.copy.y + shown.copy.height) * density).toFloat()
-    val topBound = if (offer.hasReactions && shown.bar != null) {
+    val copyBottom = ((shown.copy.y + shown.copy.height) * density).toFloat() + carry
+    val topBound = carry + if (offer.hasReactions && shown.bar != null) {
       (shown.bar.y * density).toFloat()
     } else {
       (shown.copy.y * density).toFloat()
@@ -1694,7 +1695,7 @@ class HoldMenuOverlay(
     private val CARRY = FloatSpringSpec(OPEN_DAMPING, OPEN_STIFFNESS)
     private const val ROW_STILL_NS = 100_000_000L
     private const val MOST_NS = 1_000_000_000L
-    // How long a hide that's never reported is waited for.
+    // How long a hide whose end is never reported is waited for.
     private const val KEYBOARD_NS = 800_000_000L
 
     // Keyboard focus is drawn as the slide's highlight, in keyboard mode only; the ripple draws presses.

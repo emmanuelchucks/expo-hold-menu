@@ -241,6 +241,7 @@ final class HoldMenuOverlay: UIView {
     addSubview(clip)
     stage.frame = clip.bounds
     stage.bounds = stage.frame
+    stage.unbounded = true
     clip.addSubview(stage)
 
     // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar) own the
@@ -986,7 +987,7 @@ final class HoldMenuOverlay: UIView {
   /// 26.5), and the row its leaving moves carries the menu along.
   func open(pressed: CGAffineTransform, shadow: Float, typing: Bool = false) {
     openedAt = CACurrentMediaTime()
-    row = restingFrame?()
+    row = from
     keyboardUp = typing
     pressGrow = CGAffineTransform(a: pressed.a, b: pressed.b, c: pressed.c, d: pressed.d, tx: 0, ty: 0)
     let start = startFrame
@@ -1338,6 +1339,9 @@ final class HoldMenuOverlay: UIView {
     foldGlass(onto: picture.convert(picture.bounds, to: rides))
     UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
       self.follows.alpha = 0
+    } completion: { _ in
+      // The return may have ended before this, waiting only for the row that's gone.
+      self.handBackIfReady()
     }
   }
 
@@ -1514,6 +1518,7 @@ final class HoldMenuOverlay: UIView {
           : CGFloat(place(on: current).copy.y - placement.copy.y)
         self.row = current
         rowMovedAt = now
+        dropListCopy()
       }
       // Lists settle a frame or two after the keyboard has gone; one that never does isn't waited for.
       let still = rowMovedAt.map { now - $0 > 0.1 } ?? true
@@ -1527,6 +1532,14 @@ final class HoldMenuOverlay: UIView {
     stage.transform = CGAffineTransform(translationX: 0, y: carry.value)
     if arrived { handBackIfReady() }
     return !landed || !arrived
+  }
+
+  /// Leaves only the copy above everything, whole: the one in the list goes where the row does.
+  private func dropListCopy() {
+    follows.layer.removeAnimation(forKey: "opacity")
+    follows.alpha = 1
+    listCopy.layer.removeAllAnimations()
+    listCopy.alpha = 0
   }
 
   private func land() {
@@ -1725,10 +1738,7 @@ final class HoldMenuOverlay: UIView {
     // fading out of the lift (an early `+` on 26+), it's done fading at once, and the screen is frozen as it is
     // once it's gone, so the shield never holds it.
     let listCopyDrawn = (listCopy.layer.presentation()?.opacity ?? Float(listCopy.alpha)) > 0
-    follows.layer.removeAnimation(forKey: "opacity")
-    follows.alpha = 1
-    listCopy.layer.removeAllAnimations()
-    listCopy.alpha = 0
+    dropListCopy()
     let frozenList = UIView(frame: resting.clip ?? sourceClip)
     frozenList.bounds.origin = frozenList.frame.origin
     frozenList.clipsToBounds = true
@@ -1761,6 +1771,8 @@ final class HoldMenuOverlay: UIView {
   private func startTypingEmoji() {
     guard case .open = phase else { return }
     phase = .typingEmoji
+    // The list moves under the emoji keyboard too, behind the frozen screen.
+    landed = true
     // `+` again while the keyboard is still going down: the screen frozen for it still stands in for the app.
     if frozen == nil { freeze() }
     spring(0.18, damping: 1) { self.panel.alpha = 0 }
@@ -1787,6 +1799,7 @@ final class HoldMenuOverlay: UIView {
   }
 
   @objc private func keyboardHid(_ note: Notification) {
+    keyboardHideFallback?.cancel()
     keyboardUp = false
     switch phase {
     case .open: thaw()
@@ -1891,6 +1904,13 @@ private final class WeakDisplayTarget: NSObject {
 }
 
 private final class PassThroughView: UIView {
+  /// Its views take touches wherever it has carried them; what it's in bounds them.
+  var unbounded = false
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    unbounded || super.point(inside: point, with: event)
+  }
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     return hit === self ? nil : hit

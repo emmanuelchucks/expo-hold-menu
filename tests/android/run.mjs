@@ -231,6 +231,8 @@ try {
     touch("UP", at);
     const plain = await settled("the menu at rest", menuBox);
     const off = Math.max(...opened.map((edge, i) => Math.abs(edge - plain[i])));
+    // The chat's list rides the keyboard; without that this would prove nothing.
+    if (tab === "chat") check("chat: its message moved with the keyboard", Math.abs(home[1] - held.box[1]) > height * 0.1);
     check(`${tab}: the menu rests where one opened with no keyboard does`, off <= 2, `${off} px off, its message ${home[1] - held.box[1]} px from where it was held`);
     shell("input keyevent BACK");
     await until("the menu to close", () => menuBox() === undefined);
@@ -242,8 +244,19 @@ try {
       shell(`input motionevent DOWN ${x} ${y}; sleep ${((HOLD_MS + 150 + ms) / 1000).toFixed(3)}; input motionevent UP ${x} ${y}; input tap ${width - 8} ${height >> 3}`);
       await sleep(1200);
       const after = nodes();
+      // The keyboard goes only as a menu shows, so this one did.
+      check(`${tab}: a menu had opened ${ms} ms in`, !typing());
       check(`${tab}: a tap outside ${ms} ms in ends it, its message back in the list`, menuBox(after) === undefined && after.some((node) => node.id === id));
     }
+    if (tab !== "chat") continue;
+    // Reply, picked by a slide while the menu is still landing: it runs once the keyboard is down, and brings it back.
+    await type();
+    const { at: [x, y] } = await until("a message to hold", row);
+    const [toX, toY] = [(plain[0] + plain[2]) >> 1, (plain[1] + plain[3]) >> 1];
+    shell(`input motionevent DOWN ${x} ${y}; sleep ${((HOLD_MS + 250) / 1000).toFixed(3)}; input motionevent MOVE ${(x + toX) >> 1} ${(y + toY) >> 1}; input motionevent MOVE ${toX} ${toY}; input motionevent UP ${toX} ${toY}`);
+    await sleep(2000);
+    const status = nodes().find((node) => node.id === "status-banner")?.text ?? "";
+    check("chat: Reply picked mid-landing runs and brings the keyboard back", status.startsWith("Replying to") && typing(), status);
   }
 } finally {
   shell(`cmd uimode night ${nightBefore}`);

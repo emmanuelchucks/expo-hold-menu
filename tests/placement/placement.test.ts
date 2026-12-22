@@ -708,11 +708,11 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       const input = layoutInput(layout);
       return [input, { ...input, copy: { ...input.copy, y } }];
     });
-    const { swift } = runNativeTwins(inputs.map(placementLine));
+    const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));
     const wrong: string[] = [];
     let travelled = 0;
-    for (let i = 0; i < inputs.length; i += 2) {
-      const [a, b] = [parsePlacement(swift[i]!), parsePlacement(swift[i + 1]!)];
+    for (const answers of [swift, kotlin]) for (let i = 0; i < inputs.length; i += 2) {
+      const [a, b] = [parsePlacement(answers[i]!), parsePlacement(answers[i + 1]!)];
       const by = b.copy.y - a.copy.y;
       if (Math.abs(by) > 1) travelled += 1;
       const along = (r: HoldMenuRect | null) => r && { ...r, y: r.y + by };
@@ -724,10 +724,10 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
         rectClose(along(a.bar), b.bar, 2 * pixel) &&
         rectClose(along(a.actions), b.actions, 2 * pixel) &&
         rectClose(a.viewport, b.viewport);
-      if (!same) wrong.push(`${JSON.stringify(inputs[i])} to y ${inputs[i + 1]!.copy.y}: ${swift[i]} -> ${swift[i + 1]}`);
+      if (!same) wrong.push(`${JSON.stringify(inputs[i])} to y ${inputs[i + 1]!.copy.y}: ${answers[i]} -> ${answers[i + 1]}`);
     }
     expect(wrong.slice(0, 3)).toStrictEqual([]);
-    expect(travelled).toBeGreaterThan(400);
+    expect(travelled).toBeGreaterThan(800);
   });
 });
 

@@ -105,7 +105,7 @@ final class OverlayTouchTest {
     }
   }
 
-  private enum Ending { case pick, outside, recycled }
+  private enum Ending { case pick, outside, recycled, recycledLate }
 
   /// Closes `after` the open (from rest, or mid-lift), each by a pick, a tap outside, or a tap outside whose row is
   /// recycled 60 ms into the return. "shifted" moves up for its menu, "top-clipped" rests with its top 50 pt under the
@@ -180,7 +180,7 @@ final class OverlayTouchTest {
       switch close.ending {
       case .pick: control("Reply", in: overlay)?.sendActions(for: .touchUpInside)
       case .outside: overlay.close(picked: nil)
-      case .recycled:
+      case .recycled, .recycledLate:
         overlay.close(picked: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
           follower?.recycled = true
@@ -229,7 +229,7 @@ final class OverlayTouchTest {
       ("from under the edge", 1, top + 20, height * 0.35, top + 60),
       ("tall", 3, -500, height * 0.35, nil),
     ]
-    let closes: [(TimeInterval, Ending)] = [(1.2, .outside), (0.03, .outside), (0.12, .pick), (0.25, .outside), (0.45, .pick), (0.12, .recycled)]
+    let closes: [(TimeInterval, Ending)] = [(1.2, .outside), (0.03, .outside), (0.12, .pick), (0.25, .outside), (0.45, .pick), (0.12, .recycled), (0.03, .recycledLate)]
     return places.flatMap { place in
       Riding.allCases.flatMap { riding in
         // Every moment for the newest message, the case a chat meets most; at rest and mid-lift for the others.
@@ -275,7 +275,8 @@ final class OverlayTouchTest {
       picked = $0
       follower.stop()
       let last = follower.last
-      if moving.ending != .recycled {
+      let gone = moving.ending == .recycled || moving.ending == .recycledLate
+      if !gone {
         let off = hypot(last.midX - source.frame.midX, last.midY - source.frame.midY)
         if off > 1.5 { wrong.append(String(format: "handed back %.1f pt off its row", off)) }
         if !keyboardDown { wrong.append("handed back before the keyboard was down") }
@@ -284,15 +285,23 @@ final class OverlayTouchTest {
         wrong.append("still moved after its row was recycled")
       }
       wrong += follower.wrong
+      // The lift's own spring goes a few points past, as UIKit's does; more is another motion.
+      let past = follower.past(from: moving.from, to: restingCopy.y), way = abs(moving.by)
+      if !gone && past > 6 + way * 0.05 { wrong.append(String(format: "went %.0f pt out of its way", past)) }
       if follower.judged < 8 { wrong.append("only \(follower.judged) of \(follower.frames) frames came on time, too few to judge") }
       if wrong.isEmpty {
-        say(String(format: "moving %@: %d frames judged, one motion (at most %.0f pt/s, %.0f pt past its way)", moving.name, follower.judged, follower.fastest, follower.past(from: moving.from, to: restingCopy.y)))
+        say(String(format: "moving %@: %d frames judged, one motion (at most %.0f pt/s, %.0f pt past its way)", moving.name, follower.judged, follower.fastest, past))
       } else {
         failed = true
         say("moving \(moving.name): " + wrong.prefix(4).joined(separator: "; "))
       }
       source.removeFromSuperview()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.runMovingCase(index + 1) }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [self] in
+      guard overlay.superview != nil else { return }
+      say("moving \(moving.name): never handed back\nFAIL")
+      exit(1)
     }
     overlay.open(pressed: .identity, shadow: 0, typing: true)
     ride(source, by: moving.by, moving.riding)
@@ -305,13 +314,17 @@ final class OverlayTouchTest {
         let at = shown(copy, in: overlay)
         let off = hypot(at.midX - restingCopy.x, at.midY - restingCopy.y)
         if off > 1 { wrong.append(String(format: "rests %.1f pt from where a menu opened there does", off)) }
+        // Carried this far, it still takes touches where it's drawn, and only there.
+        self.overlay = overlay
+        check("moving \(moving.name)", at: moving.after, atRest: true)
       }
       switch moving.ending {
       case .pick: control("Reply", in: overlay)?.sendActions(for: .touchUpInside)
       case .outside: overlay.close(picked: nil)
-      case .recycled:
+      case .recycled, .recycledLate:
         overlay.close(picked: nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+        // Late: once the return has ended and only the row, or its keyboard, is waited for.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (moving.ending == .recycled ? 0.06 : 0.3)) {
           overlay.sourceGone()
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { recycledAt = follower.last }
         }
