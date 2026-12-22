@@ -7,7 +7,8 @@
  *
  * Apps come from the templates as they are, with nothing pinned by hand: `blank-typescript` is a mobile-only
  * app, and `default` (which has react-dom and react-native-web) gets React Aria at the package's peer ranges,
- * as README's install section says. npm's default install fails only on a conflict it can't place, so
+ * as README's install section says; `icons` is the mobile app with `expo-symbols` and `expo-font` at the
+ * versions `npx expo install` picks. npm's default install fails only on a conflict it can't place, so
  * `npm ls --all` checks the tree too. The stock `default` app already has a peer issue of its own under pnpm
  * (`@react-native/metro-config`), so pnpm's `peers check` must match the same app's without the package.
  * A peer the app doesn't list is placed by the package manager, which can pick a newer release than the
@@ -28,7 +29,7 @@ mkdirSync(out, { recursive: true });
 const tarball = packPackage(out);
 const exec = promisify(execFile);
 
-const templates = { mobile: "blank-typescript", web: "default" };
+const templates = { mobile: "blank-typescript", web: "default", icons: "blank-typescript" };
 const steps = {
   npm: [
     ["npm", ["install", "--no-audit", "--no-fund"]],
@@ -100,13 +101,19 @@ async function controlPeerIssues(template) {
   return peerIssues(app);
 }
 
-async function install(sdk, template, control, kind, pm) {
+/** The versions `npx expo install` would pick for this app's SDK, from its installed `expo`. */
+const sdkVersions = (template) => readJson(resolveFrom(join(`${template}-control`, "node_modules/expo"), "expo/bundledNativeModules.json"));
+
+async function install(sdk, template, control, versions, kind, pm) {
   const app = join(out, `sdk${sdk}-${kind}-${pm}`);
   cpSync(template, app, { recursive: true });
   const manifest = readJson(join(app, "package.json"));
   manifest.dependencies["expo-hold-menu"] = `file:${tarball}`;
   if (kind === "web") {
     for (const name of ["react-aria", "react-aria-components"]) manifest.dependencies[name] = pkg.peerDependencies[name];
+  }
+  if (kind === "icons") {
+    for (const name of ["expo-symbols", "expo-font"]) manifest.dependencies[name] = versions[name];
   }
   writeFileSync(join(app, "package.json"), JSON.stringify(manifest, null, 2));
   const label = `SDK ${sdk} ${kind} ${pm}`;
@@ -135,7 +142,7 @@ for (const { sdk, kind } of cells) made.push(await createApp(sdk, kind));
 const controls = await Promise.all(made.map(controlPeerIssues));
 const results = await Promise.all(
   cells.flatMap(({ sdk, kind }, i) =>
-    Object.keys(steps).map((pm) => install(sdk, made[i], controls[i], kind, pm)),
+    Object.keys(steps).map((pm) => install(sdk, made[i], controls[i], sdkVersions(made[i]), kind, pm)),
   ),
 );
 console.log(results.join("\n"));

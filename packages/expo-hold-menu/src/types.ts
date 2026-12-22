@@ -180,7 +180,8 @@ export interface HoldMenuItemIconProps extends HoldMenuWebStyleProps {
   /** SF Symbol drawn on iOS. */
   sf?: SFSymbol | undefined;
   /**
-   * Material Symbol drawn on Android (requires `expo-symbols`, as Expo Router's `md` icons do).
+   * Material Symbol drawn on Android (requires `expo-symbols` and `expo-font`:
+   * `npx expo install expo-symbols expo-font`).
    * Directional symbols such as `reply` flip in right-to-left layouts.
    */
   md?: MaterialSymbol | undefined;

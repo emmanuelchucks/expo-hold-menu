@@ -12,7 +12,7 @@ apply plugin: 'expo-module-gradle-plugin'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 group = 'com.emmanuelchucks.holdmenu'
-version = '0.1.1'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
 
 // Stable floor versions compatible with Expo SDK 55+ (compileSdk 35+, Kotlin 2.0+) and newer SDKs.
 // Host apps may override upward via rootProject.ext; Gradle also resolves upward automatically
