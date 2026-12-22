@@ -503,6 +503,53 @@ describe("place() pinned answers, one per arrangement and side", () => {
   });
 });
 
+type Sampled<A> = A extends fc.Arbitrary<infer T> ? T : never;
+
+const anyLayout = fc.record({
+  window: fc.record({
+    width: fc.integer({ min: 260, max: 1400 }),
+    height: fc.integer({ min: 100, max: 1400 }),
+  }),
+  safe: fc.record({
+    top: fc.integer({ min: 0, max: 64 }),
+    left: fc.integer({ min: 0, max: 60 }),
+    bottom: fc.integer({ min: 0, max: 40 }),
+    right: fc.integer({ min: 0, max: 60 }),
+  }),
+  copy: fc.record({
+    x: fc.integer({ min: 0, max: 500 }),
+    y: fc.integer({ min: 0, max: 900 }),
+    width: fc.integer({ min: 40, max: 420 }),
+    height: fc.integer({ min: 24, max: 4000 }),
+  }),
+  bar: fc.option(
+    fc.record({
+      width: fc.integer({ min: 100, max: 400 }),
+      height: fc.integer({ min: 48, max: 80 }),
+    }),
+    { nil: null },
+  ),
+  actions: fc.option(
+    fc.record({
+      width: fc.integer({ min: 140, max: 360 }),
+      height: fc.integer({ min: 44, max: 560 }),
+    }),
+    { nil: null },
+  ),
+  alignRight: fc.boolean(),
+  pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
+  barGap: fc.constantFrom(4, 5, 8),
+  platform: fc.constantFrom(
+    { lift: 0, maxLift: 1, overlap: false },
+    { lift: 26, maxLift: 1.15, overlap: true },
+  ),
+});
+
+const layoutInput = ({ pixelScale, barGap, platform, ...layout }: Sampled<typeof anyLayout>): HoldMenuPlacementInput => ({
+  ...layout,
+  options: { pixelScale, barGap, ...platform },
+});
+
 describe("placement differential suite (Swift vs Kotlin)", () => {
   const windows = [
     { name: "se", w: 320, h: 568, safe: { top: 20, left: 0, bottom: 0, right: 0 } },
@@ -634,57 +681,11 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
 
   it("matches between Swift and Kotlin on 400 fast-check fuzzed layouts", () => {
     const samples = fc.sample(
-      fc.record({
-        window: fc.record({
-          width: fc.integer({ min: 260, max: 1400 }),
-          height: fc.integer({ min: 100, max: 1400 }),
-        }),
-        safe: fc.record({
-          top: fc.integer({ min: 0, max: 64 }),
-          left: fc.integer({ min: 0, max: 60 }),
-          bottom: fc.integer({ min: 0, max: 40 }),
-          right: fc.integer({ min: 0, max: 60 }),
-        }),
-        copy: fc.record({
-          x: fc.integer({ min: 0, max: 500 }),
-          y: fc.integer({ min: 0, max: 900 }),
-          width: fc.integer({ min: 40, max: 420 }),
-          height: fc.integer({ min: 24, max: 4000 }),
-        }),
-        bar: fc.option(
-          fc.record({
-            width: fc.integer({ min: 100, max: 400 }),
-            height: fc.integer({ min: 48, max: 80 }),
-          }),
-          { nil: null },
-        ),
-        actions: fc.option(
-          fc.record({
-            width: fc.integer({ min: 140, max: 360 }),
-            height: fc.integer({ min: 44, max: 560 }),
-          }),
-          { nil: null },
-        ),
-        alignRight: fc.boolean(),
-        pixelScale: fc.constantFrom(0, 1, 2, 2.625, 3),
-        barGap: fc.constantFrom(4, 5, 8),
-        platform: fc.constantFrom(
-          { lift: 0, maxLift: 1, overlap: false },
-          { lift: 26, maxLift: 1.15, overlap: true },
-        ),
-      }),
+      anyLayout,
       400,
     );
 
-    const inputs: HoldMenuPlacementInput[] = samples.map((s) => ({
-      window: s.window,
-      safe: s.safe,
-      copy: s.copy,
-      bar: s.bar,
-      actions: s.actions,
-      alignRight: s.alignRight,
-      options: { pixelScale: s.pixelScale, barGap: s.barGap, ...s.platform },
-    }));
+    const inputs = samples.map(layoutInput);
 
     const { swift, kotlin } = runNativeTwins(inputs.map(placementLine));
     const diffs: string[] = [];
@@ -697,6 +698,36 @@ describe("placement differential suite (Swift vs Kotlin)", () => {
       if (inv.length > 0) diffs.push(`fuzz #${i} inv: ${inv.join(",")}`);
     }
     expect(diffs.slice(0, 10)).toStrictEqual([]);
+  });
+
+  // What lets the menu follow a row the keyboard's leaving moves as one piece: the menu it opens with is the menu it
+  // lands with, somewhere else on the screen.
+  it("a row moved up or down moves its whole menu by one distance, and changes nothing else", () => {
+    const moved = fc.sample(fc.tuple(anyLayout, fc.integer({ min: -400, max: 1400 })), 5000);
+    const inputs = moved.flatMap(([layout, y]) => {
+      const input = layoutInput(layout);
+      return [input, { ...input, copy: { ...input.copy, y } }];
+    });
+    const { swift } = runNativeTwins(inputs.map(placementLine));
+    const wrong: string[] = [];
+    let travelled = 0;
+    for (let i = 0; i < inputs.length; i += 2) {
+      const [a, b] = [parsePlacement(swift[i]!), parsePlacement(swift[i + 1]!)];
+      const by = b.copy.y - a.copy.y;
+      if (Math.abs(by) > 1) travelled += 1;
+      const along = (r: HoldMenuRect | null) => r && { ...r, y: r.y + by };
+      // Each edge is snapped to a pixel on its own.
+      const pixel = 1 / (inputs[i]!.options?.pixelScale || 1) + TOLERANCE;
+      const same =
+        Math.abs(a.scale - b.scale) < 0.001 &&
+        rectClose(along(a.copy), b.copy, pixel) &&
+        rectClose(along(a.bar), b.bar, 2 * pixel) &&
+        rectClose(along(a.actions), b.actions, 2 * pixel) &&
+        rectClose(a.viewport, b.viewport);
+      if (!same) wrong.push(`${JSON.stringify(inputs[i])} to y ${inputs[i + 1]!.copy.y}: ${swift[i]} -> ${swift[i + 1]}`);
+    }
+    expect(wrong.slice(0, 3)).toStrictEqual([]);
+    expect(travelled).toBeGreaterThan(400);
   });
 });
 
