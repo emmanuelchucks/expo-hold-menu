@@ -463,6 +463,7 @@ final class OverlayTouchTest {
     var swallowed: [CGPoint] = []
     var offTarget: [CGPoint] = []
     var unseen: [CGPoint] = []
+    var furthest: CGFloat = 0, onEdge: CGFloat = 0
     var points = 0
     var onEmoji = 0
     var onRows = 0
@@ -477,7 +478,13 @@ final class OverlayTouchTest {
         guard hit is UIControl, hit.bounds.size != overlay.bounds.size else { continue }
         let drawn = drawnAt[ObjectIdentifier(hit)] ?? shown(hit, in: overlay)
         drawnAt[ObjectIdentifier(hit)] = drawn
-        if !drawn.contains(point) { offTarget.append(point) }
+        // By more than a rounded edge: a row's bottom edge on a point is drawn a hair above it.
+        if !drawn.insetBy(dx: -0.25, dy: -0.25).contains(point) {
+          offTarget.append(point)
+          furthest = max(furthest, drawn.minX - point.x, point.x - drawn.maxX, drawn.minY - point.y, point.y - drawn.maxY)
+        } else if !drawn.contains(point) {
+          onEdge = max(onEdge, drawn.minX - point.x, point.x - drawn.maxX, drawn.minY - point.y, point.y - drawn.maxY)
+        }
         if let emoji = hit.accessibilityLabel.flatMap({ glyphs[$0] }) {
           onEmoji += 1
           if opacity(emoji, in: overlay) <= 0.01 { unseen.append(point) }
@@ -493,10 +500,10 @@ final class OverlayTouchTest {
     var wrong: [String] = []
     if atRest && (onEmoji == 0 || onRows == 0) { wrong.append("at rest, \(onEmoji) points reach an emoji, \(onRows) a row") }
     if !swallowed.isEmpty { wrong.append("\(swallowed.count) swallowed within \(box(swallowed))") }
-    if !offTarget.isEmpty { wrong.append("\(offTarget.count) land on an emoji or row drawn elsewhere, within \(box(offTarget))") }
+    if !offTarget.isEmpty { wrong.append("\(offTarget.count) land on an emoji or row drawn elsewhere, up to \(furthest) pt away, within \(box(offTarget))") }
     if !unseen.isEmpty { wrong.append("\(unseen.count) reach an emoji not yet drawn, within \(box(unseen))") }
     if wrong.isEmpty {
-      say("\(name) \(at): \(points) points, none swallowed, \(onEmoji) on drawn emoji, \(onRows) on rows")
+      say("\(name) \(at): \(points) points, none swallowed, \(onEmoji) on drawn emoji, \(onRows) on rows\(onEdge > 0 ? ", an edge out by \(onEdge) pt" : "")")
     } else {
       failed = true
       say("\(name) \(at): " + wrong.joined(separator: "; "))
