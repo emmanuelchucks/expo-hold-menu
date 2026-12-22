@@ -498,7 +498,8 @@ class HoldMenuOverlay(
       hostFrame,
       ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
     )
-    hostFrame.requestFocus()
+    // While the keyboard is up, Back is the keyboard's; the frame takes the focus as it goes, below.
+    if (!typing) hostFrame.requestFocus()
 
     val listener = object : ViewTreeObserver.OnPreDrawListener {
       override fun onPreDraw(): Boolean {
@@ -509,8 +510,16 @@ class HoldMenuOverlay(
           ready()
           handedOff = true
           openDrawn = firstFrame()
-          // As the menu shows, as UIKit's does, not before: a hold that ends without a menu leaves the typing alone.
-          if (typing) hostFrame.post { if (!removed) SoftwareKeyboardControllerCompat(hostFrame).hide() }
+          // As the menu shows, as UIKit's does, not before: a hold that ends without a menu leaves the typing alone. While
+          // the text field still has the focus: once it's gone the system no longer takes the keyboard for this window's,
+          // and hides it a second time after it has already left (Android 13).
+          if (typing) {
+            hostFrame.post {
+              if (removed) return@post
+              SoftwareKeyboardControllerCompat(hostFrame).hide()
+              hostFrame.requestFocus()
+            }
+          }
         }
         return true
       }

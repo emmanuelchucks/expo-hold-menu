@@ -475,7 +475,7 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
       val shield = WaitShield(token)
       waiting.shield = shield
       host.container.addView(shield, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-      // Laid out now, so a touch before the next frame already lands on it, and focused, so Back and Escape do.
+      // Laid out now, so a touch before the next frame already lands on it.
       shield.measure(
         MeasureSpec.makeMeasureSpec(host.container.width, MeasureSpec.EXACTLY),
         MeasureSpec.makeMeasureSpec(host.container.height, MeasureSpec.EXACTLY),
@@ -495,7 +495,9 @@ class HoldMenuView(context: Context, appContext: AppContext) : ExpoView(context,
           }
         }.also { owner.onBackPressedDispatcher.addCallback(it) }
       }
-      shield.requestFocus()
+      // Focused, so Back and Escape land on it too. With the keyboard up they're the keyboard's first, so the text field
+      // keeps its focus, and the typing goes on if no menu shows.
+      if (!waiting.focusBefore.typing) shield.requestFocus()
     }
     onHoldStart(mapOf("token" to token.toDouble()))
     return true
