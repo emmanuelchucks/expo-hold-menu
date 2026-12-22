@@ -163,6 +163,8 @@ final class HoldMenuOverlay: UIView {
 
   private var highlightColor: UIColor { UIColor.label.withAlphaComponent(0.11) }
   private var reactionSelectedColor: UIColor { UIColor.label.withAlphaComponent(0.14) }
+  /// With the blur before iOS 26 it leaves a page as dark as UIKit's own menu does (18.5: white to 207, a dark chat's 20
+  /// to 22), so the menu stands out from it; the blur alone lightens a dark page to nearly the menu's own grey.
   private var scrimColor: UIColor { UIColor.black.withAlphaComponent(isDark ? 0.42 : 0.18) }
 
   init(
@@ -712,21 +714,13 @@ final class HoldMenuOverlay: UIView {
     if offer.hasReactions {
       barMaterial.layer.cornerRadius = barRadius
       barMaterial.clipsToBounds = true
-      applyDarkHairlineIfNeeded(barMaterial)
       shade(bar, radius: barRadius)
     }
     if offer.hasActions {
       panelMaterial.layer.cornerRadius = look.radius
       panelMaterial.clipsToBounds = true
-      applyDarkHairlineIfNeeded(panelMaterial)
       shade(panel, radius: look.radius)
     }
-  }
-
-  private func applyDarkHairlineIfNeeded(_ view: UIView) {
-    guard !Self.hasGlass && isDark else { return }
-    view.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
-    view.layer.borderWidth = 1.0 / max(1.0, hostWindow?.screen.scale ?? 2.0)
   }
 
   private func shade(_ view: UIView, radius: CGFloat) {
@@ -1092,11 +1086,9 @@ final class HoldMenuOverlay: UIView {
     let menuChanges: () -> Void = {
       if !glass {
         self.blur.effect = UIBlurEffect(style: .systemUltraThinMaterial)
-        self.scrim.alpha = 0.12
         barChanges()
-      } else {
-        self.scrim.alpha = 1
       }
+      self.scrim.alpha = 1
       if self.offer.hasActions {
         self.panelMaterial.effect = self.surfaceEffect
         self.panel.transform = .identity
