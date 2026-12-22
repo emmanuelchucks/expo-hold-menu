@@ -284,13 +284,13 @@ final class OverlayTouchTest {
       } else if let recycledAt, hypot(last.midX - recycledAt.midX, last.midY - recycledAt.midY) > 1 {
         wrong.append("still moved after its row was recycled")
       }
-      wrong += follower.wrong
+      wrong += follower.jumps
       // The lift's own spring goes a few points past, as UIKit's does; more is another motion.
       let past = follower.past(from: moving.from, to: restingCopy.y), way = abs(moving.by)
       if !gone && past > 6 + way * 0.05 { wrong.append(String(format: "went %.0f pt out of its way", past)) }
-      if follower.judged < 8 { wrong.append("only \(follower.judged) of \(follower.frames) frames came on time, too few to judge") }
+      if follower.judged < 8 { wrong.append("only \(follower.judged) frames came on time, too few to judge") }
       if wrong.isEmpty {
-        say(String(format: "moving %@: %d frames judged, one motion (at most %.0f pt/s, %.0f pt past its way)", moving.name, follower.judged, follower.fastest, past))
+        say(String(format: "moving %@: %d frames judged, one motion (at most %.0f pt a frame, %.0f pt past its way)", moving.name, follower.judged, follower.furthest, past))
       } else {
         failed = true
         say("moving \(moving.name): " + wrong.prefix(4).joined(separator: "; "))
@@ -560,24 +560,15 @@ final class OverlayTouchTest {
   }
 }
 
-/// Follows a copy from its open to its hand-back, frame by frame: it must never leave where it was in one jump.
+/// Follows a copy from its open to its hand-back, frame by frame: it must never leave where it was in one jump. However
+/// fast it goes (a carry and a close can add up), a spring's steps are like the ones beside them; a jump is a step with
+/// next to nothing on either side.
 private final class MoveFollower {
-  private(set) var frames = 0
-  private(set) var fastest: CGFloat = 0
   private(set) var last = CGRect.zero
-  private(set) var wrong: [String] = []
-  /// Frames that came on time, after one that did: what's drawn after a slow frame covers more than its own time.
-  private(set) var judged = 0
-  private var ys: [CGFloat] = []
-  private var at: CFTimeInterval?
-  private var slow = true
+  private var frames: [(at: CFTimeInterval, y: CGFloat)] = []
   private let copy: UIView
   private let shown: (UIView) -> CGRect
-  private let began = CACurrentMediaTime()
   private var link: CADisplayLink?
-  /// A spring over the longest way here peaks near 3,000 pt/s; a jump of 40 pt in a frame is 2,400 on its own, on top
-  /// of whatever it's doing.
-  private static let limit: CGFloat = 5000
 
   init(copy: UIView, shown: @escaping (UIView) -> CGRect) {
     self.copy = copy
@@ -593,34 +584,41 @@ private final class MoveFollower {
     link = nil
   }
 
+  /// Each step between frames that came on time, one after another: what's drawn after a slow frame covers more than its
+  /// own time, so it's not judged, nor is the one after it.
+  private var steps: [(index: Int, by: CGFloat)?] {
+    frames.indices.dropFirst().map { index in
+      func time(_ i: Int) -> CFTimeInterval { i > 0 ? frames[i].at - frames[i - 1].at : 0 }
+      return time(index) > 0.025 || time(index - 1) > 0.025 ? nil : (index, abs(frames[index].y - frames[index - 1].y))
+    }
+  }
+
+  var judged: Int { steps.compactMap { $0 }.count }
+  var furthest: CGFloat { steps.compactMap { $0?.by }.max() ?? 0 }
+
+  var jumps: [String] {
+    let steps = steps
+    return steps.indices.compactMap { i in
+      guard i > 0, i + 1 < steps.count, let before = steps[i - 1], let here = steps[i], let after = steps[i + 1] else { return nil }
+      guard here.by > 24, here.by > 2.5 * max(before.by, after.by) else { return nil }
+      return String(
+        format: "+%.0f ms: jumped %.0f pt in a frame, between steps of %.0f and %.0f",
+        (frames[here.index].at - frames[0].at) * 1000, here.by, before.by, after.by
+      )
+    }
+  }
+
   /// How far the copy went outside the way from its row's first place to its rest, or its row's last.
   func past(from: CGFloat, to: CGFloat) -> CGFloat {
+    let ys = frames.map(\.y)
     guard let high = ys.min(), let low = ys.max() else { return 0 }
     return max(0, min(from, to) - high, low - max(from, to, ys.last ?? to))
   }
 
   @objc private func step() {
+    last = shown(copy)
     // Where it's drawn is read for this moment, not the link's: after a slow frame they're apart.
-    let now = shown(copy), moment = CACurrentMediaTime()
-    defer {
-      last = now
-      at = moment
-      ys.append(now.midY)
-    }
-    guard let at, frames > 0 else {
-      frames += 1
-      return
-    }
-    frames += 1
-    let time = moment - at, late = time > 0.025
-    defer { slow = late }
-    guard !late, !slow else { return }
-    judged += 1
-    let speed = hypot(now.midX - last.midX, now.midY - last.midY) / CGFloat(max(time, 1.0 / 120))
-    fastest = max(fastest, speed)
-    if speed > Self.limit {
-      wrong.append(String(format: "+%.0f ms: jumped %.0f pt in a frame", (CACurrentMediaTime() - began) * 1000, abs(now.midY - last.midY)))
-    }
+    frames.append((CACurrentMediaTime(), last.midY))
   }
 }
 
