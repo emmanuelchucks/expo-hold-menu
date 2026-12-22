@@ -150,7 +150,7 @@ function BrandMenu({ dark, note }: { dark: boolean; note: (entry: string) => voi
           />
         </HoldMenu.Reactions>
         <HoldMenu.Actions>
-          <HoldMenu.Item onSelect={() => note("brand picked")}>
+          <HoldMenu.Item onSelect={() => note("brand picked")} testID="brand-reply">
             <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
             <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.backward" />
           </HoldMenu.Item>

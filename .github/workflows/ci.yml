@@ -104,6 +104,7 @@ jobs:
 
   android-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -119,11 +120,12 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-      - name: Prebuild & compile Android example (release)
+      # Minified, as many apps ship: R8 takes out what's reached only by reflection.
+      - name: Prebuild & compile Android example (minified release)
         run: |
           cd apps/example
           npx expo prebuild --platform android --no-install
-          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 -Pandroid.enableMinifyInReleaseBuilds=true
       - name: Let the emulator use KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -135,6 +137,8 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
+          profile: pixel_6
+          disable-animations: false # off, they turn Reduce Motion on, and the menu's springs would never run
           script: |
             adb install -r apps/example/android/app/build/outputs/apk/release/app-release.apk
             node tests/android/run.mjs emulator-5554 android-touch
@@ -172,7 +176,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and run the overlay touch test on a simulator
         run: |
-          UDID=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | last.udid')
+          UDID=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | last.udid')
           xcrun simctl bootstatus "$UDID" -b
           tests/ios/run.sh arm64 "$UDID"
 
@@ -197,11 +201,11 @@ jobs:
           pnpm build
       - name: Make the example on the floor SDK
         run: node scripts/floor-app.mjs "$RUNNER_TEMP/floor"
-      - name: Prebuild & compile Android release APK
+      - name: Prebuild & compile Android release APK (minified)
         run: |
           cd "$RUNNER_TEMP/floor/app"
           npx expo prebuild --platform android --no-install
-          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 -Pandroid.enableMinifyInReleaseBuilds=true
 
   floor-ios:
     runs-on: macos-26

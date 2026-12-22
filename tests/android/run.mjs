@@ -21,8 +21,8 @@ const touch = (kind, [x, y]) => shell(`input motionevent ${kind} ${x} ${y}`);
 const tap = ([x, y]) => shell(`input tap ${x} ${y}`);
 
 function nodes() {
-  shell("uiautomator dump /sdcard/hold-menu-ui.xml");
-  const xml = adb("exec-out", "cat /sdcard/hold-menu-ui.xml").toString();
+  // A dump that fails (the screen never went idle) leaves no file, so nothing is read from the one before.
+  const xml = shell("rm -f /sdcard/hold-menu-ui.xml; uiautomator dump /sdcard/hold-menu-ui.xml >/dev/null 2>&1; cat /sdcard/hold-menu-ui.xml 2>/dev/null; true");
   return [...xml.matchAll(/<node [^>]*>/g)].map(([node]) => {
     const of = (key) => node.match(new RegExp(` ${key}="([^"]*)"`))?.[1] ?? "";
     const [x1, y1, x2, y2] = (of("bounds").match(/-?\d+/g) ?? []).map(Number);
@@ -42,12 +42,15 @@ async function until(what, find, ms = 15_000) {
 
 const byId = (id) => nodes().find((node) => node.id === id);
 
-/** The screen's pixels, uncompressed: how many are `color` (within 12 a channel) inside `box`, or anywhere. */
+/**
+ * The screen's pixels, uncompressed: how many are `color` (within 12 a channel) inside `box`, or anywhere. Kept as a
+ * picture under `name`, which takes a second capture, so not while a hold is being timed.
+ */
 function screen(name) {
   const raw = adb("exec-out", "screencap");
   const [width, height] = [raw.readUInt32LE(0), raw.readUInt32LE(4)];
   const start = raw.length - width * height * 4;
-  if (out !== undefined) writeFileSync(`${out}/${name}.png`, adb("exec-out", "screencap", "-p"));
+  if (out !== undefined && name !== undefined) writeFileSync(`${out}/${name}.png`, adb("exec-out", "screencap", "-p"));
   return (color, [x1, y1, x2, y2] = [0, 0, width, height]) => {
     let count = 0;
     for (let y = Math.max(0, y1); y < Math.min(height, y2); y += 1) {
@@ -76,7 +79,9 @@ try {
   shell(`am start -W -n ${PKG}/.MainActivity`);
   tap((await until("the Lab tab", () => byId("tab-lab"), 60_000)).at);
   await until("the Lab", () => byId("lab-log"));
-  const [width, height] = shell("wm size").match(/\d+/g).map(Number);
+  const [width, height] = shell("wm size").match(/\d+/g).slice(-2).map(Number);
+  // Pixels in a square dp, so a count means the same on any screen.
+  const dp2 = (Number(shell("wm density").match(/\d+/g).at(-1)) / 160) ** 2;
   // The Lab's last card, whole on the screen once two looks a swipe apart find it in the same place.
   let place = "";
   await until("the pressed-inside card", () => {
@@ -117,12 +122,13 @@ try {
   for (const [name, { at, marked }] of Object.entries(controls)) {
     touch("DOWN", at);
     await sleep(400);
-    check(`${name}: shows its press before the hold fires`, marked(screen(`${name}-pressed`)));
+    check(`${name}: shows its press before the hold fires`, marked(screen()));
     const item = await reply();
     const lifted = screen(`${name}-lifted`);
-    // The scrim dims every other blue on the screen, so what's left is the lifted picture's.
+    // The scrim dims every other blue on the screen, so what's left is the lifted picture's: all of it, as the link is
+    // only a few in a hundred of the card's.
     const blue = lifted(BLUE);
-    check(`${name}: pictured at rest`, lifted(RED) === 0 && blue > blueAtRest * 0.9, `blue ${blue} of ${blueAtRest}`);
+    check(`${name}: pictured at rest`, lifted(RED) === 0 && blue > blueAtRest * 0.99, `blue ${blue} of ${blueAtRest}`);
     touch("MOVE", [(at[0] + item.at[0]) >> 1, (at[1] + item.at[1]) >> 1]);
     touch("MOVE", item.at);
     await sleep(200);
@@ -146,12 +152,12 @@ try {
     await told(`${name} ends it`, ending.told);
   }
 
-  // The Lab's BRAND_COLORS: its bar, its list, and Delete.
+  // The Lab's BRAND_COLORS, by what the menu draws in each.
   const brand = {
-    no: { bar: [255, 224, 184], list: [255, 244, 229], error: [208, 0, 0] },
-    yes: { bar: [74, 48, 24], list: [58, 36, 16], error: [255, 96, 64] },
+    no: { bar: [255, 224, 184], list: [255, 244, 229], ink: [74, 37, 0], quiet: [138, 90, 43], line: [224, 178, 122], error: [208, 0, 0] },
+    yes: { bar: [74, 48, 24], list: [58, 36, 16], ink: [255, 232, 204], quiet: [208, 160, 112], line: [107, 74, 40], error: [255, 96, 64] },
   };
-  for (const [night, { bar, list, error }] of Object.entries(brand)) {
+  for (const [night, { bar, list, ink, quiet, line, error }] of Object.entries(brand)) {
     const scheme = night === "yes" ? "dark" : "light";
     shell(`cmd uimode night ${night}`);
     await sleep(1500);
@@ -161,16 +167,25 @@ try {
     touch("UP", at);
     await sleep(500);
     const menu = screen(`brand-${scheme}`);
-    check(`${scheme}: the bar and the list are the app's colours`, menu(bar) > 5000 && menu(list) > 20_000, `${menu(bar)}, ${menu(list)}`);
-    check(`${scheme}: Delete is the app's error colour`, menu(error, remove.box) > 100, `${menu(error, remove.box)}`);
-    tap(byId("brand-more").at);
+    check(`${scheme}: the bar and the list are the app's colours`, menu(bar) > 3000 * dp2 && menu(list) > 25_000 * dp2, `${Math.round(menu(bar) / dp2)}, ${Math.round(menu(list) / dp2)} dp²`);
+    check(`${scheme}: Delete is the app's error colour`, menu(error, remove.box) > 150 * dp2, `${Math.round(menu(error, remove.box) / dp2)} dp²`);
+    const more = find("brand-more");
+    const drawn = { title: menu(ink, find("brand-reply").box), "emoji button": menu(quiet, more.box), line: menu(line) };
+    for (const [part, count] of Object.entries(drawn)) {
+      check(`${scheme}: the ${part} is the app's colour`, count > 60 * dp2, `${Math.round(count / dp2)} dp²`);
+    }
+    const lower = [0, height >> 1, width, height];
+    tap(more.at);
     await sleep(2500);
-    const sheet = screen(`brand-${scheme}-sheet`);
-    check(`${scheme}: the emoji sheet is the app's colour`, sheet(list, [0, height >> 1, width, height]) > width * height * 0.15);
+    check(`${scheme}: the emoji sheet is the app's colour`, screen(`brand-${scheme}-sheet`)(list, lower) > width * height * 0.15);
     shell("input keyevent BACK");
-    await sleep(800);
+    await sleep(1200);
+    check(
+      `${scheme}: Back leaves the menu open under the sheet`,
+      byId("brand-delete") !== undefined && screen()(list, lower) < width * height * 0.15,
+    );
     shell("input keyevent BACK");
-    await told(`${scheme}: Back leaves the sheet, then the menu`, ["brand open", "brand closed"]);
+    await told(`${scheme}: a second Back closes the menu`, ["brand open", "brand closed"]);
   }
 } finally {
   shell(`cmd uimode night ${nightBefore}`);
