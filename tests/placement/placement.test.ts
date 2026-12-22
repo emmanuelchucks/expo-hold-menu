@@ -57,7 +57,7 @@ const swiftSources = [
   join(root, "tests/placement/main.swift"),
 ];
 const kotlinSources = [
-  join(root, "packages/expo-hold-menu/android/src/main/java/expo/modules/holdmenu/HoldMenuPlacement.kt"),
+  join(root, "packages/expo-hold-menu/android/src/main/java/com/emmanuelchucks/holdmenu/HoldMenuPlacement.kt"),
   join(root, "tests/placement/Runner.kt"),
 ];
 

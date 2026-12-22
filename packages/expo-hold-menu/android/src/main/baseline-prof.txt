@@ -1,5 +1,5 @@
 # The hold menu's own code, compiled ahead of time on install (merged into the app's baseline
 # profile by the Android Gradle plugin), so the first hold after an install or update doesn't
 # run it interpreted.
-HSPLexpo/modules/holdmenu/**->**(**)**
-Lexpo/modules/holdmenu/**;
+HSPLcom/emmanuelchucks/holdmenu/**->**(**)**
+Lcom/emmanuelchucks/holdmenu/**;

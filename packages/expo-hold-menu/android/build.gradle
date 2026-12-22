@@ -11,7 +11,7 @@ apply plugin: 'com.android.library'
 apply plugin: 'expo-module-gradle-plugin'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
-group = 'expo.modules.holdmenu'
+group = 'com.emmanuelchucks.holdmenu'
 version = '0.1.1'
 
 // Stable floor versions compatible with Expo SDK 55+ (compileSdk 35+, Kotlin 2.0+) and newer SDKs.
@@ -28,7 +28,7 @@ def emojiPickerVersion = rootProject.ext.has('holdMenuEmojiPickerVersion')
   : '1.5.0'
 
 android {
-  namespace "expo.modules.holdmenu"
+  namespace "com.emmanuelchucks.holdmenu"
   defaultConfig {
     // Expo SDK 55-57's module Gradle plugin reads `versionName` (SDK 58 reads `project.version`).
     versionCode 1

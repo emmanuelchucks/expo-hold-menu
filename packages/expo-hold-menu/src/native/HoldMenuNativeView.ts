@@ -74,10 +74,10 @@ interface NativeParts {
   >;
 }
 
-const nativeModule = requireOptionalNativeModule<{ dismiss: () => Promise<number> }>("HoldMenu");
+const nativeModule = requireOptionalNativeModule<{ dismiss: () => Promise<number> }>("ExpoHoldMenu");
 
 function view<P extends object>(name: string): ComponentType<P> {
-  return requireNativeView<P>("HoldMenu", name);
+  return requireNativeView<P>("ExpoHoldMenu", name);
 }
 
 /** `null` where the native module isn't linked (for example Expo Go): children render plainly. */
@@ -100,7 +100,7 @@ export const NativeParts: NativeParts | null =
 
 if (__DEV__ && nativeModule === null) {
   console.warn(
-    "[expo-hold-menu] Native module 'HoldMenu' is not linked (for example in Expo Go). " +
+    "[expo-hold-menu] Native module 'ExpoHoldMenu' is not linked (for example in Expo Go). " +
       "Children render directly; create a development build to enable native hold menus.",
   );
 }

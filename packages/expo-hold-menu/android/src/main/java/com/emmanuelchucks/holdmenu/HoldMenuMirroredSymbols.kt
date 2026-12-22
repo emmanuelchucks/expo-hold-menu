@@ -1,4 +1,4 @@
-package expo.modules.holdmenu
+package com.emmanuelchucks.holdmenu
 
 /**
  * Material Symbols that point a direction, so they flip in right-to-left layouts: the icons Compose

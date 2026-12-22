@@ -1,4 +1,4 @@
-package expo.modules.holdmenu
+package com.emmanuelchucks.holdmenu
 
 import kotlin.math.ceil
 import kotlin.math.floor

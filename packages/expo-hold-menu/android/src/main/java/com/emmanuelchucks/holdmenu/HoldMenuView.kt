@@ -1,4 +1,4 @@
-package expo.modules.holdmenu
+package com.emmanuelchucks.holdmenu
 
 import android.app.Activity
 import android.content.Context

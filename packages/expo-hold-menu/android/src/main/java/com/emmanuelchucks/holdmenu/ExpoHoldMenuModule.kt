@@ -1,13 +1,13 @@
-package expo.modules.holdmenu
+package com.emmanuelchucks.holdmenu
 
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
-class HoldMenuModule : Module() {
+class ExpoHoldMenuModule : Module() {
   override fun definition() = ModuleDefinition {
-    Name("HoldMenu")
+    Name("ExpoHoldMenu")
 
     AsyncFunction("dismiss") {
       HoldMenuCoordinator.dismissActive()

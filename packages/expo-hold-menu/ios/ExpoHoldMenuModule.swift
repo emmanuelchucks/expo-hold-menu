@@ -1,8 +1,8 @@
 import ExpoModulesCore
 
-public class HoldMenuModule: Module {
+public class ExpoHoldMenuModule: Module {
   public func definition() -> ModuleDefinition {
-    Name("HoldMenu")
+    Name("ExpoHoldMenu")
 
     OnCreate {
       Task { @MainActor in

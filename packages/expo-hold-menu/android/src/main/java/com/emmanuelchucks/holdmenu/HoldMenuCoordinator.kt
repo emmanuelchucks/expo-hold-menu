@@ -1,4 +1,4 @@
-package expo.modules.holdmenu
+package com.emmanuelchucks.holdmenu
 
 import java.lang.ref.WeakReference
 
