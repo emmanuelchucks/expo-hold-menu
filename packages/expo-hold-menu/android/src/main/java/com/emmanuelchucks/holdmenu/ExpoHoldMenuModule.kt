@@ -46,7 +46,7 @@ class ExpoHoldMenuModule : Module() {
       Prop("menuId") { view: HoldMenuContentView, id: String -> view.menuId = id }
       Prop("token") { view: HoldMenuContentView, token: Double -> view.token = token }
       Prop("align") { view: HoldMenuContentView, align: String? -> view.align = align ?: "start" }
-      Prop("materialColors") { view: HoldMenuContentView, colors: HoldMenuMaterialColors? ->
+      Prop("materialColors") { view: HoldMenuContentView, colors: Map<String, Int>? ->
         view.materialColors = colors
       }
       Prop("rowTestID") { view: HoldMenuContentView, id: String? -> view.rowTestID = id }

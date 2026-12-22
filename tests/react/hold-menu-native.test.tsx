@@ -276,7 +276,7 @@ describe("HoldMenu (native)", () => {
     expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
-  it("gives Android the app's Material colours, parsed, and iOS none", () => {
+  it("gives Android the app's Material colours as ints, and Material You when they're absent or one is wrong", () => {
     const colors = {
       surfaceContainer: "#ffffff",
       surfaceContainerHigh: "#fafafa",
@@ -286,33 +286,43 @@ describe("HoldMenu (native)", () => {
       outlineVariant: "#e3e7ee",
       error: "#c7382e",
     };
-    const passed = () => {
+    const passed = (materialColors: unknown) => {
       const { container, unmount } = render(
         <HoldMenu.Root>
           <HoldMenu.Trigger>
             <span>Hi</span>
           </HoldMenu.Trigger>
-          {/* A whole palette, as Expo UI's hook gives, with a role the menu doesn't draw. */}
-          <HoldMenu.Content materialColors={{ ...colors, ...{ primary: "#000000" } }}>
+          <HoldMenu.Content materialColors={materialColors as typeof colors}>
             <HoldMenu.Actions />
           </HoldMenu.Content>
         </HoldMenu.Root>,
       );
       hold(1);
       const content = container.querySelector('[data-part="Content"]');
-      const given = content === null ? undefined : partProps.get(content);
+      if (content === null) throw new Error("no Content");
+      const given = partProps.get(content)?.materialColors;
       unmount();
       triggers.length = 0;
       return given;
     };
-    expect(passed()).not.toHaveProperty("materialColors");
+    // iOS draws the system's glass whatever it's given.
+    expect(passed(colors)).toBeUndefined();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     Platform.OS = "android";
     try {
-      expect(passed()?.materialColors).toEqual(
-        Object.fromEntries(Object.entries(colors).map(([role, color]) => [role, `parsed ${color}`])),
+      // A whole palette, as Expo UI's hook gives, with a role the menu doesn't draw.
+      expect(passed({ ...colors, primary: "#000000" })).toEqual(
+        Object.fromEntries(Object.entries(colors).map(([role, hex]) => [role, parseInt(`ff${hex.slice(1)}`, 16) | 0])),
       );
+      expect(passed(undefined)).toBeUndefined();
+      expect(passed(null)).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+      expect(passed({ ...colors, onSurface: undefined })).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("materialColors.onSurface is undefined"));
+      expect(passed({ ...colors, error: "var(--danger)" })).toBeUndefined();
     } finally {
       Platform.OS = "ios";
+      warn.mockRestore();
     }
   });
 

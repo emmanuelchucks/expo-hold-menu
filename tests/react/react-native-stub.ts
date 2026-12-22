@@ -40,7 +40,8 @@ export function View({
   return createElement("div", domProps, children);
 }
 
-/** Stands in for React Native's parser: marks a colour as parsed. */
-export const processColor = (color: string): string => `parsed ${color}`;
+/** Stands in for React Native's parser, for `#rrggbb` alone: ARGB as Android's signed int, `undefined` for anything else. */
+export const processColor = (color: unknown): number | undefined =>
+  typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? parseInt(`ff${color.slice(1)}`, 16) | 0 : undefined;
 
 export const Platform = { OS: "ios" as string };

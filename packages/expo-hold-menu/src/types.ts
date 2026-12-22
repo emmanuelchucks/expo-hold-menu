@@ -66,7 +66,7 @@ export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
 }
 
 /**
- * The Material 3 colour roles the Android menu and its emoji sheet are drawn in, as CSS colour strings. All of them, so
+ * The Material 3 colour roles the Android menu and its emoji sheet are drawn in, as colour strings React Native reads. All of them, so
  * a menu is never half yours and half the wallpaper's; a palette with more roles, such as Expo UI's
  * `useMaterialColors()`, can be passed as it is.
  */

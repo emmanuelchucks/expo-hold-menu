@@ -44,7 +44,7 @@ class HoldMenuContentView(context: Context, appContext: AppContext) : HoldMenuPa
   var menuId = ""
   var token = 0.0
   var align = "start"
-  var materialColors: HoldMenuMaterialColors? = null
+  var materialColors: Map<String, Int>? = null
   var rowTestID: String? = null
 
   override fun onAttachedToWindow() {

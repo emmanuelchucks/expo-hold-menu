@@ -284,17 +284,36 @@ function HoldMenuTrigger({
 }
 HoldMenuTrigger.displayName = "HoldMenu.Trigger";
 
-// Parsed as React Native parses any colour, so every CSS form works on each SDK's native side.
-function nativeColors(colors: HoldMenuMaterialColors) {
-  return {
-    surfaceContainer: processColor(colors.surfaceContainer),
-    surfaceContainerHigh: processColor(colors.surfaceContainerHigh),
-    surfaceContainerHighest: processColor(colors.surfaceContainerHighest),
-    onSurface: processColor(colors.onSurface),
-    onSurfaceVariant: processColor(colors.onSurfaceVariant),
-    outlineVariant: processColor(colors.outlineVariant),
-    error: processColor(colors.error),
-  };
+const MATERIAL_ROLES = [
+  "surfaceContainer",
+  "surfaceContainerHigh",
+  "surfaceContainerHighest",
+  "onSurface",
+  "onSurfaceVariant",
+  "outlineVariant",
+  "error",
+] as const satisfies readonly (keyof HoldMenuMaterialColors)[];
+
+let warnedColors = false;
+
+/** Every role as the ARGB int native draws, or `undefined` (Material You) when one is missing or isn't a colour. */
+function nativeColors(colors: HoldMenuMaterialColors): Record<string, number> | undefined {
+  const parsed: Record<string, number> = {};
+  for (const role of MATERIAL_ROLES) {
+    const color = processColor(colors[role]);
+    if (typeof color !== "number") {
+      if (__DEV__ && !warnedColors) {
+        warnedColors = true;
+        console.warn(
+          `[expo-hold-menu] materialColors.${role} is ${String(colors[role])}, which isn't a colour React Native ` +
+            "reads, so the menu keeps Material You's colours. Pass all seven roles.",
+        );
+      }
+      return undefined;
+    }
+    parsed[role] = color;
+  }
+  return parsed;
 }
 
 function HoldMenuContent({ align = "start", materialColors, testID, children }: HoldMenuContentProps): ReactNode {
@@ -310,9 +329,7 @@ function HoldMenuContent({ align = "start", materialColors, testID, children }: 
         rowTestID={testID}
         style={PART_STYLE}
         token={token}
-        {...(Platform.OS === "android" && materialColors !== undefined
-          ? { materialColors: nativeColors(materialColors) }
-          : {})}
+        materialColors={Platform.OS === "android" && materialColors != null ? nativeColors(materialColors) : undefined}
       >
         <ScopeContext value="content">{children}</ScopeContext>
       </NativeParts.Content>

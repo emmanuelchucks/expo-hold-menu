@@ -3,7 +3,6 @@ package com.emmanuelchucks.holdmenu
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -11,30 +10,24 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
-import expo.modules.kotlin.records.Field
-import expo.modules.kotlin.records.Record
-import expo.modules.kotlin.records.Required
 
 // MARK: - Resolved Material 3 Palette & Runtime Models
 
-/** The app's own Material 3 colours (`<HoldMenu.Content materialColors>`), in place of Material You's. */
-class HoldMenuMaterialColors : Record {
-  @Field @Required val surfaceContainer: AndroidColor = AndroidColor()
-  @Field @Required val surfaceContainerHigh: AndroidColor = AndroidColor()
-  @Field @Required val surfaceContainerHighest: AndroidColor = AndroidColor()
-  @Field @Required val onSurface: AndroidColor = AndroidColor()
-  @Field @Required val onSurfaceVariant: AndroidColor = AndroidColor()
-  @Field @Required val outlineVariant: AndroidColor = AndroidColor()
-  @Field @Required val error: AndroidColor = AndroidColor()
-
-  fun over(scheme: ColorScheme): ColorScheme = scheme.copy(
-    surfaceContainer = Color(surfaceContainer.toArgb()),
-    surfaceContainerHigh = Color(surfaceContainerHigh.toArgb()),
-    surfaceContainerHighest = Color(surfaceContainerHighest.toArgb()),
-    onSurface = Color(onSurface.toArgb()),
-    onSurfaceVariant = Color(onSurfaceVariant.toArgb()),
-    outlineVariant = Color(outlineVariant.toArgb()),
-    error = Color(error.toArgb()),
+/**
+ * This scheme with the app's own Material 3 colours (`<HoldMenu.Content materialColors>`) in place of the roles it
+ * names. ARGB ints by role, all checked in JS: `android.graphics.Color` objects need API 26, and a `Record` is read by
+ * reflection, which R8 breaks on Expo SDK 56.
+ */
+private fun ColorScheme.with(app: Map<String, Int>): ColorScheme {
+  fun role(name: String, own: Color): Color = app[name]?.let { Color(it) } ?: own
+  return copy(
+    surfaceContainer = role("surfaceContainer", surfaceContainer),
+    surfaceContainerHigh = role("surfaceContainerHigh", surfaceContainerHigh),
+    surfaceContainerHighest = role("surfaceContainerHighest", surfaceContainerHighest),
+    onSurface = role("onSurface", onSurface),
+    onSurfaceVariant = role("onSurfaceVariant", onSurfaceVariant),
+    outlineVariant = role("outlineVariant", outlineVariant),
+    error = role("error", error),
   )
 }
 
@@ -52,7 +45,7 @@ data class HoldMenuResolvedColors(
   val scrim: Color,
 ) {
   companion object {
-    fun resolve(hostContext: Context, appColors: HoldMenuMaterialColors?): HoldMenuResolvedColors {
+    fun resolve(hostContext: Context, appColors: Map<String, Int>?): HoldMenuResolvedColors {
       val isDark =
         (hostContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
           Configuration.UI_MODE_NIGHT_YES
@@ -62,7 +55,7 @@ data class HoldMenuResolvedColors(
         isDark -> darkColorScheme()
         else -> lightColorScheme()
       }
-      val scheme = appColors?.over(base) ?: base
+      val scheme = if (appColors == null) base else base.with(appColors)
       return HoldMenuResolvedColors(
         isDark = isDark,
         colorScheme = scheme,
@@ -88,7 +81,7 @@ data class HoldMenuOffer(
   val testID: String?,
   val groups: List<Group>,
   val reactions: Reactions?,
-  val materialColors: HoldMenuMaterialColors?,
+  val materialColors: Map<String, Int>?,
 ) {
   data class Action(
     val index: Int,

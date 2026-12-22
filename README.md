@@ -169,7 +169,7 @@ Both parts require `accessibilityLabel`: the button shows only an icon, so a scr
 These follow what the platforms' own menus and the big chat apps do, so the library has no option for them:
 
 - Holding a message puts the keyboard down before the menu opens, and it stays down after a reaction. A pick runs after the keyboard is down, so Reply can bring it back by focusing your composer in its `onSelect`.
-- A button or link held inside the message is let go as the hold begins: its `onPress` doesn't run, and the lifted message shows it at rest, with nothing for you to do. That holds for a press drawn from state, as `Pressable`'s and `Text`'s are. `TouchableOpacity` fades back over 250 ms of its own, so it's pictured still faded: use `Pressable` inside a message.
+- On iOS and Android, a button or link held inside the message is let go as the hold begins: its `onPress` doesn't run, and the lifted message shows it at rest, with nothing for you to do. That holds for a press drawn from state, as `Pressable`'s and `Text`'s are. `TouchableOpacity` fades back over 250 ms of its own, so it's pictured still faded: use `Pressable` inside a message.
 - Reacting to a message whose bottom is off-screen doesn't scroll the list, as in WhatsApp, Telegram, Google Messages and iMessage. If you want the new reaction seen, scroll to it in your `onSelect`.
 - Tapping outside the emoji sheet closes the whole menu, on iOS and Android. On Android, Back or dragging the sheet down closes only the sheet, back to the menu, as Android's sheets do.
 - A message too tall for the screen with its menu: on iOS it's shown whole, shrunk only as far as it must be to fit below the reactions, with the actions over its end, as UIKit's own context menu shows a tall preview. On Android it's shrunk only if it then fits whole with the menu at 55% of its size or more; otherwise it lifts at its own size, showing its start, faded where it's cut.
@@ -181,7 +181,7 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
 - **A chat bubble is one element:** put `accessible` on its `Trigger`, as chat apps do, so VoiceOver and TalkBack read the bubble in one stop and offer its actions (VoiceOver offers a custom action only on an element, not on what's inside one). VoiceOver then can't reach a link inside the bubble, so offer each one ("Read more", a URL) as another entry in the same `accessibilityActions` and handle it in `onAccessibilityAction`; the example's chat does this.
 - **A card with its own controls** (a player, a poll, several buttons) leaves `accessible` off, so each control stays reachable. A double-tap and hold anywhere on it still opens the menu with VoiceOver and TalkBack.
 - **Labels:** `EmojiPicker` and `MoreReactions` require `accessibilityLabel` (see above). A `Reaction` is announced by its emoji. On `Reactions` and `Actions`, `accessibilityLabel` names the group: VoiceOver reads it as it enters the reaction bar or the action list, and on Web it's the toolbar's and the menu's `aria-label`. TalkBack has no group names, so Android doesn't use it.
-- **In the open menu:** VoiceOver and TalkBack start on the first emoji (or, with no emoji, the first action that isn't `disabled`) and move through the emoji, then the actions, in reading order. On Android the dimmed area is read after the last action, as Material's modal sheet reads its scrim, so touching it and double-tapping closes the menu; Back closes it too. Material names its scrims "Close sheet" and the like, but those strings are private to Material, so ours is the platform's public, translated "Cancel". On Android, opening the emoji sheet moves focus into it, and leaving it with Back or a drag down puts focus back on its button. Closing the menu puts focus back where it was as the hold began: on the message, or on the stop inside it that opened the menu. On Android a keyboard's or D-pad's focus goes back there too, and `onSelect` runs after, so a Reply that focuses your composer keeps focus there, inside a `<Modal>` as well.
+- **In the open menu:** VoiceOver and TalkBack start on the first emoji (or, with no emoji, the first action that isn't `disabled`) and move through the emoji, then the actions, in reading order. On Android the dimmed area is read after the last action, as Material's modal sheet reads its scrim, so touching it and double-tapping closes the menu; Back closes it too. Material names its scrims "Close sheet" and the like, but those strings are private to Material, so ours is the platform's public, translated "Cancel". On Android, opening the emoji sheet moves focus into it, and leaving it with Back or a drag down puts focus back on its button. Closing the menu puts focus back on the message, or, on iOS and Android, on the stop inside it that had focus as the hold began. On Android a keyboard's or D-pad's focus goes back there too, and `onSelect` runs after, so a Reply that focuses your composer keeps focus there, inside a `<Modal>` as well.
 
 ## Appearance
 
@@ -193,7 +193,7 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
   <HoldMenu.Content materialColors={dark ? darkColors : lightColors}>
   ```
 
-  They're plain JavaScript, so a change ships over the air. Pass all seven roles, each a CSS colour string, so the menu is never half yours and half the wallpaper's. A bigger palette, such as Expo UI's `useMaterialColors({ seedColor })`, can be passed as it is.
+  They're plain JavaScript, so a change ships over the air. Pass all seven roles, each a colour string React Native reads, so the menu is never half yours and half the wallpaper's; if one is missing or isn't a colour, the menu keeps Material You's and development logs a warning. A bigger palette, such as Expo UI's `useMaterialColors({ seedColor })`, can be passed as it is.
 
   | Role | Light | Dark |
   | --- | --- | --- |
@@ -201,9 +201,11 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
   | `surfaceContainerHigh` | Reaction bar | Action list, emoji sheet |
   | `surfaceContainerHighest` | | Reaction bar |
   | `onSurface` | Titles, icons, highlights | The same |
-  | `onSurfaceVariant` | Emoji button, `disabled` items | The same |
+  | `onSurfaceVariant` | Emoji button, `disabled` items, the sheet's handle | The same |
   | `outlineVariant` | Lines between groups | The same |
   | `error` | `destructive` items | The same |
+
+  Light or dark here is what your app tells Android: an app with its own theme switch passes it on with `Appearance.setColorScheme`, which the rest of the menu needs too.
 
   Android's emoji picker, inside the sheet, takes its text from the system theme, light or dark to suit your sheet; with your own colours its picked tab is in that text colour rather than the wallpaper's. iOS has no such prop, since its menus are the system's glass.
 - **Web** follows your page's light or dark, read where the trigger sits each time the menu opens: a [`color-scheme`](https://developer.mozilla.org/docs/Web/CSS/color-scheme) of `light` or `dark` you declare wins; then a `dark` or `light` class or `data-theme` on an ancestor, as Tailwind and shadcn apps use; then the OS, so a page that declares none, like a stock Expo Web app, follows the system as React Native Web's `useColorScheme()` does. Every menu part takes `className` and `style`; the defaults sit in `@layer base` under zero-specificity `:where([data-hold-menu-*])` selectors, so Tailwind or plain CSS classes win without `!important`. The `Trigger` is a React Native `View` on Web too, so it takes `style`, not `className`.
