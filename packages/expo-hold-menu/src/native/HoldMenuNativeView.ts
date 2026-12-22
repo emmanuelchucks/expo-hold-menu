@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode, Ref } from "react";
-import type { ViewProps } from "react-native";
+import type { ProcessedColorValue, ViewProps } from "react-native";
+import type { HoldMenuMaterialColors } from "../types.js";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 
 /** Native answers with the hold's token: the menu that opened, or that is closing. 0 when there's none. */
@@ -27,7 +28,13 @@ interface PartProps extends Pick<ViewProps, "style"> {
 interface NativeParts {
   Trigger: ComponentType<NativeHoldMenuViewProps>;
   Content: ComponentType<
-    PartProps & { menuId: string; token: number; align: string; rowTestID?: string | undefined }
+    PartProps & {
+      menuId: string;
+      token: number;
+      align: string;
+      materialColors?: Record<keyof HoldMenuMaterialColors, ProcessedColorValue | null | undefined>;
+      rowTestID?: string | undefined;
+    }
   >;
   Reactions: ComponentType<PartProps & { label?: string | undefined }>;
   Reaction: ComponentType<

@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -249,7 +250,7 @@ class HoldMenuOverlay(
   private val returnFocus: () -> Unit,
   private val closed: (HoldMenuPick?) -> Unit,
 ) {
-  private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext)
+  private val resolvedColors = HoldMenuResolvedColors.resolve(themeContext, offer.materialColors)
   private val composeView = ComposeView(context)
   private val hostFrame = object : FrameLayout(context), HoldFrame {
     init {
@@ -1459,7 +1460,6 @@ class HoldMenuOverlay(
         .graphicsLayer { translationY = sheetTop.value },
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
       color = resolvedColors.surface,
-      tonalElevation = 1.dp,
       shadowElevation = 8.dp,
     ) {
       Column(
@@ -1492,12 +1492,15 @@ class HoldMenuOverlay(
         }
         AndroidView(
           factory = { ctx ->
-            val themeRes = if (resolvedColors.isDark) {
+            // The picker's own views take their text from the platform's theme, so it's the one that reads on the sheet.
+            val themeRes = if (resolvedColors.surface.luminance() < 0.5f) {
               android.R.style.Theme_DeviceDefault
             } else {
               android.R.style.Theme_DeviceDefault_Light
             }
-            EmojiPickerView(ContextThemeWrapper(ctx, themeRes)).apply {
+            val pickerContext = ContextThemeWrapper(ctx, themeRes)
+            if (offer.materialColors != null) pickerContext.theme.applyStyle(R.style.HoldMenuPickerInk, true)
+            EmojiPickerView(pickerContext).apply {
               setOnEmojiPickedListener { close(HoldMenuPick.Emoji(it.emoji)) }
               picker[0] = this
             }

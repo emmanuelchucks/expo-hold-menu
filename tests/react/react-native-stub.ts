@@ -40,4 +40,7 @@ export function View({
   return createElement("div", domProps, children);
 }
 
+/** Stands in for React Native's parser: marks a colour as parsed. */
+export const processColor = (color: string): string => `parsed ${color}`;
+
 export const Platform = { OS: "ios" as string };

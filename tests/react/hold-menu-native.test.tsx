@@ -276,6 +276,46 @@ describe("HoldMenu (native)", () => {
     expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
+  it("gives Android the app's Material colours, parsed, and iOS none", () => {
+    const colors = {
+      surfaceContainer: "#ffffff",
+      surfaceContainerHigh: "#fafafa",
+      surfaceContainerHighest: "#f0f0f0",
+      onSurface: "#141414",
+      onSurfaceVariant: "#626262",
+      outlineVariant: "#e3e7ee",
+      error: "#c7382e",
+    };
+    const passed = () => {
+      const { container, unmount } = render(
+        <HoldMenu.Root>
+          <HoldMenu.Trigger>
+            <span>Hi</span>
+          </HoldMenu.Trigger>
+          {/* A whole palette, as Expo UI's hook gives, with a role the menu doesn't draw. */}
+          <HoldMenu.Content materialColors={{ ...colors, ...{ primary: "#000000" } }}>
+            <HoldMenu.Actions />
+          </HoldMenu.Content>
+        </HoldMenu.Root>,
+      );
+      hold(1);
+      const content = container.querySelector('[data-part="Content"]');
+      const given = content === null ? undefined : partProps.get(content);
+      unmount();
+      triggers.length = 0;
+      return given;
+    };
+    expect(passed()).not.toHaveProperty("materialColors");
+    Platform.OS = "android";
+    try {
+      expect(passed()?.materialColors).toEqual(
+        Object.fromEntries(Object.entries(colors).map(([role, color]) => [role, `parsed ${color}`])),
+      );
+    } finally {
+      Platform.OS = "ios";
+    }
+  });
+
   it("closes the native menu when the row unmounts mid-hold", () => {
     const { unmount } = render(
       <HoldMenu.Root>

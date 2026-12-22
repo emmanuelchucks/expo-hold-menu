@@ -127,7 +127,7 @@ Single entry point: `expo-hold-menu`.
 | --- | --- | --- |
 | `HoldMenu.Root` | `recyclingKey?`, `onOpenChange?(open)`, `ref?: { open(opts?), close() }` | Renders no view. See `recyclingKey` below. |
 | `HoldMenu.Trigger` | `ViewProps`, `disabled?`, `children: ReactNode \| (({ isOpen, open, close }) => ReactNode)` | A layout wrapper: `style` sizes and places it. Give your bubble its own look (background, border, padding) on the child, the part that's pressed, lifted and captured. `disabled` turns off the user's ways to open it (hold, secondary click, `Shift+F10`, the accessibility action) and the press feedback; your own `open()` still works, so a menu can open only from your own button. |
-| `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `testID?`, `className?`, `style?` | Children mount only while holding or open. Empty content cancels silently. |
+| `HoldMenu.Content` | `align?: "start" \| "end"` (default `"start"`, RTL-aware), `materialColors?` (Android, see [Appearance](#appearance)), `testID?`, `className?`, `style?` | Children mount only while holding or open. Empty content cancels silently. |
 | `HoldMenu.Reactions` | `accessibilityLabel?`, `className?`, `style?` | Short of room across the screen, the ends and then the cells close in, down to the platform's least touch target (44 pt, 48 dp, and on Web WCAG's 24 CSS px, or your cells' own size if smaller), staying circles; only then are trailing unselected reactions left out. On Web the bar is measured as you style it, and fitted again when the window resizes, or a reaction or its `selected` changes while the menu is open. |
 | `HoldMenu.Reaction` | `emoji`, `onSelect()`, `selected?`, `accessibilityLabel?`, `testID?`, `className?`, `style?` | The label defaults to the emoji, which screen readers name in the user's language. |
 | `HoldMenu.EmojiPicker` | `onSelect(emoji)`, `accessibilityLabel`, `testID?` | The emoji button that opens the system emoji picker (see below). |
@@ -186,6 +186,26 @@ These follow what the platforms' own menus and the big chat apps do, so the libr
 ## Appearance
 
 - **iOS and Android** draw the menu with the system's own materials and follow the app's light or dark, including `Appearance.setColorScheme`. `className` and `style` on menu parts are ignored there.
+- **Your own colours on Android:** the menu takes Material You's colours, from the wallpaper, unless you pass your app's own Material 3 ones, for the scheme it's showing now:
+
+  ```tsx
+  const dark = useColorScheme() === "dark";
+  <HoldMenu.Content materialColors={dark ? darkColors : lightColors}>
+  ```
+
+  They're plain JavaScript, so a change ships over the air. Pass all seven roles, each a CSS colour string, so the menu is never half yours and half the wallpaper's. A bigger palette, such as Expo UI's `useMaterialColors({ seedColor })`, can be passed as it is.
+
+  | Role | Light | Dark |
+  | --- | --- | --- |
+  | `surfaceContainer` | Action list, emoji sheet | |
+  | `surfaceContainerHigh` | Reaction bar | Action list, emoji sheet |
+  | `surfaceContainerHighest` | | Reaction bar |
+  | `onSurface` | Titles, icons, highlights | The same |
+  | `onSurfaceVariant` | Emoji button, `disabled` items | The same |
+  | `outlineVariant` | Lines between groups | The same |
+  | `error` | `destructive` items | The same |
+
+  Android's emoji picker, inside the sheet, takes its text from the system theme, light or dark to suit your sheet; with your own colours its picked tab is in that text colour rather than the wallpaper's. iOS has no such prop, since its menus are the system's glass.
 - **Web** follows your page's light or dark, read where the trigger sits each time the menu opens: a [`color-scheme`](https://developer.mozilla.org/docs/Web/CSS/color-scheme) of `light` or `dark` you declare wins; then a `dark` or `light` class or `data-theme` on an ancestor, as Tailwind and shadcn apps use; then the OS, so a page that declares none, like a stock Expo Web app, follows the system as React Native Web's `useColorScheme()` does. Every menu part takes `className` and `style`; the defaults sit in `@layer base` under zero-specificity `:where([data-hold-menu-*])` selectors, so Tailwind or plain CSS classes win without `!important`. The `Trigger` is a React Native `View` on Web too, styled with `style` (or `className` through NativeWind or Uniwind).
 
 ## Platform details

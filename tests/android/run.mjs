@@ -2,7 +2,8 @@
 // run.mjs <adb serial> [out dir]: drives the example app's release build on an emulator or phone and checks what its
 // Lab reports and what's drawn. A finger holds a control inside a bubble (pressed and red until the hold takes the
 // touch), the menu opens with that control pictured at rest, and the control never fires; then the menu ends by a
-// slide onto its item, a tap on it, a tap outside and Back, each reported once and in order. The app must be installed.
+// slide onto its item, a tap on it, a tap outside and Back, each reported once and in order. Then, in light and dark, a
+// menu and its emoji sheet drawn in the app's own Material colours. The app must be installed.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -67,6 +68,7 @@ function check(name, ok, detail = "") {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail === "" ? "" : ` (${detail})`}`);
 }
 
+const nightBefore = shell("cmd uimode night").match(/yes|no|auto/)?.[0] ?? "no";
 const holdBefore = shell("settings get secure long_press_timeout");
 try {
   shell(`settings put secure long_press_timeout ${HOLD_MS}`);
@@ -143,7 +145,35 @@ try {
     ending.end(item);
     await told(`${name} ends it`, ending.told);
   }
+
+  // The Lab's BRAND_COLORS: its bar, its list, and Delete.
+  const brand = {
+    no: { bar: [255, 224, 184], list: [255, 244, 229], error: [208, 0, 0] },
+    yes: { bar: [74, 48, 24], list: [58, 36, 16], error: [255, 96, 64] },
+  };
+  for (const [night, { bar, list, error }] of Object.entries(brand)) {
+    const scheme = night === "yes" ? "dark" : "light";
+    shell(`cmd uimode night ${night}`);
+    await sleep(1500);
+    const { at } = await until("the brand card", () => byId("brand-trigger"));
+    touch("DOWN", at);
+    const remove = await until("the brand menu", () => byId("brand-delete"));
+    touch("UP", at);
+    await sleep(500);
+    const menu = screen(`brand-${scheme}`);
+    check(`${scheme}: the bar and the list are the app's colours`, menu(bar) > 5000 && menu(list) > 20_000, `${menu(bar)}, ${menu(list)}`);
+    check(`${scheme}: Delete is the app's error colour`, menu(error, remove.box) > 100, `${menu(error, remove.box)}`);
+    tap(byId("brand-more").at);
+    await sleep(2500);
+    const sheet = screen(`brand-${scheme}-sheet`);
+    check(`${scheme}: the emoji sheet is the app's colour`, sheet(list, [0, height >> 1, width, height]) > width * height * 0.15);
+    shell("input keyevent BACK");
+    await sleep(800);
+    shell("input keyevent BACK");
+    await told(`${scheme}: Back leaves the sheet, then the menu`, ["brand open", "brand closed"]);
+  }
 } finally {
+  shell(`cmd uimode night ${nightBefore}`);
   if (holdBefore === "null") shell("settings delete secure long_press_timeout");
   else shell(`settings put secure long_press_timeout ${holdBefore}`);
 }

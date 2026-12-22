@@ -9,11 +9,11 @@ The long-press hold menu on a chat message for iOS (UIKit, Liquid Glass on 26+),
 
 ## Core model
 
-- **One entry point:** `expo-hold-menu`. No subpaths, no provider, no theme prop, no keyboard adapter.
+- **One entry point:** `expo-hold-menu`. No subpaths, no provider, no theme object, no keyboard adapter.
 - **Three exports:** `HoldMenu` (the parts), `useHoldMenu()`, `dismissHoldMenu()`.
 - **Lazy mounting:** `<HoldMenu.Content>` mounts its children **only while holding/open**. Write normal components with hooks (`useTranslation()`, context, live timestamps) directly inside it; never wrap items in a function child.
 - **Every pick is `onSelect`** (`Reaction`, `EmojiPicker` with the emoji, `MoreReactions`, `Item`). It runs after the menu has closed and any keyboard is down, then `onOpenChange(false)`.
-- **Appearance:** iOS and Android follow the app's light/dark, including `Appearance.setColorScheme`. Web follows the page's declared `color-scheme`, then a `dark`/`light` class or `data-theme`, then the OS; restyle Web menu parts with `className` or `style`.
+- **Appearance:** iOS and Android follow the app's light/dark, including `Appearance.setColorScheme`. Web follows the page's declared `color-scheme`, then a `dark`/`light` class or `data-theme`, then the OS; restyle Web menu parts with `className` or `style`. Android uses Material You unless `HoldMenu.Content` gets `materialColors`: all seven Material 3 roles (`surfaceContainer`, `surfaceContainerHigh`, `surfaceContainerHighest`, `onSurface`, `onSurfaceVariant`, `outlineVariant`, `error`) as CSS colour strings, for the scheme showing now (`useColorScheme()`). iOS takes no colours.
 
 ## Canonical pattern
 

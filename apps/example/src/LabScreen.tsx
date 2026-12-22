@@ -38,6 +38,7 @@ import { QUICK_EMOJIS } from "./data";
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
  * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
  * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
+ * - A menu in the app's own Material colours, with its emoji sheet
  * - Things pressed inside the bubble as the hold begins (a Pressable, a link in text), which the
  *   lifted picture must show at rest, with no signal from the app; red is "pressed"
  * - An `open()` that lands 2 s after its button, maybe once the app has gone, the screen is off, the shade or a
@@ -106,6 +107,66 @@ function ReplacePair({ dark, delay, prefix = "" }: { dark: boolean; delay: numbe
         ))}
       </View>
     </>
+  );
+}
+
+/** The app's own palette for each scheme, as a brand's would be: warm, so none of it can be the wallpaper's. */
+const BRAND_COLORS = {
+  light: {
+    surfaceContainer: "#FFF4E5",
+    surfaceContainerHigh: "rgb(255, 224, 184)",
+    surfaceContainerHighest: "#FFD699",
+    onSurface: "#4A2500",
+    onSurfaceVariant: "#8A5A2B",
+    outlineVariant: "#E0B27A",
+    error: "#D00000",
+  },
+  dark: {
+    surfaceContainer: "#2B1A0A",
+    surfaceContainerHigh: "rgb(58, 36, 16)",
+    surfaceContainerHighest: "#4A3018",
+    onSurface: "#FFE8CC",
+    onSurfaceVariant: "#D0A070",
+    outlineVariant: "#6B4A28",
+    error: "#FF6040",
+  },
+};
+
+function BrandMenu({ dark, note }: { dark: boolean; note: (entry: string) => void }): ReactNode {
+  return (
+    <HoldMenu.Root onOpenChange={(open) => note(open ? "brand open" : "brand closed")}>
+      <HoldMenu.Trigger testID="brand-trigger">
+        <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6" }]}>
+          <Text style={{ color: dark ? "#F3F4F6" : "#111827" }}>Hold me: my menu is the app's colours</Text>
+        </View>
+      </HoldMenu.Trigger>
+      <HoldMenu.Content materialColors={dark ? BRAND_COLORS.dark : BRAND_COLORS.light}>
+        <HoldMenu.Reactions>
+          <HoldMenu.Reaction emoji="👍" onSelect={() => note("brand 👍")} selected />
+          <HoldMenu.EmojiPicker
+            accessibilityLabel="More emoji"
+            onSelect={(emoji) => note(`brand ${emoji}`)}
+            testID="brand-more"
+          />
+        </HoldMenu.Reactions>
+        <HoldMenu.Actions>
+          <HoldMenu.Item onSelect={() => note("brand picked")}>
+            <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+            <HoldMenu.ItemIcon md="reply" sf="arrowshape.turn.up.backward" />
+          </HoldMenu.Item>
+          <HoldMenu.Item disabled onSelect={() => note("BUG: picked an unavailable action")}>
+            <HoldMenu.ItemTitle>Forward</HoldMenu.ItemTitle>
+            <HoldMenu.ItemIcon md="forward" sf="arrowshape.turn.up.forward" />
+          </HoldMenu.Item>
+          <HoldMenu.Group>
+            <HoldMenu.Item destructive onSelect={() => note("brand deleted")} testID="brand-delete">
+              <HoldMenu.ItemTitle>Delete</HoldMenu.ItemTitle>
+              <HoldMenu.ItemIcon md="delete" sf="trash" />
+            </HoldMenu.Item>
+          </HoldMenu.Group>
+        </HoldMenu.Actions>
+      </HoldMenu.Content>
+    </HoldMenu.Root>
   );
 }
 
@@ -630,7 +691,12 @@ export function LabScreen(): ReactNode {
       </View>
 
       <View style={[styles.card, { backgroundColor: cardBg }]}>
-        <Text style={[styles.heading, { color: textColor }]}>11. Pressed inside, lifted at rest</Text>
+        <Text style={[styles.heading, { color: textColor }]}>11. In the app's own Material colours (Android)</Text>
+        <BrandMenu dark={dark} note={note} />
+      </View>
+
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>12. Pressed inside, lifted at rest</Text>
         <PressedInside dark={dark} note={note} />
       </View>
 

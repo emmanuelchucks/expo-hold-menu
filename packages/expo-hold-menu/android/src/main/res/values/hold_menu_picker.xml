@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  EmojiPickerView marks its picked tab in the theme's accent, which Android 12+ takes from the wallpaper. A theme can't
+  take a colour at run time, so with an app's own `materialColors` the tab is in the picker's text colour instead.
+-->
+<resources>
+  <style name="HoldMenuPickerInk">
+    <item name="android:colorAccent">?android:attr/textColorPrimary</item>
+  </style>
+</resources>

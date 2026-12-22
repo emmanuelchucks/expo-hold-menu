@@ -44,6 +44,7 @@ class HoldMenuContentView(context: Context, appContext: AppContext) : HoldMenuPa
   var menuId = ""
   var token = 0.0
   var align = "start"
+  var materialColors: HoldMenuMaterialColors? = null
   var rowTestID: String? = null
 
   override fun onAttachedToWindow() {
@@ -248,6 +249,7 @@ class HoldMenuSources(
         testID = content.rowTestID,
         groups = groups,
         reactions = reactions,
+        materialColors = content.materialColors,
       )
       return offer to HoldMenuSources(actionViews, reactionViews, emojiPicker, moreReactions)
     }

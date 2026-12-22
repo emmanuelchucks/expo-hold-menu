@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Platform, View } from "react-native";
+import { Platform, processColor, View } from "react-native";
 import type { AccessibilityActionEvent, AccessibilityActionInfo } from "react-native";
 import { dismissNativeHoldMenu, NativeParts } from "./native/HoldMenuNativeView.js";
 import type { NativeHoldMenuHandle } from "./native/HoldMenuNativeView.js";
@@ -22,6 +22,7 @@ import type {
   HoldMenuItemIconProps,
   HoldMenuItemProps,
   HoldMenuItemTitleProps,
+  HoldMenuMaterialColors,
   HoldMenuMoreReactionsProps,
   HoldMenuReactionProps,
   HoldMenuReactionsProps,
@@ -283,14 +284,36 @@ function HoldMenuTrigger({
 }
 HoldMenuTrigger.displayName = "HoldMenu.Trigger";
 
-function HoldMenuContent({ align = "start", testID, children }: HoldMenuContentProps): ReactNode {
+// Parsed as React Native parses any colour, so every CSS form works on each SDK's native side.
+function nativeColors(colors: HoldMenuMaterialColors) {
+  return {
+    surfaceContainer: processColor(colors.surfaceContainer),
+    surfaceContainerHigh: processColor(colors.surfaceContainerHigh),
+    surfaceContainerHighest: processColor(colors.surfaceContainerHighest),
+    onSurface: processColor(colors.onSurface),
+    onSurfaceVariant: processColor(colors.onSurfaceVariant),
+    outlineVariant: processColor(colors.outlineVariant),
+    error: processColor(colors.error),
+  };
+}
+
+function HoldMenuContent({ align = "start", materialColors, testID, children }: HoldMenuContentProps): ReactNode {
   const { store, menuId } = useRoot("Content");
   const token = useSyncExternalStore(store.subscribe, store.getHoldToken, returnNull);
   if (token === null || NativeParts === null) return null;
   // The boundary sits outside the native view so the trigger only ever sees complete content.
   return (
     <Suspense fallback={null} key={token}>
-      <NativeParts.Content align={align} menuId={menuId} rowTestID={testID} style={PART_STYLE} token={token}>
+      <NativeParts.Content
+        align={align}
+        menuId={menuId}
+        rowTestID={testID}
+        style={PART_STYLE}
+        token={token}
+        {...(Platform.OS === "android" && materialColors !== undefined
+          ? { materialColors: nativeColors(materialColors) }
+          : {})}
+      >
         <ScopeContext value="content">{children}</ScopeContext>
       </NativeParts.Content>
     </Suspense>

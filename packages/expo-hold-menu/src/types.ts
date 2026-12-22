@@ -65,9 +65,36 @@ export interface HoldMenuTriggerProps extends Omit<ViewProps, "children"> {
   children: ReactNode | ((props: HoldMenuTriggerRenderProps) => ReactNode);
 }
 
+/**
+ * The Material 3 colour roles the Android menu and its emoji sheet are drawn in, as CSS colour strings. All of them, so
+ * a menu is never half yours and half the wallpaper's; a palette with more roles, such as Expo UI's
+ * `useMaterialColors()`, can be passed as it is.
+ */
+export interface HoldMenuMaterialColors {
+  /** The action list and the emoji sheet, in light. */
+  surfaceContainer: string;
+  /** The reaction bar in light; the action list and the emoji sheet in dark. */
+  surfaceContainerHigh: string;
+  /** The reaction bar, in dark. */
+  surfaceContainerHighest: string;
+  /** Titles, icons and highlights. */
+  onSurface: string;
+  /** The emoji button, `disabled` items and the sheet's handle. */
+  onSurfaceVariant: string;
+  /** Lines between groups. */
+  outlineVariant: string;
+  /** `destructive` items. */
+  error: string;
+}
+
 export interface HoldMenuContentProps extends HoldMenuWebStyleProps {
   /** Horizontal alignment relative to the trigger (RTL-aware). Defaults to `"start"`. */
   align?: HoldMenuAlign | undefined;
+  /**
+   * Your app's own Material colours on Android, for the scheme it's showing now. Without them the menu takes
+   * Material You's, from the wallpaper. Ignored on iOS, whose menus are the system's glass, and on Web.
+   */
+  materialColors?: HoldMenuMaterialColors | undefined;
   testID?: string | undefined;
   children: ReactNode;
 }

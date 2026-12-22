@@ -13,6 +13,7 @@ export type {
   HoldMenuItemProps,
   HoldMenuItemTitleProps,
   HoldMenuItemTitleText,
+  HoldMenuMaterialColors,
   HoldMenuMoreReactionsProps,
   HoldMenuOpenOptions,
   HoldMenuReactionProps,
