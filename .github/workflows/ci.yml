@@ -119,11 +119,30 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-      - name: Prebuild & compile Android example
+      - name: Prebuild & compile Android example (release)
         run: |
           cd apps/example
           npx expo prebuild --platform android --no-install
-          cd android && ./gradlew assembleDebug
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Hold, slide, tap and Back on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install -r apps/example/android/app/build/outputs/apk/release/app-release.apk
+            node tests/android/run.mjs emulator-5554 android-touch
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-touch
+          path: android-touch
 
   ios-build:
     runs-on: macos-26
@@ -144,6 +163,18 @@ jobs:
           npx expo prebuild --platform ios --no-install
           cd ios && pod install
           xcodebuild -workspace HoldMenuExample.xcworkspace -scheme HoldMenuExample -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+
+  # The real overlay, touched and followed frame by frame through its opens and closes (tests/ios/main.swift).
+  ios-touch:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the overlay touch test on a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | last.udid')
+          xcrun simctl bootstatus "$UDID" -b
+          tests/ios/run.sh arm64 "$UDID"
 
   # The peer floor (peerDependencies.expo and its React and React Native) is only a promise if CI builds it:
   # scripts/floor-app.mjs makes the example on that SDK, consuming the packed package.

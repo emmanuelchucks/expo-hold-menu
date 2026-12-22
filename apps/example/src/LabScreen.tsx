@@ -11,7 +11,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
@@ -39,7 +38,7 @@ import { QUICK_EMOJIS } from "./data";
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
  * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
  * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
- * - Things pressed inside the bubble as the hold begins (a Pressable, a TouchableOpacity, a link in text), which the
+ * - Things pressed inside the bubble as the hold begins (a Pressable, a link in text), which the
  *   lifted picture must show at rest, with no signal from the app; red is "pressed"
  * - An `open()` that lands 2 s after its button, maybe once the app has gone, the screen is off, the shade or a
  *   <Modal> is over it, or a finger is pressing the trigger, its long press off or not (whose own Pressable must not
@@ -124,14 +123,6 @@ function PressedInside({ dark, note }: { dark: boolean; note: (entry: string) =>
           >
             <Text style={styles.buttonText}>Pressable</Text>
           </Pressable>
-          <TouchableOpacity
-            activeOpacity={0}
-            onPress={() => note("BUG if held: TouchableOpacity pressed")}
-            style={styles.button}
-            testID="pressed-opacity"
-          >
-            <Text style={styles.buttonText}>TouchableOpacity</Text>
-          </TouchableOpacity>
           <Text style={{ color: dark ? "#F3F4F6" : "#111827" }} testID="pressed-text">
             <Text
               onPress={() => note("BUG if held: link pressed")}

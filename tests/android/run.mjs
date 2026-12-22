@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+// run.mjs <adb serial> [out dir]: drives the example app's release build on an emulator or phone and checks what its
+// Lab reports and what's drawn. A finger holds a control inside a bubble (pressed and red until the hold takes the
+// touch), the menu opens with that control pictured at rest, and the control never fires; then the menu ends by a
+// slide onto its item, a tap on it, a tap outside and Back, each reported once and in order. The app must be installed.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const PKG = "com.emmanuelchucks.holdmenuexample";
+// Long enough to picture the press before the hold fires, however slow the machine.
+const HOLD_MS = 1500;
+const [serial, out] = process.argv.slice(2);
+if (serial === undefined) throw new Error("usage: run.mjs <adb serial> [out dir]");
+if (out !== undefined) mkdirSync(out, { recursive: true });
+
+const adb = (...args) => execFileSync("adb", ["-s", serial, ...args], { maxBuffer: 1 << 28 });
+const shell = (command) => adb("shell", command).toString().trim();
+const touch = (kind, [x, y]) => shell(`input motionevent ${kind} ${x} ${y}`);
+const tap = ([x, y]) => shell(`input tap ${x} ${y}`);
+
+function nodes() {
+  shell("uiautomator dump /sdcard/hold-menu-ui.xml");
+  const xml = adb("exec-out", "cat /sdcard/hold-menu-ui.xml").toString();
+  return [...xml.matchAll(/<node [^>]*>/g)].map(([node]) => {
+    const of = (key) => node.match(new RegExp(` ${key}="([^"]*)"`))?.[1] ?? "";
+    const [x1, y1, x2, y2] = (of("bounds").match(/-?\d+/g) ?? []).map(Number);
+    return { id: of("resource-id"), text: of("text"), box: [x1, y1, x2, y2], at: [(x1 + x2) >> 1, (y1 + y2) >> 1] };
+  });
+}
+
+async function until(what, find, ms = 15_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const found = find();
+    if (found) return found;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(250);
+  }
+}
+
+const byId = (id) => nodes().find((node) => node.id === id);
+
+/** The screen's pixels, uncompressed: how many are `color` (within 12 a channel) inside `box`, or anywhere. */
+function screen(name) {
+  const raw = adb("exec-out", "screencap");
+  const [width, height] = [raw.readUInt32LE(0), raw.readUInt32LE(4)];
+  const start = raw.length - width * height * 4;
+  if (out !== undefined) writeFileSync(`${out}/${name}.png`, adb("exec-out", "screencap", "-p"));
+  return (color, [x1, y1, x2, y2] = [0, 0, width, height]) => {
+    let count = 0;
+    for (let y = Math.max(0, y1); y < Math.min(height, y2); y += 1) {
+      for (let x = Math.max(0, x1); x < Math.min(width, x2); x += 1) {
+        const at = start + (y * width + x) * 4;
+        if (color.every((channel, i) => Math.abs(raw[at + i] - channel) <= 12)) count += 1;
+      }
+    }
+    return count;
+  };
+}
+
+const RED = [255, 0, 0];
+const BLUE = [0, 122, 255];
+let failed = false;
+function check(name, ok, detail = "") {
+  if (!ok) failed = true;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail === "" ? "" : ` (${detail})`}`);
+}
+
+const holdBefore = shell("settings get secure long_press_timeout");
+try {
+  shell(`settings put secure long_press_timeout ${HOLD_MS}`);
+  shell(`am force-stop ${PKG}`);
+  shell(`am start -W -n ${PKG}/.MainActivity`);
+  tap((await until("the Lab tab", () => byId("tab-lab"), 60_000)).at);
+  await until("the Lab", () => byId("lab-log"));
+  const [width, height] = shell("wm size").match(/\d+/g).map(Number);
+  // The Lab's last card, whole on the screen once two looks a swipe apart find it in the same place.
+  let place = "";
+  await until("the pressed-inside card", () => {
+    const card = byId("pressed-trigger");
+    if (card !== undefined && card.box.join() === place) return card;
+    place = card?.box.join() ?? "";
+    shell(`input swipe ${width >> 1} ${height >> 1} ${width >> 1} ${height >> 2} 200`);
+    return undefined;
+  }, 60_000);
+
+  // The Lab's log keeps its last 12 entries, each with its time, so what's new is what follows the last one seen.
+  const trail = () => (byId("lab-trail")?.text ?? "").split(" › ").filter((entry) => entry !== "");
+  let last = trail().at(-1);
+  const told = async (what, expected) => {
+    const news = () => {
+      const entries = trail();
+      return entries.slice(last === undefined ? 0 : entries.lastIndexOf(last) + 1);
+    };
+    await until(what, () => news().length >= expected.length, 5000).catch(() => {});
+    await sleep(300);
+    const entries = news();
+    last = entries.at(-1) ?? last;
+    const said = entries.map((entry) => entry.replace(/@\d+$/, "")).join(" › ");
+    check(what, said === expected.join(" › "), said);
+  };
+  const reply = () => until("the menu", () => nodes().find((node) => node.text === "Reply"));
+
+  const find = (id) => byId(id) ?? (() => { throw new Error(`no ${id}`); })();
+  const card = find("pressed-trigger");
+  const blueAtRest = screen("rest")(BLUE, card.box);
+
+  // The link is the start of its line; the Text around it can be wider.
+  const text = find("pressed-text");
+  const controls = {
+    pressable: { at: find("pressed-pressable").at, marked: (count) => count(RED) > 500 },
+    link: { at: [text.box[0] + 40, text.at[1]], marked: (count) => count(RED) > 500 },
+  };
+  for (const [name, { at, marked }] of Object.entries(controls)) {
+    touch("DOWN", at);
+    await sleep(400);
+    check(`${name}: shows its press before the hold fires`, marked(screen(`${name}-pressed`)));
+    const item = await reply();
+    const lifted = screen(`${name}-lifted`);
+    // The scrim dims every other blue on the screen, so what's left is the lifted picture's.
+    const blue = lifted(BLUE);
+    check(`${name}: pictured at rest`, lifted(RED) === 0 && blue > blueAtRest * 0.9, `blue ${blue} of ${blueAtRest}`);
+    touch("MOVE", [(at[0] + item.at[0]) >> 1, (at[1] + item.at[1]) >> 1]);
+    touch("MOVE", item.at);
+    await sleep(200);
+    touch("UP", item.at);
+    await told(`${name}: slide onto Reply picks it, and the control never fires`, ["pressed open", "pressed picked", "pressed closed"]);
+  }
+
+  const endings = {
+    "a tap on Reply": { end: (item) => tap(item.at), told: ["pressed open", "pressed picked", "pressed closed"] },
+    "a tap outside": { end: () => tap([width - 8, height >> 3]), told: ["pressed open", "pressed closed"] },
+    Back: { end: () => shell("input keyevent BACK"), told: ["pressed open", "pressed closed"] },
+  };
+  for (const [name, ending] of Object.entries(endings)) {
+    const { at } = controls.pressable;
+    touch("DOWN", at);
+    const item = await reply();
+    touch("UP", at);
+    await sleep(300);
+    check(`${name}: the menu stays when the finger lifts in place`, nodes().some((node) => node.text === "Reply"));
+    ending.end(item);
+    await told(`${name} ends it`, ending.told);
+  }
+} finally {
+  if (holdBefore === "null") shell("settings delete secure long_press_timeout");
+  else shell(`settings put secure long_press_timeout ${holdBefore}`);
+}
+console.log(failed ? "FAIL" : "PASS");
+process.exit(failed ? 1 : 0);
