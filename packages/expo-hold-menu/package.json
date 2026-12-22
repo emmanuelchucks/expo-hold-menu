@@ -1,6 +1,6 @@
 {
   "name": "expo-hold-menu",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Native iOS (UIKit + Liquid Glass), Android (Jetpack Compose + Material 3) and Web (React Aria) long-press hold menu for React Native and Expo, built from scratch on public APIs.",
   "license": "MIT",
   "author": "Emmanuel Chucks",
