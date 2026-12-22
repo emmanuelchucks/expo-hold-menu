@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcherOwner
@@ -126,7 +127,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
@@ -510,13 +510,14 @@ class HoldMenuOverlay(
           ready()
           handedOff = true
           openDrawn = firstFrame()
-          // As the menu shows, as UIKit's does, not before: a hold that ends without a menu leaves the typing alone. While
-          // the text field still has the focus: once it's gone the system no longer takes the keyboard for this window's,
-          // and hides it a second time after it has already left (Android 13).
+          // As the menu shows, as UIKit's does, not before: a hold that ends without a menu leaves the typing alone.
+          // Through the input method's own request, not the window's insets controller, which tells the system only once
+          // the hide's animation has ended: until then a view that takes the focus (the menu's first item) counts as more
+          // typing, and brings the keyboard back (Android 13).
           if (typing) {
             hostFrame.post {
               if (removed) return@post
-              SoftwareKeyboardControllerCompat(hostFrame).hide()
+              context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(hostFrame.windowToken, 0)
               hostFrame.requestFocus()
             }
           }
