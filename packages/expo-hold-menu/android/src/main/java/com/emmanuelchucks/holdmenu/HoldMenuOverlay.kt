@@ -19,6 +19,7 @@ import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -124,6 +126,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.SoftwareKeyboardControllerCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.emoji2.emojipicker.EmojiPickerView
 import androidx.lifecycle.LifecycleOwner
@@ -234,14 +239,16 @@ class HoldMenuOverlay(
   private val hostContainer: ViewGroup,
   private val fallbackLifecycleOwner: LifecycleOwner?,
   private val fallbackSavedStateOwner: SavedStateRegistryOwner?,
-  from: Rect,
-  sourceClip: Rect,
+  private val from: Rect,
+  private val sourceClip: Rect,
   private val picture: List<Bitmap>,
   private val sourceRotation: Float = 0f,
   private val sourceScaleX: Float = 1f,
   private val sourceScaleY: Float = 1f,
   private val offer: HoldMenuOffer,
   finger: Pair<Float, Float>?,
+  /** A keyboard is up: the open puts it away as it shows. */
+  private val typing: Boolean,
   /** Where the trigger is now, in the window, and the clip around it (null once it's gone). */
   private val restingFrame: () -> Rect?,
   private val restingClip: () -> Rect?,
@@ -347,14 +354,23 @@ class HoldMenuOverlay(
   // Already open under reduced motion: the first frame draws the copy at full opacity in the
   // same pass that hides the source.
   private val progress = Animatable(if (reduceMotion) 1f else 0f)
-  private val sheetHiddenTop = hostContainer.height.toFloat().coerceAtLeast(1f)
-  private val sheetTop = Animatable(sheetHiddenTop)
 
-  // Where the copy lifts from, and the list's clip there. Until the lift has played, these follow the trigger, so a
-  // row that moves meanwhile (the list settling after the keyboard, a relayout) never leaves the copy over an empty
-  // row; the placement follows with them.
-  private var from by mutableStateOf(from)
-  private var sourceClip by mutableStateOf(sourceClip)
+  // The menu opens on the message wherever it is, until it has landed: the lift has played, the row is still and the
+  // keyboard the open put away has gone. A row that moves meanwhile moves its whole menu by one distance
+  // (`HoldMenuLayout.place`), or, once closing, moves its home. This spring carries the copy and its menu that distance,
+  // so it's the one motion whether the row glides, jumps or turns back. Landed, the menu stays where it is.
+  private var carry by mutableFloatStateOf(0f)
+  private var carrySpeed = 0f
+  private var carryAim = 0f
+  private var row: Rect? = null
+  private var rowMovedAt: Long? = null
+  private var lifted = false
+  private var landed by mutableStateOf(false)
+  /** The row is on the move under the menu, or about to be. */
+  private val settling get() = !landed && (typing || rowMovedAt != null)
+  private var keyboardMoves = false
+  /** The emoji button was chosen while the row was still moving: its sheet waits for the landing. */
+  private var emojiWanted = false
   private var closing by mutableStateOf(false)
   private var handedOff by mutableStateOf(false)
   // Each spring's wait for the frame that shows its first state to be drawn, while there is one.
@@ -366,6 +382,7 @@ class HoldMenuOverlay(
   private var back by mutableStateOf<Rect?>(null)
   private var backClip by mutableStateOf<Rect?>(null)
   private var picked: HoldMenuPick? = null
+  private var fingerAt = finger
   private var slide = finger?.let { (x, y) ->
     HoldMenuSlide(HoldMenuPoint(x / density.toDouble(), y / density.toDouble()))
   }
@@ -390,29 +407,64 @@ class HoldMenuOverlay(
   private var keyHeldBack = false
   private var giveFocusBack = false
 
-  private val origin = IntArray(2).also { hostContainer.getLocationInWindow(it) }
-  private val windowSize = HoldMenuSize(
-    hostContainer.width / density.toDouble(),
-    hostContainer.height / density.toDouble(),
-  )
-  // The system bars and cutout where they overlap the menu's frame: a window that isn't edge-to-edge already keeps its
-  // content between them.
-  private val safe = run {
-    val insets = hostContainer.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, hostContainer) }
-      ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+  /** The host in its window, where [restingFrame] measures; an `adjustPan` window's own scroll counts in neither. */
+  private val origin = Rect().also { (hostContainer.rootView as ViewGroup).offsetDescendantRectToMyCoords(hostContainer, it) }
+    .let { intArrayOf(it.left, it.top) }
+  // The window as it is without a keyboard, which may be up and leaving: one that resizes for it grows by it meanwhile.
+  // Its safe insets are the system bars and cutout where they overlap the menu's frame, as a window that isn't
+  // edge-to-edge already keeps its content between them.
+  private val windowHeight: Int
+  private val safe: HoldMenuInsets
+
+  init {
     val root = hostContainer.rootView
+    val insets = hostContainer.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, hostContainer) }
+    val bars = insets?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    val keyboard = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+    val below = root.height - origin[1] - hostContainer.height
+    val resized = typing && keyboard > 0 && below >= keyboard
+    windowHeight = if (resized) root.height - origin[1] - (bars?.bottom ?: 0) else hostContainer.height
     fun overlap(inset: Int?, gap: Int) = max(0, (inset ?: 0) - gap) / density.toDouble()
-    HoldMenuInsets(
-      overlap(insets?.top, origin[1]),
-      overlap(insets?.left, origin[0]),
-      overlap(insets?.bottom, root.height - origin[1] - hostContainer.height),
-      overlap(insets?.right, root.width - origin[0] - hostContainer.width),
+    safe = HoldMenuInsets(
+      overlap(bars?.top, origin[1]),
+      overlap(bars?.left, origin[0]),
+      overlap(bars?.bottom, root.height - origin[1] - windowHeight),
+      overlap(bars?.right, root.width - origin[0] - hostContainer.width),
     )
   }
+
+  private val windowSize = HoldMenuSize(hostContainer.width / density.toDouble(), windowHeight / density.toDouble())
   private val area = HoldMenuLayout.area(windowSize, safe)
+  private val sheetHiddenTop = windowHeight.toFloat().coerceAtLeast(1f)
+  private val sheetTop = Animatable(sheetHiddenTop)
+  private var barSize: HoldMenuSize? = null
+  private var actionsSize: HoldMenuSize? = null
 
   fun attach() {
     hostFrame.alpha = 0f
+    row = restingFrame()
+    // A window that animates with the keyboard says it's hidden as the animation starts, while it, and the list riding
+    // on it, still move; the animation's start is reported before that. As a direct child of the window's content, this
+    // hears it wherever the trigger sits: no ancestor of the trigger that consumes insets (a `ComposeView`) is above it.
+    if (typing) {
+      ViewCompat.setWindowInsetsAnimationCallback(
+        hostFrame,
+        object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+          override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+            if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) keyboardMoves = true
+          }
+
+          override fun onProgress(
+            insets: WindowInsetsCompat,
+            runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+          ): WindowInsetsCompat = insets
+
+          override fun onEnd(animation: WindowInsetsAnimationCompat) {
+            if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) keyboardMoves = false
+          }
+        },
+      )
+    }
     // Everything the window shows besides the menu: hidden from screen readers, and out of reach of a keyboard or
     // D-pad, so Tab wraps within the menu as it does in a dialog's window.
     background = (0 until hostContainer.childCount).map { hostContainer.getChildAt(it) }.filterNot { it is HoldFrame }
@@ -457,6 +509,8 @@ class HoldMenuOverlay(
           ready()
           handedOff = true
           openDrawn = firstFrame()
+          // As the menu shows, as UIKit's does, not before: a hold that ends without a menu leaves the typing alone.
+          if (typing) hostFrame.post { if (!removed) SoftwareKeyboardControllerCompat(hostFrame).hide() }
         }
         return true
       }
@@ -503,7 +557,11 @@ class HoldMenuOverlay(
   }
 
   fun close(pick: HoldMenuPick?, fade: Boolean = false) {
-    if (closing) return
+    if (closing) {
+      // On its way home to a row that now shows another item.
+      if (fade) stopCarrying()
+      return
+    }
     picked = pick
     frozenClosingLift = if (emojiSheet != EmojiSheetState.NONE) {
       placement?.let { computeSheetLift(it, sheetTop.value) } ?: 0f
@@ -517,9 +575,16 @@ class HoldMenuOverlay(
     } else {
       null
     }
-    back = visibleBack
-    backClip = if (visibleBack != null) clip else null
-    if (visibleBack == null) fading()
+    // Where the carry, once it has arrived, puts them there.
+    val carried = carryAim.roundToInt()
+    back = visibleBack?.let { Rect(it).apply { offset(0, -carried) } }
+    backClip = if (visibleBack != null) clip?.let { Rect(it).apply { offset(0, -carried) } } else null
+    if (visibleBack == null) {
+      stopCarrying()
+      fading()
+    } else {
+      row = visibleBack
+    }
     if (emojiSheet == EmojiSheetState.UP) emojiSheet = EmojiSheetState.GOING
     closing = true
     // A close nobody can watch ends at once: the menu isn't shown yet, or its window isn't visible (Home, the screen
@@ -590,7 +655,7 @@ class HoldMenuOverlay(
       is OverlayItem.AnyEmoji -> {
         val reactions = offer.reactions ?: return
         if (reactions.emojiPicker != null) {
-          emojiSheet = EmojiSheetState.UP
+          if (settling) emojiWanted = true else emojiSheet = EmojiSheetState.UP
         } else {
           if (directTap) tickHaptic()
           close(HoldMenuPick.More)
@@ -634,6 +699,7 @@ class HoldMenuOverlay(
   fun track(rawX: Float, rawY: Float) {
     val now = slide ?: return
     if (closing) return
+    fingerAt = rawX to rawY
     if (!now.move(HoldMenuPoint(dp(rawX), dp(rawY))) { itemAt(it) }) return
     highlighted = now.over
     if (now.over != null) {
@@ -676,12 +742,75 @@ class HoldMenuOverlay(
     return row to list
   }
 
-  private fun followTrigger() {
-    restingClip()?.let { sourceClip = it }
-    val now = restingFrame() ?: return
-    if (now == from) return
-    from = now
-    placement = null
+  /** Where the copy, the bar and the actions go for a trigger at [frame], once they've been measured. */
+  private fun place(frame: Rect): HoldMenuPlacement = HoldMenuLayout.place(
+    window = windowSize,
+    safe = safe,
+    trigger = HoldMenuRect(
+      (frame.left - origin[0]) / density.toDouble(),
+      (frame.top - origin[1]) / density.toDouble(),
+      frame.width() / density.toDouble(),
+      frame.height() / density.toDouble(),
+    ),
+    bar = barSize,
+    actions = actionsSize,
+    alignRight = offer.alignRight,
+    options = HoldMenuLayoutOptions(pixelScale = density.toDouble(), barGap = BAR_GAP),
+  )
+
+  /** Carries the menu after its row until it has landed, a frame at a time. */
+  private suspend fun follow() {
+    val opened = withFrameNanos { it }
+    var last = opened
+    while (!landed || carry != carryAim) {
+      val now = withFrameNanos { it }
+      val before = row
+      val current = restingFrame()
+      val shown = placement
+      if (!landed && before != null && current != null && shown != null && current != before) {
+        carryAim = if (closing) {
+          carryAim + current.top - before.top
+        } else {
+          ((place(current).copy.y - shown.copy.y) * density).toFloat()
+        }
+        row = current
+        rowMovedAt = now
+      }
+      if (carry != carryAim) {
+        val time = now - last
+        val next = CARRY.getValueFromNanos(time, carry, carryAim, carrySpeed)
+        carrySpeed = CARRY.getVelocityFromNanos(time, carry, carryAim, carrySpeed)
+        val arrived = reduceMotion || (abs(next - carryAim) < 0.5f && abs(carrySpeed) < 10f)
+        carry = if (arrived) carryAim else next
+        if (arrived) carrySpeed = 0f
+      }
+      last = now
+      // What's under a finger that rests changes as the menu moves.
+      fingerAt?.let { (x, y) -> track(x, y) }
+      // A list settles a frame or two after its keyboard has gone; one that never does isn't waited for.
+      val still = rowMovedAt.let { it == null || now - it > ROW_STILL_NS } || now - opened > MOST_NS
+      if (!landed && (lifted || closing) && !keyboardLeaving(now - opened) && still) {
+        landed = true
+        if (emojiWanted && !closing) emojiSheet = EmojiSheetState.UP
+        emojiWanted = false
+      }
+    }
+  }
+
+  /** The keyboard the open put away is still going: its animation runs, or, for a while, its hide hasn't been heard of. */
+  private fun keyboardLeaving(sinceOpen: Long): Boolean {
+    if (!typing) return false
+    if (keyboardMoves) return true
+    val insets = hostFrame.rootWindowInsets ?: return false
+    return sinceOpen < KEYBOARD_NS &&
+      WindowInsetsCompat.toWindowInsetsCompat(insets, hostFrame).isVisible(WindowInsetsCompat.Type.ime())
+  }
+
+  /** The menu stays where it's drawn, whatever its row does. */
+  private fun stopCarrying() {
+    row = null
+    carryAim = carry
+    carrySpeed = 0f
   }
 
   private fun registerItem(item: OverlayItem, coords: LayoutCoordinates) {
@@ -705,7 +834,7 @@ class HoldMenuOverlay(
   @OptIn(ExperimentalComposeUiApi::class)
   @Composable
   private fun OverlayContent() {
-    val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
+    val openMotion = remember { spring<Float>(dampingRatio = OPEN_DAMPING, stiffness = OPEN_STIFFNESS) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val firstFocus = remember { FocusRequester() }
     val moreFocus = remember { FocusRequester() }
@@ -725,11 +854,13 @@ class HoldMenuOverlay(
       }
     }
 
+    LaunchedEffect(Unit) {
+      snapshotFlow { handedOff }.first { it }
+      follow()
+    }
+
     LaunchedEffect(closing) {
       if (!closing) {
-        val following = launch {
-          while (true) withFrameNanos { followTrigger() }
-        }
         // Opens on the hand-off frame once it's drawn, not on the recomposition it schedules a frame later.
         snapshotFlow { handedOff }.first { it }
         openDrawn?.await()
@@ -738,7 +869,7 @@ class HoldMenuOverlay(
         } else {
           progress.animateTo(1f, openMotion)
         }
-        following.cancel()
+        lifted = true
         runCatching { firstFocus.requestFocus() }
       } else {
         clearPreDrawListener()
@@ -751,6 +882,8 @@ class HoldMenuOverlay(
         // Wait for the emoji sheet to leave the screen, not for its spring to settle: the last
         // ~0.13 s of a 1,200 px spring is sub-pixel motion off-screen, and the pick waited on it.
         snapshotFlow { emojiSheet == EmojiSheetState.NONE || sheetHiddenTop - sheetTop.value < 1f }.first { it }
+        // Over its row, and with the keyboard gone, so a pick can bring it back.
+        if (settling) snapshotFlow { landed && carry == carryAim }.first { it }
         finish()
       }
     }
@@ -769,7 +902,9 @@ class HoldMenuOverlay(
               }
               .onSizeChanged { size ->
                 val first = openedSize
-                if (first == null) openedSize = size else if (first != size) close(null, fade = true)
+                // A window that resizes for the keyboard grows as it leaves, to the one the menu is laid out for.
+                val growing = typing && first != null && size.width == first.width && size.height in first.height..windowHeight
+                if (first == null || growing) openedSize = size else if (first != size) close(null, fade = true)
               },
           ) {
             Box(
@@ -841,7 +976,8 @@ class HoldMenuOverlay(
               this@drawWithContent.drawContent()
             }
           }
-        },
+        }
+        .graphicsLayer { translationY = carry },
     ) { measurables, constraints ->
       val widest = (area.width * density).roundToInt().coerceAtLeast(1)
       val copyH = picture.sumOf { it.height }.takeIf { it > 0 } ?: from.height().coerceAtLeast(1)
@@ -865,28 +1001,17 @@ class HoldMenuOverlay(
         0
       }
 
-      val shown = placement ?: HoldMenuLayout.place(
-        window = windowSize,
-        safe = safe,
-        trigger = HoldMenuRect(
-          (from.left - origin[0]) / density.toDouble(),
-          (from.top - origin[1]) / density.toDouble(),
-          from.width() / density.toDouble(),
-          from.height() / density.toDouble(),
-        ),
-        bar = if (hasReactions) {
-          HoldMenuSize(barPlaceable.width / density.toDouble(), barPlaceable.height / density.toDouble())
-        } else {
-          null
-        },
-        actions = if (hasActions) {
-          HoldMenuSize(actionsNaturalWidth / density.toDouble(), actionsNaturalHeight / density.toDouble())
-        } else {
-          null
-        },
-        alignRight = offer.alignRight,
-        options = HoldMenuLayoutOptions(pixelScale = density.toDouble(), barGap = BAR_GAP),
-      ).also { placement = it }
+      barSize = if (hasReactions) {
+        HoldMenuSize(barPlaceable.width / density.toDouble(), barPlaceable.height / density.toDouble())
+      } else {
+        null
+      }
+      actionsSize = if (hasActions) {
+        HoldMenuSize(actionsNaturalWidth / density.toDouble(), actionsNaturalHeight / density.toDouble())
+      } else {
+        null
+      }
+      val shown = placement ?: place(from).also { placement = it }
 
       val actionsPlaceable = if (hasActions && shown.actions != null) {
         measurables[2].measure(
@@ -1347,7 +1472,7 @@ class HoldMenuOverlay(
     val expandedTop = (safe.top * density).toFloat()
     val halfTop = (sheetHiddenTop * 0.48f).coerceAtLeast(expandedTop)
     val sheetHeightDp = with(localDensity) { (sheetHiddenTop - expandedTop).coerceAtLeast(1f).toDp() }
-    val openMotion = remember { spring<Float>(dampingRatio = 0.9f, stiffness = 700f) }
+    val openMotion = remember { spring<Float>(dampingRatio = OPEN_DAMPING, stiffness = OPEN_STIFFNESS) }
     val closeMotion = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1400f) }
     val flingThresholdPx = FLING_THRESHOLD_DP * density
     val pickerFocus = remember { FocusRequester() }
@@ -1552,6 +1677,15 @@ class HoldMenuOverlay(
     private const val SURFACE_FROM = 0.2f
     private const val CUT_FADE = 32f
     private const val FLING_THRESHOLD_DP = 125f
+
+    // The open's own spring, so a menu carried as it lifts moves as one thing.
+    private const val OPEN_DAMPING = 0.9f
+    private const val OPEN_STIFFNESS = 700f
+    private val CARRY = FloatSpringSpec(OPEN_DAMPING, OPEN_STIFFNESS)
+    private const val ROW_STILL_NS = 100_000_000L
+    private const val MOST_NS = 1_000_000_000L
+    // How long a hide that's never reported is waited for.
+    private const val KEYBOARD_NS = 800_000_000L
 
     // Keyboard focus is drawn as the slide's highlight, in keyboard mode only; the ripple draws presses.
     private val PRESS_RIPPLE = RippleConfiguration(rippleAlpha = RippleDefaults.RippleAlpha.let {

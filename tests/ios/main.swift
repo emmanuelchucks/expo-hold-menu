@@ -575,11 +575,12 @@ private final class MoveFollower {
     return max(0, min(from, to) - high, low - max(from, to, ys.last ?? to))
   }
 
-  @objc private func step(_ link: CADisplayLink) {
-    let now = shown(copy)
+  @objc private func step() {
+    // Where it's drawn is read for this moment, not the link's: after a slow frame they're apart.
+    let now = shown(copy), moment = CACurrentMediaTime()
     defer {
       last = now
-      at = link.timestamp
+      at = moment
       ys.append(now.midY)
     }
     guard let at, frames > 0 else {
@@ -587,7 +588,7 @@ private final class MoveFollower {
       return
     }
     frames += 1
-    let speed = hypot(now.midX - last.midX, now.midY - last.midY) / CGFloat(max(link.timestamp - at, 1.0 / 120))
+    let speed = hypot(now.midX - last.midX, now.midY - last.midY) / CGFloat(max(moment - at, 1.0 / 120))
     fastest = max(fastest, speed)
     if speed > Self.limit {
       wrong.append(String(format: "+%.0f ms: jumped %.0f pt in a frame", (CACurrentMediaTime() - began) * 1000, abs(now.midY - last.midY)))
