@@ -132,6 +132,18 @@ test.describe("narrow screens and 200% zoom", () => {
     expect(after.bar.right).toBeLessThanOrEqual(after.viewport.width - CONTAINER_PADDING + 0.5);
   });
 
+  test("the open message's ring is the app's to change with the README's one rule", async ({ page }) => {
+    await page.goto(BASE_URL, { waitUntil: "networkidle" });
+    await openFromKeyboard(page, "msg-2");
+    const ring = () =>
+      page.locator("[data-hold-menu-open]").evaluate((el) => getComputedStyle(el, "::after").boxShadow);
+    expect(await ring()).toContain("2px inset");
+    await page.addStyleTag({ content: "[data-hold-menu-open]::after { box-shadow: none; }" });
+    expect(await ring()).toBe("none");
+    await closeMenu(page);
+    await expect(page.locator("[data-hold-menu-open]")).toHaveCount(0);
+  });
+
   test("the app's class names style the bar's parts, and fitting the row never overrides them", async ({ page }) => {
     await page.setViewportSize({ width: 200, height: 640 });
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
