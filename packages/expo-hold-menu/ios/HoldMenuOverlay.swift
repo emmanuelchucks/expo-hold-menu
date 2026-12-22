@@ -18,7 +18,7 @@ private enum OverlayItem: Equatable {
 /// Runs platform backdrop (scrim on iOS 26+ Liquid Glass, systemUltraThinMaterial blur pre-26),
 /// lift shadow, copy flight, bar/panel springs, magnetic emoji bounce, interactive stretch,
 /// root-snapshot emoji keyboard shield, and native VoiceOver focus restore. UIKit springs move the copy and the
-/// menu; one display link steps what they can't (the finger's stretch, the 26+ bar glass).
+/// menu; one display link steps what they can't (the finger's stretch, the 26+ bar glass, a row that moves meanwhile).
 final class HoldMenuOverlay: UIView {
   var onRevealSource: (() -> Void)?
   var onClosed: ((HoldMenuPick?) -> Void)?
@@ -59,7 +59,8 @@ final class HoldMenuOverlay: UIView {
     let restingClip: CGRect?
   }
   private var frozen: FrozenScreen?
-  /// The emoji keyboard is on screen, from its show to its hide's end, however the typing ended: a pick waits for it.
+  /// A keyboard is on screen or leaving, to its hide's end: the app's, which the open puts away, or the `+`'s, however
+  /// its typing ended. A pick waits for it.
   private var keyboardUp = false
   private var keyboardHideFallback: DispatchWorkItem?
 
@@ -67,6 +68,8 @@ final class HoldMenuOverlay: UIView {
   private let scrim = UIView()
   private let dismiss = UIControl()
   private let clip = PassThroughView()
+  /// The copy and its menu, laid out for where the row was as they opened.
+  private let stage = PassThroughView()
   private let bar = ShownView()
   private let barMaterial = UIVisualEffectView(effect: nil)
   private let barGlyphs = PassThroughView()
@@ -92,6 +95,8 @@ final class HoldMenuOverlay: UIView {
   private var rows: [(item: OverlayItem, view: UIControl, disabled: Bool)] = [] {
     didSet { rowList.accessibilityElements = rows.map { $0.view } }
   }
+  private var barSize: CGSize?
+  private var panelSize: CGSize?
   private var placement = HoldMenuPlacement.unplaced
   private var slide: HoldMenuSlide?
 
@@ -110,6 +115,20 @@ final class HoldMenuOverlay: UIView {
   private var stretching = false
   /// Where the sliding finger last was, in the overlay's coordinates.
   private var finger: CGPoint?
+  /// The menu opens on the message wherever it is, until it has landed: the lift has played, the row is still and the
+  /// keyboard the open put away has gone. A row that moves meanwhile moves its whole menu by one distance
+  /// (`HoldMenuLayout.place`), or, once closing, moves its home. This spring carries the stage that distance, so it's
+  /// the one motion whether the row glides, jumps or turns back. Landed, the menu stays where it is, as UIKit's does.
+  private var carry = HoldMenuSpring(value: 0)
+  private var carryAim: CGFloat = 0
+  private var row: CGRect?
+  private var rowMovedAt: CFTimeInterval?
+  private var openedAt: CFTimeInterval = 0
+  private var landed = false
+  /// The row is on the move under the menu, or about to be.
+  private var settling: Bool { !landed && (keyboardUp || rowMovedAt != nil) }
+  /// The `+` was chosen while the row was still moving: it freezes the app's screen, so it waits for the landing.
+  private var emojiWanted = false
   private var frameLink: CADisplayLink?
   private var steppedTo: CFTimeInterval?
   /// iOS 26+: the bar's glass, and the aims it moves to over time.
@@ -140,7 +159,6 @@ final class HoldMenuOverlay: UIView {
   private var phase: Phase = .open
   private let tick = UISelectionFeedbackGenerator()
 
-  private var stage: UIView { clip }
   private var still: Bool { UIAccessibility.isReduceMotionEnabled }
 
   private var highlightColor: UIColor { UIColor.label.withAlphaComponent(0.11) }
@@ -212,30 +230,18 @@ final class HoldMenuOverlay: UIView {
       window: menuSize(hostView.bounds.size),
       safe: menuInsets(hostView.safeAreaInsets)
     )
-    let barSize = offer.hasReactions ? buildBar(width: CGFloat(area.width)) : nil
-    let panelSize = offer.hasActions ? buildPanel(width: CGFloat(area.width)) : nil
-    let options = HoldMenuLayoutOptions(
-      barGap: Double(Self.barLook.gap),
-      pixelScale: Double(window.screen.scale),
-      lift: Self.liftGrow,
-      maxLift: Self.liftMaxScale,
-      overlap: true
-    )
-    placement = HoldMenuLayout.place(
-      window: menuSize(hostView.bounds.size),
-      safe: menuInsets(hostView.safeAreaInsets),
-      trigger: menuRect(from),
-      bar: barSize.map(menuSize),
-      actions: panelSize.map { menuSize(CGSize(width: $0.width, height: min($0.height, Self.panelMost))) },
-      alignRight: offer.alignRight,
-      options: options
-    )
+    barSize = offer.hasReactions ? buildBar(width: CGFloat(area.width)) : nil
+    panelSize = offer.hasActions ? buildPanel(width: CGFloat(area.width)) : nil
+    placement = place(on: from)
 
     let clipFrame = cgRect(placement.clip)
     clip.frame = clipFrame
     clip.bounds.origin = clipFrame.origin
     clip.clipsToBounds = true
     addSubview(clip)
+    stage.frame = clip.bounds
+    stage.bounds = stage.frame
+    clip.addSubview(stage)
 
     // `lifted` owns the keyboard lift of the copy and the bar; `follows` (the copy) and `rides` (the bar) own the
     // stretch, and `rides` carries the bar with the copy as it lifts and goes home; `stays` (the panel) owns the iOS 18
@@ -245,12 +251,12 @@ final class HoldMenuOverlay: UIView {
     let coversCopy = placement.arrangement == .overlap
       && (placement.actions.map { $0.y < placement.copy.y + placement.copy.height - 0.5 } ?? false)
     for holder in coversCopy ? [lifted, stays] : [stays, lifted] {
-      holder.frame = clip.bounds
+      holder.frame = stage.bounds
       holder.bounds = holder.frame
       stage.addSubview(holder)
     }
     lifted.addSubview(follows)
-    rides.frame = clip.bounds
+    rides.frame = stage.bounds
     rides.bounds = rides.frame
     lifted.addSubview(rides)
 
@@ -349,11 +355,33 @@ final class HoldMenuOverlay: UIView {
     NotificationCenter.default.removeObserver(self)
   }
 
+  /// Where the copy, the bar and the actions go for a trigger at `frame`.
+  private func place(on frame: CGRect) -> HoldMenuPlacement {
+    let options = HoldMenuLayoutOptions(
+      barGap: Double(Self.barLook.gap),
+      pixelScale: Double(hostWindow?.screen.scale ?? 2),
+      lift: Self.liftGrow,
+      maxLift: Self.liftMaxScale,
+      overlap: true
+    )
+    return HoldMenuLayout.place(
+      window: menuSize(bounds.size),
+      safe: menuInsets(hostView?.safeAreaInsets ?? .zero),
+      trigger: menuRect(frame),
+      bar: barSize.map(menuSize),
+      actions: panelSize.map { menuSize(CGSize(width: $0.width, height: min($0.height, Self.panelMost))) },
+      alignRight: offer.alignRight,
+      options: options
+    )
+  }
+
   // MARK: - Surface Style & Constants
 
   private static let titleSize: CGFloat = 17
   private static let openDuration: TimeInterval = 0.30
   private static let closeDuration: TimeInterval = 0.20
+  /// The lift's spring, bounce 0.2: UIKit's lifted preview.
+  private static let liftDuration: TimeInterval = 0.33
   private static let touchDuration: TimeInterval = 0.12
   private static let focusScale: CGFloat = 1.45
   private static let focusRise: CGFloat = 16
@@ -728,12 +756,13 @@ final class HoldMenuOverlay: UIView {
   private var restTransform: CGAffineTransform {
     sourceTransform.concatenating(CGAffineTransform(scaleX: restScale, y: restScale))
   }
-  private var fromInStage: CGRect { convert(from, to: stage) }
+  /// `rect`, in the overlay's coordinates, where the stage has it once the carry has arrived.
+  private func onStage(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: 0, dy: -carryAim) }
 
   /// The trigger as the press left it on frame 0: grown about its own middle.
   private var startFrame: CGRect {
-    let middle = CGPoint(x: fromInStage.midX, y: fromInStage.midY)
-    return fromInStage.applying(
+    let middle = CGPoint(x: from.midX, y: from.midY)
+    return from.applying(
       CGAffineTransform(translationX: -middle.x, y: -middle.y)
         .concatenating(pressGrow)
         .concatenating(CGAffineTransform(translationX: middle.x, y: middle.y))
@@ -759,8 +788,8 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  /// Draws the list's copy where the copy above everything is drawn centred on `center` (stage coordinates, which are
-  /// the overlay's) with `transform`, so inverted or scaled lists need nothing more.
+  /// Draws the list's copy where the copy above everything is drawn centred on `center` (the overlay's coordinates) with
+  /// `transform`, so inverted or scaled lists need nothing more.
   private func placeListCopy(center: CGPoint, transform: CGAffineTransform) {
     guard let home = listCopy.superview else { return }
     listCopy.center = home.convert(center, from: self)
@@ -768,7 +797,7 @@ final class HoldMenuOverlay: UIView {
   }
 
   /// Where the copy above everything is drawn now, mid-animation, stretched or lifted over the keyboard: its centre in
-  /// stage coordinates and its transform.
+  /// the overlay's coordinates and its transform.
   private var copyShown: (center: CGPoint, transform: CGAffineTransform) {
     let shown = picture.layer.presentation() ?? picture.layer
     let center = shown.convert(CGPoint(x: shown.bounds.midX, y: shown.bounds.midY), to: layer.presentation() ?? layer)
@@ -952,11 +981,16 @@ final class HoldMenuOverlay: UIView {
     }
   }
 
-  /// Lifts the copy from the trigger as the press left it, grown by `pressed` and casting `shadow`.
-  func open(pressed: CGAffineTransform, shadow: Float) {
+  /// Lifts the copy from the trigger as the press left it, grown by `pressed` and casting `shadow`. A keyboard that's up
+  /// (`typing`) leaves as the lift starts, as UIKit's menu has it (willHide 7-10 ms after `willDisplayMenu`, 18.5 and
+  /// 26.5), and the row its leaving moves carries the menu along.
+  func open(pressed: CGAffineTransform, shadow: Float, typing: Bool = false) {
+    openedAt = CACurrentMediaTime()
+    row = restingFrame?()
+    keyboardUp = typing
     pressGrow = CGAffineTransform(a: pressed.a, b: pressed.b, c: pressed.c, d: pressed.d, tx: 0, ty: 0)
     let start = startFrame
-    let initialClip = convert(sourceClip, to: stage)
+    let initialClip = sourceClip
     // The press's shadow carries on under the copy.
     for (layer, _) in shadowCasters { layer.shadowOpacity = shadow }
     picture.transform = startTransform
@@ -969,9 +1003,10 @@ final class HoldMenuOverlay: UIView {
     let glass = Self.hasGlass
     // Where the list hides part of the source (its clip, or a row or bar drawn over it), UIKit 18.5 shows the whole
     // preview over it from the lift's first frame; 27.2 lifts a copy in the list with the one above everything and
-    // cross-fades them over ~0.24 s (ω ≈ 27), so what the list hides fades in (ios-clip, 12-13).
+    // cross-fades them over ~0.24 s (ω ≈ 27), so what the list hides fades in (ios-clip, 12-13). A row that leaves with
+    // the keyboard takes the copy in it away from the one above, so there's only the one above.
     placeListCopy(center: CGPoint(x: start.midX, y: start.midY), transform: startTransform)
-    if glass {
+    if glass && !typing {
       listCopy.alpha = 1
       follows.alpha = 0
       glassSpring(duration: 0.24, bounce: 0) {
@@ -1044,7 +1079,7 @@ final class HoldMenuOverlay: UIView {
     }
     // UIKit's lifted preview at real time (press probe): 18.5 ω 18.2 ζ 0.79, 26.5 ω 19.5 ζ 0.78, 27.2 ω 18.3–19.1
     // ζ 0.76–0.83.
-    glassSpring(duration: 0.33, bounce: 0.2, copyChanges)
+    glassSpring(duration: Self.liftDuration, bounce: 0.2, copyChanges)
     shade(over: Self.openDuration) { $0.lifted }
 
     let barChanges: () -> Void = {
@@ -1085,22 +1120,30 @@ final class HoldMenuOverlay: UIView {
     } else {
       spring(Self.openDuration, damping: 0.82, menuChanges, completion: menuCompletion)
     }
-    if slide != nil { runFrames() }
+    runFrames()
+    if typing {
+      hostWindow?.endEditing(true)
+      expectKeyboardGone()
+    }
+  }
+
+  /// Should the keyboard's hide never be reported, nothing waits for it longer than this.
+  private func expectKeyboardGone() {
+    keyboardHideFallback?.cancel()
+    let fallback = DispatchWorkItem { [weak self] in
+      guard let self, self.keyboardUp else { return }
+      self.keyboardUp = false
+      self.handBackIfReady()
+    }
+    keyboardHideFallback = fallback
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: fallback)
   }
 
   func close(picked: HoldMenuPick?, fade: Bool = false) {
     guard !phase.isClosingOrClosed else { return }
     phase = .closing(picked: picked, animationDone: false)
     if anyEmoji.isFirstResponder { anyEmoji.resignFirstResponder() }
-    if keyboardUp {
-      let fallback = DispatchWorkItem { [weak self] in
-        guard let self, self.keyboardUp else { return }
-        self.keyboardUp = false
-        self.handBackIfReady()
-      }
-      keyboardHideFallback = fallback
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: fallback)
-    }
+    if keyboardUp { expectKeyboardGone() }
 
     resetStretchState()
     // However the menu closes (a pick, `close()` from the app, a recycle, a rotation), the slide ends with it.
@@ -1111,25 +1154,33 @@ final class HoldMenuOverlay: UIView {
     let rawResting = frozen?.restingFrame ?? restingFrame?()
     let rawClip = frozen?.restingClip ?? restingClip?()
     // Reduce Motion or not, UIKit flies its preview back home (26.5 probe, `a-rm-*`); only the menu fades.
-    let back = fade ? nil : rawResting.map { convert($0, to: stage) }
-    let closeClip = rawClip.map { convert($0, to: stage) } ?? convert(sourceClip, to: stage)
+    let home = fade ? nil : rawResting
+    let back = home.map(onStage)
+    let closeClip = onStage(rawClip ?? sourceClip)
     let backWindow = back.flatMap { listWindow(frame: $0, clip: closeClip) }
     let canFlyBack = back != nil && backWindow != nil
     let copyEnd = canFlyBack ? (back ?? target) : target
     // A copy that fades where it rests (recycled row, rotation) isn't under the list's clip.
     let endClip = canFlyBack ? closeClip : stage.bounds
-    if !canFlyBack && frozen == nil { onRevealSource?() }
+    if canFlyBack {
+      row = home
+    } else {
+      stopCarrying()
+      if frozen == nil { onRevealSource?() }
+    }
 
     let glass = Self.hasGlass
     // UIKit returns its preview inside the source's superview, so what clips the source clips it from the first frame
     // and the rows and bars drawn over the source cover it, while a copy above everything shows what they hide: on
     // 18.5 whole until the return is halfway (opacity 2 × what's left of it), on 27.2 cross-faded with the one in
     // the list along the return (ios-clip, 12-13). A close can come before the lift's springs settle, so both copies
-    // start from where the copy is drawn and run the close's spring alone.
+    // start from where the copy is drawn and run the close's spring alone. While the row is still moving there's only
+    // the copy above, whole until it's handed back over the row.
+    let inList = canFlyBack && !settling
     let shown = copyShown
     for view in [lifted, follows, copyShade, copyClipHost, picture, rides, bar] { Self.stopWhereShown(view.layer) }
     listCopy.layer.removeAllAnimations()
-    if canFlyBack {
+    if inList {
       placeListCopy(center: shown.center, transform: shown.transform)
       listCopy.alpha = glass ? 1 - follows.alpha : 1
     } else {
@@ -1160,13 +1211,15 @@ final class HoldMenuOverlay: UIView {
       }
       self.scrim.alpha = 0
 
-      if let back, canFlyBack {
+      if let home, let back, canFlyBack {
         self.picture.transform = self.sourceTransform
         self.picture.center = CGPoint(x: back.midX, y: back.midY)
         self.fit(to: back)
-        self.placeListCopy(center: CGPoint(x: back.midX, y: back.midY), transform: self.sourceTransform)
-        self.listCopy.alpha = 1
-        if glass { self.follows.alpha = 0 }
+        if inList {
+          self.placeListCopy(center: CGPoint(x: home.midX, y: home.midY), transform: self.sourceTransform)
+          self.listCopy.alpha = 1
+        }
+        if glass { self.follows.alpha = inList ? 0 : 1 }
       } else {
         self.picture.transform = self.restTransform
         self.picture.alpha = 0
@@ -1209,7 +1262,7 @@ final class HoldMenuOverlay: UIView {
         delay: 0,
         options: [.beginFromCurrentState, .curveEaseOut]
       ) { self.blur.effect = nil }
-      if canFlyBack { holdGhostToHalfway(along: motion) }
+      if inList { holdGhostToHalfway(along: motion) }
     }
   }
 
@@ -1242,7 +1295,7 @@ final class HoldMenuOverlay: UIView {
   }
 
   private func handBackIfReady() {
-    guard case .closing(let picked, true) = phase, !keyboardUp else { return }
+    guard case .closing(let picked, true) = phase, !keyboardUp, !settling, carry.value == carryAim else { return }
     keyboardHideFallback?.cancel()
     keyboardHideFallback = nil
     phase = .closed
@@ -1278,6 +1331,7 @@ final class HoldMenuOverlay: UIView {
       return
     }
     listCopy.removeFromSuperview()
+    stopCarrying()
     // Everything the return moves stops where it's drawn, the bar with the copy, so nothing flies on onto the item
     // the row now shows.
     for view in [lifted, follows, copyShade, copyClipHost, picture, rides] { Self.stopWhereShown(view.layer) }
@@ -1316,7 +1370,7 @@ final class HoldMenuOverlay: UIView {
       guard let moreEmoji = offer.reactions?.moreEmoji else { return }
       switch moreEmoji {
       case .emojiKeyboard:
-        startTypingEmoji()
+        if settling { emojiWanted = true } else { startTypingEmoji() }
       case .moreReactions:
         if directTap { tick.selectionChanged() }
         close(picked: .more)
@@ -1420,8 +1474,8 @@ final class HoldMenuOverlay: UIView {
 
   // MARK: - Frame clock
 
-  /// One display link steps what UIKit springs can't: the finger's stretch and, on 26+, the bar's glass, whose
-  /// size changes from a bead to the pill and back and must take touches only where it's drawn.
+  /// One display link steps what UIKit springs can't: the finger's stretch, the carry after a row that moves and, on 26+,
+  /// the bar's glass, whose size changes from a bead to the pill and back and must take touches only where it's drawn.
   private func runFrames() {
     guard frameLink == nil else { return }
     let link = CADisplayLink(target: WeakDisplayTarget(self), selector: #selector(WeakDisplayTarget.step(_:)))
@@ -1439,15 +1493,54 @@ final class HoldMenuOverlay: UIView {
     // A frame late after the app was suspended steps on as one long frame, not as all the time it missed.
     let time = min(CGFloat(link.targetTimestamp - (steppedTo ?? link.timestamp)), 0.1)
     steppedTo = link.targetTimestamp
+    let carryMoves = stepCarry(at: link.timestamp, by: time)
     let stretchMoves = stepStretch(at: link.timestamp, by: time)
     let glassMoves = stepGlass(at: link.timestamp, by: time)
     hover()
-    if !stretchMoves && !glassMoves && !(slide != nil && menuMoves) { stopFrames() }
+    if !carryMoves && !stretchMoves && !glassMoves && !(slide != nil && menuMoves) { stopFrames() }
   }
 
   /// UIKit is still springing the bar, the panel or an emoji into view, so what's under a resting finger can change.
   private var menuMoves: Bool {
     ([bar, panel] + cells.map(\.glyphHolder)).contains { !($0.layer.animationKeys() ?? []).isEmpty }
+  }
+
+  /// Returns whether the menu has yet to land, or to be carried where it's going.
+  private func stepCarry(at now: CFTimeInterval, by time: CGFloat) -> Bool {
+    if !landed {
+      if let row, let current = restingFrame?(), current != row {
+        carryAim = phase.isClosingOrClosed
+          ? carryAim + current.minY - row.minY
+          : CGFloat(place(on: current).copy.y - placement.copy.y)
+        self.row = current
+        rowMovedAt = now
+      }
+      // Lists settle a frame or two after the keyboard has gone; one that never does isn't waited for.
+      let still = rowMovedAt.map { now - $0 > 0.1 } ?? true
+      let elapsed = now - openedAt
+      if elapsed > Self.liftDuration, !keyboardUp, still || elapsed > 1 { land() }
+    }
+    guard carry.value != carryAim || carry.velocity != 0 else { return !landed }
+    carry.step(toward: carryAim, by: time, omega: Self.springOmega(duration: Self.liftDuration), damping: 0.8)
+    let arrived = carry.settled(at: carryAim, within: 0.05)
+    if arrived { carry = HoldMenuSpring(value: carryAim) }
+    stage.transform = CGAffineTransform(translationX: 0, y: carry.value)
+    if arrived { handBackIfReady() }
+    return !landed || !arrived
+  }
+
+  private func land() {
+    landed = true
+    if emojiWanted, case .open = phase { startTypingEmoji() }
+    emojiWanted = false
+    handBackIfReady()
+  }
+
+  /// The menu stays where it's drawn, whatever the row does.
+  private func stopCarrying() {
+    landed = true
+    carry = HoldMenuSpring(value: carry.value)
+    carryAim = carry.value
   }
 
   /// Returns whether the glass is still on its way.
@@ -1502,7 +1595,10 @@ final class HoldMenuOverlay: UIView {
     let move = CGAffineTransform(translationX: stretchX.value, y: stretchY.value)
     follows.transform = move
     if !phase.isClosingOrClosed {
-      placeListCopy(center: CGPoint(x: target.midX + stretchX.value, y: target.midY + stretchY.value), transform: restTransform)
+      placeListCopy(
+        center: CGPoint(x: target.midX + stretchX.value, y: target.midY + carry.value + stretchY.value),
+        transform: restTransform
+      )
     }
     rides.transform = Self.drag.barFollowsSideways ? move : CGAffineTransform(translationX: 0, y: stretchY.value)
     guard Self.drag.panelShrinks, offer.hasActions else { return }

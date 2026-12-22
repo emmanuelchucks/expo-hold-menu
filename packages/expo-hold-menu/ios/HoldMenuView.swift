@@ -2,8 +2,7 @@ import ExpoModulesCore
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Process-wide tracker for iOS software keyboard visibility so holds can dismiss an open
-/// keyboard and wait for its settle before capturing the bubble snapshot.
+/// Process-wide tracker for iOS software keyboard visibility, so a menu knows whether a keyboard leaves as it lifts.
 /// Follows the keyboard's frame rather than show/hide pairs, so a missed hide can't leave it stuck.
 @MainActor
 final class HoldMenuKeyboardTracker {
@@ -30,10 +29,9 @@ final class HoldMenuKeyboardTracker {
 
 /// Native iOS wrapper around the trigger element.
 /// Owns long-press & secondary-click recognition, the press grow, touch/gesture
-/// cancellation (without private APIs or class-name lookups), keyboard dismissal before lift,
+/// cancellation (without private APIs or class-name lookups),
 /// bounded strip snapshots, native VoiceOver focus restore, and overlay lifecycle.
 final class HoldMenuView: ExpoView {
-  private static let keyboardDismissCap: TimeInterval = 0.6
   private static let presentTimeout: TimeInterval = 1.0
 
   let onHoldStart = EventDispatcher()
@@ -74,12 +72,11 @@ final class HoldMenuView: ExpoView {
       shield = nil
     }
   }
-  /// Covers the screen while a hold waits for its menu (its content mounting, the keyboard going down). UIKit's menu
+  /// Covers the screen while a hold waits for its menu's content to mount. UIKit's menu
   /// takes the screen the moment its lift begins, and a touch then dismisses it; here a touch ends the hold before
   /// the menu shows, rather than reaching the app and leaving a menu to open after it.
   private var shield: UIControl?
   private var coordinatorToken: UInt64?
-  private var keyboardHideObserver: NSObjectProtocol?
   /// When the running press grow would have started from zero, so a release knows its speed.
   private var pressStarted: CFTimeInterval?
   /// The press shadow's layers, outermost first: each casts from the bubble's pixels inside it. Both are outside
@@ -88,14 +85,12 @@ final class HoldMenuView: ExpoView {
     HoldMenuShadow.casters([content.layer, shade.layer])
   }
 
-  /// A hold between its start and its menu: its content mounting, the keyboard going down.
+  /// A hold between its start and its menu, while its content mounts.
   private struct Wait {
     let token: UInt64
     /// The holding finger, in the window, while it's down.
     var finger: CGPoint?
     var content: HoldMenuContentView?
-    var keyboardReady: Bool
-    var keyboardCap: DispatchWorkItem?
     let hardTimeout: DispatchWorkItem
     /// The window was the key window as the hold began, so another window taking that (an alert) ends it.
     let keyWindow: Bool
@@ -141,9 +136,6 @@ final class HoldMenuView: ExpoView {
   }
 
   deinit {
-    if let observer = keyboardHideObserver {
-      NotificationCenter.default.removeObserver(observer)
-    }
     let token = coordinatorToken
     if let token {
       Task { @MainActor in
@@ -185,13 +177,6 @@ final class HoldMenuView: ExpoView {
     }
   }
 
-  private func clearKeyboardObserver() {
-    if let observer = keyboardHideObserver {
-      NotificationCenter.default.removeObserver(observer)
-      keyboardHideObserver = nil
-    }
-  }
-
   private func cancelActiveRecognizers() {
     let wasHoldEnabled = hold.isEnabled
     let wasSecondaryEnabled = secondaryClick.isEnabled
@@ -224,7 +209,6 @@ final class HoldMenuView: ExpoView {
     switch stage {
     case .resting:
       cancelActiveRecognizers()
-      clearKeyboardObserver()
       releaseCoordinator()
     case .waiting:
       resetToResting()
@@ -238,9 +222,7 @@ final class HoldMenuView: ExpoView {
   /// Ends a hold whose menu never opened (or isn't open yet) and reports the close.
   private func resetToResting() {
     let wait: Wait? = if case .waiting(let wait) = stage { wait } else { nil }
-    wait?.keyboardCap?.cancel()
     wait?.hardTimeout.cancel()
-    clearKeyboardObserver()
     content.isHidden = false
     stage = .resting
     releaseCoordinator()
@@ -436,9 +418,7 @@ final class HoldMenuView: ExpoView {
     guard case .waiting(var wait) = stage, view.token == Double(wait.token) else { return }
     wait.content = view
     stage = .waiting(wait)
-    if wait.keyboardReady {
-      presentIfReady(expectedToken: wait.token)
-    }
+    presentIfReady(expectedToken: wait.token)
   }
 
   // MARK: - Hold Lifecycle
@@ -464,34 +444,11 @@ final class HoldMenuView: ExpoView {
       self.abandonHold()
     }
 
-    var keyboardReady = true
-    var keyboardCap: DispatchWorkItem?
-    if HoldMenuKeyboardTracker.shared.isVisible {
-      keyboardReady = false
-      window.endEditing(true)
-      let cap = DispatchWorkItem { [weak self] in
-        self?.markKeyboardReady(expectedToken: token)
-      }
-      keyboardCap = cap
-      keyboardHideObserver = NotificationCenter.default.addObserver(
-        forName: UIResponder.keyboardDidHideNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          self?.markKeyboardReady(expectedToken: token)
-        }
-      }
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.keyboardDismissCap, execute: cap)
-    }
-
     stage = .waiting(
       Wait(
         token: token,
         finger: finger,
         content: nil,
-        keyboardReady: keyboardReady,
-        keyboardCap: keyboardCap,
         hardTimeout: hardTimeout,
         keyWindow: window.isKeyWindow,
         opened: opened
@@ -520,18 +477,6 @@ final class HoldMenuView: ExpoView {
       onHoldStart(["token": Double(token)])
     }
     return true
-  }
-
-  private func markKeyboardReady(expectedToken: UInt64) {
-    guard case .waiting(var wait) = stage, wait.token == expectedToken, !wait.keyboardReady else { return }
-    wait.keyboardCap?.cancel()
-    clearKeyboardObserver()
-    wait.keyboardReady = true
-    wait.keyboardCap = nil
-    stage = .waiting(wait)
-    if wait.content != nil {
-      DispatchQueue.main.async { [weak self] in self?.presentIfReady(expectedToken: expectedToken) }
-    }
   }
 
   /// The trigger is on the screen the user sees, as Android's hold asks of its window: its scene in the foreground and
@@ -567,13 +512,11 @@ final class HoldMenuView: ExpoView {
   }
 
   private func presentIfReady(expectedToken: UInt64) {
-    guard case .waiting(let wait) = stage, wait.token == expectedToken, wait.keyboardReady,
+    guard case .waiting(let wait) = stage, wait.token == expectedToken,
       let menuContent = wait.content
     else { return }
     let finger = wait.finger
-    wait.keyboardCap?.cancel()
     wait.hardTimeout.cancel()
-    clearKeyboardObserver()
 
     // What took the screen while the hold waited (the app went to the background, a `<Modal>` or an alert came up).
     guard let window, showsToUser(in: window), !wait.keyWindow || window.isKeyWindow else {
@@ -639,7 +582,7 @@ final class HoldMenuView: ExpoView {
     content.isHidden = true
     dropPendingPick = false
     stage = .open(overlay: overlay, sources: sources)
-    overlay.open(pressed: pressed, shadow: pressShadow)
+    overlay.open(pressed: pressed, shadow: pressShadow, typing: HoldMenuKeyboardTracker.shared.isVisible)
     onOpen([:])
     wait.opened?(Double(wait.token))
   }

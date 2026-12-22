@@ -5,7 +5,10 @@
 // once it's drawn. Then menus are followed frame by frame from the open through the close: the reaction bar is the
 // message's, so it must move with the copy (its corner on the copy's aligned top corner, shrinking about it on iOS 18)
 // and nothing of it may be drawn over the copy, whether the list clips the copy's top, the copy rests at the top of the
-// screen, the actions sit beside it (landscape), its row is recycled mid-close, or the close comes mid-lift. Then the
+// screen, the actions sit beside it (landscape), its row is recycled mid-close, or the close comes mid-lift. Then
+// menus opened with the keyboard up, whose row moves as it leaves (gliding, in one jump, or frame by frame): the copy
+// must move as one spring does, come to rest where a menu opened on the row's last place rests, and, however early the
+// close, be handed back over the row once the keyboard is down. Then the
 // `+` emoji keyboard is put away without a pick and Reply picked while it goes down: the pick must be handed back only
 // once the keyboard is down. Prints one line per check and "PASS" or "FAIL", then exits 0 or 1. Built and run by
 // `run.sh`.
@@ -132,7 +135,7 @@ final class OverlayTouchTest {
 
   private func runCloseCase(_ index: Int) {
     guard index < closes.count else {
-      runKeyboardCase()
+      runMovingCase(0)
       return
     }
     let close = closes[index]
@@ -199,6 +202,134 @@ final class OverlayTouchTest {
       failed = true
       say("close \(name): " + wrong.joined(separator: "; ")
         + (follower.wrong.count > wrong.count ? "; and \(follower.wrong.count - wrong.count) more frames" : ""))
+    }
+  }
+
+  // MARK: - A row the leaving keyboard moves
+
+  /// How a list follows the keyboard: its end state set inside the keyboard's animation (`keyboardLayoutGuide`,
+  /// react-native-keyboard-controller's chat list), in one jump some frames later (React Native's
+  /// `KeyboardAvoidingView`, which hides without its layout animation), or by a value of its own each frame.
+  private enum Riding: String, CaseIterable { case glide, jump, framed }
+
+  private struct Moving {
+    let name: String, riding: Riding, test: Int, from: CGFloat, by: CGFloat, clipTop: CGFloat?
+    /// When it closes, and how; nil once at rest.
+    let after: TimeInterval, ending: Ending
+  }
+
+  /// The newest message (its menu needs the room below, so it rests far above its row), one near the top (it moves all
+  /// the way with its row), one that comes out from under the list's top edge, and a tall one, each at rest and closed
+  /// early.
+  private lazy var movings: [Moving] = {
+    let height = host.bounds.height, top = host.safeAreaInsets.top
+    let places: [(name: String, test: Int, from: CGFloat, by: CGFloat, clipTop: CGFloat?)] = [
+      ("newest", 2, height * 0.46, height * 0.35, nil),
+      ("near the top", 1, top + 90, height * 0.35, nil),
+      ("from under the edge", 1, top + 20, height * 0.35, top + 60),
+      ("tall", 3, -500, height * 0.35, nil),
+    ]
+    let closes: [(TimeInterval, Ending)] = [(1.2, .outside), (0.03, .outside), (0.12, .pick), (0.25, .outside), (0.45, .pick), (0.12, .recycled)]
+    return places.flatMap { place in
+      Riding.allCases.flatMap { riding in
+        // Every moment for the newest message, the case a chat meets most; at rest and mid-lift for the others.
+        (place.test == 2 ? closes : [closes[0], closes[2]]).map {
+          Moving(
+            name: "\(place.name), \(riding.rawValue), \($0.1) at \(Int($0.0 * 1000)) ms", riding: riding, test: place.test,
+            from: place.from, by: place.by, clipTop: place.clipTop, after: $0.0, ending: $0.1
+          )
+        }
+      }
+    }
+  }()
+
+  private static let keyboardTime: TimeInterval = 0.45
+
+  private func runMovingCase(_ index: Int) {
+    guard index < movings.count else {
+      runKeyboardCase()
+      return
+    }
+    let moving = movings[index]
+    let test = (cases[moving.test].name, cases[moving.test].frame, cases[moving.test].alignRight, min(4, cases[moving.test].rows))
+    // Where a menu opened on the row's last place rests.
+    let (still, stillSource) = present(
+      test, moreEmoji: .moreReactions(.init(accessibilityLabel: "More", testID: nil)), y: moving.from + moving.by, clipTop: moving.clipTop
+    )
+    UIView.performWithoutAnimation { still.open(pressed: .identity, shadow: 0) }
+    let restingCopy = find("copy", in: still).map { $0.superview!.convert(CGPoint(x: $0.center.x, y: $0.center.y), to: still) } ?? .zero
+    still.removeNow()
+    stillSource.removeFromSuperview()
+
+    let (overlay, source) = present(
+      test, moreEmoji: .moreReactions(.init(accessibilityLabel: "More", testID: nil)), y: moving.from, clipTop: moving.clipTop
+    )
+    overlay.restingFrame = { source.frame }
+    guard let copy = find("copy", in: overlay) else { return }
+    var keyboardDown = false
+    let follower = MoveFollower(copy: copy) { [self] in shown($0, in: overlay) }
+    var wrong: [String] = []
+    var picked: HoldMenuPick?
+    var recycledAt: CGRect?
+    overlay.onClosed = { [self] in
+      picked = $0
+      follower.stop()
+      let last = follower.last
+      if moving.ending != .recycled {
+        let off = hypot(last.midX - source.frame.midX, last.midY - source.frame.midY)
+        if off > 1.5 { wrong.append(String(format: "handed back %.1f pt off its row", off)) }
+        if !keyboardDown { wrong.append("handed back before the keyboard was down") }
+        if moving.ending == .pick && picked != .action(0) { wrong.append("lost its pick") }
+      } else if let recycledAt, hypot(last.midX - recycledAt.midX, last.midY - recycledAt.midY) > 1 {
+        wrong.append("still moved after its row was recycled")
+      }
+      wrong += follower.wrong
+      if wrong.isEmpty {
+        say(String(format: "moving %@: %d frames, one motion (at most %.0f pt/s, %.0f pt past its way)", moving.name, follower.frames, follower.fastest, follower.past(from: moving.from, to: restingCopy.y)))
+      } else {
+        failed = true
+        say("moving \(moving.name): " + wrong.prefix(4).joined(separator: "; "))
+      }
+      source.removeFromSuperview()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.runMovingCase(index + 1) }
+    }
+    overlay.open(pressed: .identity, shadow: 0, typing: true)
+    ride(source, by: moving.by, moving.riding)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.keyboardTime) {
+      keyboardDown = true
+      NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + moving.after) { [self] in
+      if moving.after > 1 {
+        let at = shown(copy, in: overlay)
+        let off = hypot(at.midX - restingCopy.x, at.midY - restingCopy.y)
+        if off > 1 { wrong.append(String(format: "rests %.1f pt from where a menu opened there does", off)) }
+      }
+      switch moving.ending {
+      case .pick: control("Reply", in: overlay)?.sendActions(for: .touchUpInside)
+      case .outside: overlay.close(picked: nil)
+      case .recycled:
+        overlay.close(picked: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+          overlay.sourceGone()
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { recycledAt = follower.last }
+        }
+      }
+    }
+  }
+
+  private func ride(_ source: UIView, by distance: CGFloat, _ riding: Riding) {
+    let end = source.frame.offsetBy(dx: 0, dy: distance), start = source.frame
+    switch riding {
+    case .glide: UIView.animate(withDuration: Self.keyboardTime, delay: 0, options: .curveEaseOut) { source.frame = end }
+    case .jump: DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { source.frame = end }
+    case .framed:
+      let began = CACurrentMediaTime()
+      Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { timer in
+        let t = min(1, (CACurrentMediaTime() - began) / Self.keyboardTime)
+        source.frame = start.offsetBy(dx: 0, dy: distance * CGFloat(1 - pow(1 - t, 3)))
+        if t == 1 { timer.invalidate() }
+      }
     }
   }
 
@@ -405,6 +536,62 @@ final class OverlayTouchTest {
       view = current.superview
     }
     return false
+  }
+}
+
+/// Follows a copy from its open to its hand-back, frame by frame: it must never leave where it was in one jump.
+private final class MoveFollower {
+  private(set) var frames = 0
+  private(set) var fastest: CGFloat = 0
+  private(set) var last = CGRect.zero
+  private(set) var wrong: [String] = []
+  private var ys: [CGFloat] = []
+  private var at: CFTimeInterval?
+  private let copy: UIView
+  private let shown: (UIView) -> CGRect
+  private let began = CACurrentMediaTime()
+  private var link: CADisplayLink?
+  /// A spring over the longest way here peaks near 3,000 pt/s; a jump of 40 pt in a frame is 2,400 on its own, on top
+  /// of whatever it's doing.
+  private static let limit: CGFloat = 5000
+
+  init(copy: UIView, shown: @escaping (UIView) -> CGRect) {
+    self.copy = copy
+    self.shown = shown
+    last = shown(copy)
+    let link = CADisplayLink(target: self, selector: #selector(step))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  func stop() {
+    link?.invalidate()
+    link = nil
+  }
+
+  /// How far the copy went outside the way from its row's first place to its rest, or its row's last.
+  func past(from: CGFloat, to: CGFloat) -> CGFloat {
+    guard let high = ys.min(), let low = ys.max() else { return 0 }
+    return max(0, min(from, to) - high, low - max(from, to, ys.last ?? to))
+  }
+
+  @objc private func step(_ link: CADisplayLink) {
+    let now = shown(copy)
+    defer {
+      last = now
+      at = link.timestamp
+      ys.append(now.midY)
+    }
+    guard let at, frames > 0 else {
+      frames += 1
+      return
+    }
+    frames += 1
+    let speed = hypot(now.midX - last.midX, now.midY - last.midY) / CGFloat(max(link.timestamp - at, 1.0 / 120))
+    fastest = max(fastest, speed)
+    if speed > Self.limit {
+      wrong.append(String(format: "+%.0f ms: jumped %.0f pt in a frame", (CACurrentMediaTime() - began) * 1000, abs(now.midY - last.midY)))
+    }
   }
 }
 
