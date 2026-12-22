@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
 import { dismissHoldMenu, HoldMenu, useHoldMenu } from "expo-hold-menu";
@@ -38,6 +39,8 @@ import { QUICK_EMOJIS } from "./data";
  * - A reaction arriving while the menu is open, on a bar whose parts carry the app's class names
  * - An actions-only menu whose first action is unavailable (where screen-reader focus starts)
  * - `dismissHoldMenu()` from JS while the app is in the background, as a server message might
+ * - Things pressed inside the bubble as the hold begins (a Pressable, a TouchableOpacity, a link in text), which the
+ *   lifted picture must show at rest, with no signal from the app; red is "pressed"
  * - An `open()` that lands 2 s after its button, maybe once the app has gone, the screen is off, the shade or a
  *   <Modal> is over it, or a finger is pressing the trigger, its long press off or not (whose own Pressable must not
  *   then take the tap), or a finger once touched a trigger whose long press is off and whose content takes no touch
@@ -104,6 +107,51 @@ function ReplacePair({ dark, delay, prefix = "" }: { dark: boolean; delay: numbe
         ))}
       </View>
     </>
+  );
+}
+
+/** Controls that show their press, inside a bubble: the hold takes the touch, so none is pressed in the picture. */
+function PressedInside({ dark, note }: { dark: boolean; note: (entry: string) => void }): ReactNode {
+  const [linkPressed, setLinkPressed] = useState(false);
+  return (
+    <HoldMenu.Root onOpenChange={(open) => note(open ? "pressed open" : "pressed closed")}>
+      <HoldMenu.Trigger testID="pressed-trigger">
+        <View style={[styles.pill, { backgroundColor: dark ? "#2C2F36" : "#F3F4F6", gap: 8 }]}>
+          <Pressable
+            onPress={() => note("BUG if held: Pressable pressed")}
+            style={({ pressed }) => [styles.button, pressed && styles.pressedMark]}
+            testID="pressed-pressable"
+          >
+            <Text style={styles.buttonText}>Pressable</Text>
+          </Pressable>
+          <TouchableOpacity
+            activeOpacity={0}
+            onPress={() => note("BUG if held: TouchableOpacity pressed")}
+            style={styles.button}
+            testID="pressed-opacity"
+          >
+            <Text style={styles.buttonText}>TouchableOpacity</Text>
+          </TouchableOpacity>
+          <Text style={{ color: dark ? "#F3F4F6" : "#111827" }} testID="pressed-text">
+            <Text
+              onPress={() => note("BUG if held: link pressed")}
+              onPressIn={() => setLinkPressed(true)}
+              onPressOut={() => setLinkPressed(false)}
+              style={linkPressed ? styles.pressedMark : { color: "#007AFF" }}
+            >
+              A link inside the text
+            </Text>
+          </Text>
+        </View>
+      </HoldMenu.Trigger>
+      <HoldMenu.Content>
+        <HoldMenu.Actions>
+          <HoldMenu.Item onSelect={() => note("pressed picked")}>
+            <HoldMenu.ItemTitle>Reply</HoldMenu.ItemTitle>
+          </HoldMenu.Item>
+        </HoldMenu.Actions>
+      </HoldMenu.Content>
+    </HoldMenu.Root>
   );
 }
 
@@ -590,6 +638,11 @@ export function LabScreen(): ReactNode {
         </HoldMenu.Root>
       </View>
 
+      <View style={[styles.card, { backgroundColor: cardBg }]}>
+        <Text style={[styles.heading, { color: textColor }]}>11. Pressed inside, lifted at rest</Text>
+        <PressedInside dark={dark} note={note} />
+      </View>
+
       {/* Last, so a longer trail moves nothing above it. */}
       <Text style={[styles.trail, { color: subColor }]} testID="lab-trail">
         {trail.join(" › ")}
@@ -725,6 +778,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignSelf: "flex-start",
   },
+  pressedMark: { backgroundColor: "#FF0000" },
   secondaryBtn: { backgroundColor: "#4B5563" },
   buttonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" },
   tiltedCard: {
