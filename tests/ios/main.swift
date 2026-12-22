@@ -284,8 +284,9 @@ final class OverlayTouchTest {
         wrong.append("still moved after its row was recycled")
       }
       wrong += follower.wrong
+      if follower.judged < 8 { wrong.append("only \(follower.judged) of \(follower.frames) frames came on time, too few to judge") }
       if wrong.isEmpty {
-        say(String(format: "moving %@: %d frames, one motion (at most %.0f pt/s, %.0f pt past its way)", moving.name, follower.frames, follower.fastest, follower.past(from: moving.from, to: restingCopy.y)))
+        say(String(format: "moving %@: %d frames judged, one motion (at most %.0f pt/s, %.0f pt past its way)", moving.name, follower.judged, follower.fastest, follower.past(from: moving.from, to: restingCopy.y)))
       } else {
         failed = true
         say("moving \(moving.name): " + wrong.prefix(4).joined(separator: "; "))
@@ -545,8 +546,11 @@ private final class MoveFollower {
   private(set) var fastest: CGFloat = 0
   private(set) var last = CGRect.zero
   private(set) var wrong: [String] = []
+  /// Frames that came on time, after one that did: what's drawn after a slow frame covers more than its own time.
+  private(set) var judged = 0
   private var ys: [CGFloat] = []
   private var at: CFTimeInterval?
+  private var slow = true
   private let copy: UIView
   private let shown: (UIView) -> CGRect
   private let began = CACurrentMediaTime()
@@ -588,7 +592,11 @@ private final class MoveFollower {
       return
     }
     frames += 1
-    let speed = hypot(now.midX - last.midX, now.midY - last.midY) / CGFloat(max(moment - at, 1.0 / 120))
+    let time = moment - at, late = time > 0.025
+    defer { slow = late }
+    guard !late, !slow else { return }
+    judged += 1
+    let speed = hypot(now.midX - last.midX, now.midY - last.midY) / CGFloat(max(time, 1.0 / 120))
     fastest = max(fastest, speed)
     if speed > Self.limit {
       wrong.append(String(format: "+%.0f ms: jumped %.0f pt in a frame", (CACurrentMediaTime() - began) * 1000, abs(now.midY - last.midY)))

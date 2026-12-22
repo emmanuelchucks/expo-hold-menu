@@ -3,7 +3,9 @@
 // Lab reports and what's drawn. A finger holds a control inside a bubble (pressed and red until the hold takes the
 // touch), the menu opens with that control pictured at rest, and the control never fires; then the menu ends by a
 // slide onto its item, a tap on it, a tap outside and Back, each reported once and in order. Then, in light and dark, a
-// menu and its emoji sheet drawn in the app's own Material colours. The app must be installed.
+// menu and its emoji sheet drawn in the app's own Material colours. Last, holds made while typing, on a list that rides
+// the keyboard and one that jumps with it: the menu comes to rest where one opened on that message with no keyboard
+// does, the keyboard is gone, and however early it ends nothing is left open and a pick lands. The app must be installed.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -186,6 +188,62 @@ try {
     );
     shell("input keyevent BACK");
     await told(`${scheme}: a second Back closes the menu`, ["brand open", "brand closed"]);
+  }
+  const typing = () => /mInputShown=true/.test(shell("dumpsys input_method | grep mInputShown; true"));
+  const menuBox = (all = nodes()) => all.find((node) => node.id === "action-reply")?.box;
+  const settled = async (what, read) => {
+    let before = "";
+    return until(what, () => {
+      const now = read();
+      const same = now !== undefined && now.join() === before;
+      before = now?.join() ?? "";
+      return same ? now : undefined;
+    });
+  };
+  for (const [tab, composer] of [["chat", "chat-composer"], ["kav", "kav-composer"]]) {
+    tap(find(`tab-${tab}`).at);
+    const type = async () => {
+      if (typing()) return;
+      tap((await until(`${tab}'s composer`, () => byId(composer))).at);
+      await until("the keyboard", typing);
+      await sleep(700);
+    };
+    // A message whole on the screen above the composer, clear of it.
+    const row = () => {
+      const all = nodes();
+      const bottom = all.find((node) => node.id === composer).box[1];
+      return all.filter(({ id, box: [, y1, , y2] }) => id.startsWith("bubble-") && y1 > height * 0.12 && y2 < bottom - 60).at(-1);
+    };
+    await type();
+    const held = await until("a message to hold", row);
+    touch("DOWN", held.at);
+    await until("the menu", () => menuBox());
+    touch("UP", held.at);
+    const opened = await settled("the menu at rest", menuBox);
+    screen(`typing-${tab}`);
+    check(`${tab}: the keyboard goes down with the menu`, !typing());
+    shell("input keyevent BACK");
+    await until("the menu to close", () => menuBox() === undefined);
+    const home = await settled("the message at rest", () => byId(held.id)?.box);
+    const { at } = byId(held.id);
+    touch("DOWN", at);
+    await until("the menu again", () => menuBox());
+    touch("UP", at);
+    const plain = await settled("the menu at rest", menuBox);
+    const off = Math.max(...opened.map((edge, i) => Math.abs(edge - plain[i])));
+    check(`${tab}: the menu rests where one opened with no keyboard does`, off <= 2, `${off} px off, its message ${home[1] - held.box[1]} px from where it was held`);
+    shell("input keyevent BACK");
+    await until("the menu to close", () => menuBox() === undefined);
+
+    // Ended while it's still landing: `input` takes tens of ms to start, so the shell sleeps on the phone.
+    for (const ms of [0, 120, 300]) {
+      await type();
+      const { id, at: [x, y] } = await until("a message to hold", row);
+      shell(`input motionevent DOWN ${x} ${y}; sleep ${((HOLD_MS + 150 + ms) / 1000).toFixed(3)}; input motionevent UP ${x} ${y}; input tap ${width - 8} ${height >> 3}`);
+      await sleep(1200);
+      const after = nodes();
+      check(`${tab}: a tap outside ${ms} ms in ends it, its message back in the list`, menuBox(after) === undefined && after.some((node) => node.id === id));
+    }
   }
 } finally {
   shell(`cmd uimode night ${nightBefore}`);

@@ -20,7 +20,7 @@ import { EmojiSheet } from "./EmojiSheet";
 
 /**
  * Plain KeyboardAvoidingView + FlashList screen with zero hand-written keyboard adapter.
- * Exercises FlashList recycling (`recyclingKey`), native keyboard dismissal at hold start,
+ * Exercises FlashList recycling (`recyclingKey`), a list that jumps as the keyboard goes down with the lift,
  * and native iOS root-snapshot shield on the emoji button.
  */
 export function KavFlashScreen(): ReactNode {
@@ -104,6 +104,7 @@ export function KavFlashScreen(): ReactNode {
               <HoldMenu.Root recyclingKey={item.id}>
                 <HoldMenu.Trigger style={styles.trigger}>
                   <View
+                    testID={`bubble-${item.id}`}
                     style={[
                       styles.bubble,
                       {
